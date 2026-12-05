@@ -144,7 +144,7 @@
 
       let stop = startPages(ctx, face, i18n)
       /**
-       * Disposer of the composer tool-row switch.
+       * Disposer of the model-menu switches.
        *
        * Mounted unconditionally, unlike the panel and the tab: the switch needs nothing
        * but the slot registry this bundle already requires, and a missing switch would
@@ -214,13 +214,16 @@
         startProgress()
       }
       /**
-       * Mount the composer tool-row switches under the current locale binding.
+       * Mount the model-menu switches and the Session Header menu under the current
+       * locale binding.
        *
-       * Three are mounted: the auto-continue loop switch, beside it the self-iterate
-       * switch, and after them the workflow switch (`/workflow on|off` in button form). Each
-       * is remounted (rather than mounted once) for the same reason the page is: the
-       * registration carries `locale: NS` only once a locale face exists, and that is
-       * what makes the framework seat a `t` that repaints on a language switch.
+       * Three rows go into the model menu: the auto-continue loop switch, the self-iterate
+       * switch after it, and the workflow switch (`/workflow on|off` in button form) last.
+       * The fourth registration is the header menu, which is a separate presentation of
+       * the same three Host routes. Each is remounted (rather than mounted once) for the
+       * same reason the page is: the registration carries `locale: NS` only once a locale
+       * face exists, and that is what makes the framework seat a `t` that repaints on a
+       * language switch.
        */
       const startSwitch = () => {
         if (disposed) return
@@ -477,14 +480,14 @@
      */
     exports.DSH_WORKFLOW_LOOP = LOOP_SWITCH
     /**
-     * Composer-tool-row self-iteration switch: the browser half of the iterate route.
+     * Model-menu self-iteration switch: the browser half of the iterate route.
      * Pinned by `test/client.spec.ts` against `ITERATE_ROUTE_PATH` in `src/loop.ts`
      * and against the identity separation in `test/iterate.spec.ts`, so the two
      * switches cannot drift into sharing a slot.
      */
     exports.DSH_WORKFLOW_ITERATE = ITERATE_SWITCH
     /**
-     * Composer-tool-row workflow switch: `/workflow on|off` as a button. Pinned by
+     * Model-menu workflow switch: `/workflow on|off` as a button. Pinned by
      * `test/client.spec.ts` against the mode route's path, action list and answer
      * shape, so the button and the slash command cannot drift into two switches.
      */

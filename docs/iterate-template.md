@@ -2,7 +2,7 @@
 
 Status: **since 0.12.1**. This is the shipped default of `iterateTemplate`
 (`src/config.ts` `DEFAULT_ITERATE_TEMPLATE`), the prompt stored verbatim in the
-`RSI heartbeat` Schedule task that the composer's *Self-iterate* switch arms.
+`RSI heartbeat` Schedule task that the model menu's *Self-iterate* switch arms.
 
 It is one text with three readers, and the test suite keeps them equal:
 

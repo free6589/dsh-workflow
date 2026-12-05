@@ -242,20 +242,27 @@ Ask the model to call `dsh_workflow` with an objective, or supply a plan:
 
 Without `tasks`, the plugin asks a planner child to produce the plan.
 
-## Repeat runs (the composer switch)
+## Repeat runs (the model-menu switches)
 
-The strip under the message box (`conversation.composer.dock`) carries an
-`Auto-continue` / `自动接着跑` switch for the current session. It is the only
-shipped control that opens a loop; the `dsh_loop` tool can read and close one but
-is refused with `loop/user-only` when it tries to open one. To check it by hand:
+The three session switches — `Auto-continue` / `自动续跑`, `Auto-iterate` / `自动迭代`
+and `Enable workflow` / `启用workflow` — are rows of the model menu. Open that menu from
+the model name in the message box: the rows follow the model and reasoning controls,
+after the life-ledger item (`conversation.input.model.options`). Each row draws its
+label, the switch, and one state line — `Disabled`, or
+`Enabled · every 60 min · 10 rounds left`. The strip under the message box
+(`conversation.composer.dock`) no longer carries them; the Session Header menu keeps the
+same three switches as a second way in, over the same session settings. `Auto-continue`
+is the only shipped control that opens a loop; the `dsh_loop` tool can read and close
+one but is refused with `loop/user-only` when it tries to open one. To check it by hand:
 
-1. open a session and look under the composer — the line reads `Checking…` (and the
-   switch is disabled) until the first read answers, then `Off` or
-   `On · every 60 min · 10 rounds left`;
-2. click once — the line names the interval and the rounds left, and
+1. open a session and its model menu — the state line reads `Checking…` (and the switch
+   is disabled) until the first read answers, then `Disabled` or
+   `Enabled · every 60 min · 10 rounds left`;
+2. click it once — the state line names the interval and the rounds left, and
    `POST /dsh-workflow/loop {"action":"status","sessionId":"<id>"}` answers
    `open: true` for that session;
-3. click again — the row is deleted and the same request answers `open: false`.
+3. click it again — the heartbeat task is deleted and the same request answers
+   `open: false`.
 
 What the switch sends is what the settings page stores: `loopIntervalMin`,
 `loopMaxRounds` and `loopFailStreak` are read when the loop opens, and the interval

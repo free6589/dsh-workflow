@@ -1,4 +1,4 @@
-    // ─── Composer tool row: the two heartbeat switches ──────────────────────────
+    // ─── Composer model menu: the three switches ────────────────────────────────
     //
     // The repeat-run heartbeat is the user's to start, and these switches are the user's
     // half of that rule. They are not a second implementation: every request goes to the
@@ -12,7 +12,7 @@
     // and the tool's own schema, so the switches cannot drift into "one switch opens one
     // thing and the tool reads another".
     //
-    // Two switches, one factory, two slots: **Auto-continue** owns the loop route, whose
+    // Two switches, one factory, two routes: **Auto-continue** owns the loop route, whose
     // service stores a `Loop heartbeat` task; **Self-iterate** owns the iterate route,
     // whose service stores an `RSI heartbeat` task. Each service filters every read,
     // write and delete by its own reserved title, so one switch can never create, report
@@ -21,10 +21,10 @@
     // stored prompt, which is what keeps the settings page's textarea and the armed
     // heartbeat from disagreeing.
     //
-    // They sit in the composer tool row, in the `list` slot the shell renders immediately
-    // before the model selector ({@link SWITCH_SLOT}). The model-selector control itself
-    // belongs to model selection and stays untouched: no switch reads or moves it, and no
-    // code here reaches for its DOM.
+    // They sit in the model menu, in the `list` slot the model selector opens for session
+    // options ({@link SWITCH_SLOT}), after the life-ledger entry that shares it. The
+    // model-selector control itself belongs to model selection and stays untouched: no
+    // switch reads or moves it, and no code here reaches for its DOM.
     const LOOP_ROUTE_PATH = '/dsh-workflow/loop'
     const ITERATE_ROUTE_PATH = '/dsh-workflow/iterate'
     // The workflow switch is not a heartbeat: it flips the same session record `/workflow
@@ -47,16 +47,16 @@
     /**
      * The one slot all three switches register into.
      *
-     * `conversation.input.right` is the tool row's own `list` slot — "compact controls
-     * before the composer submit action" — and the shell renders it ahead of the
-     * model-selector seat, so an entry here sits immediately left of that selector rather
-     * than in the ambient strip under the card. Two consequences matter: the row's render
-     * gate is `sessionId !== undefined` (the model selector's own gate, not the dock's
-     * `variant === 'composer'`), so the switches appear in the hero composer of a new
-     * session as well; and the slot's stock occupancy is empty, so a fresh id appends
-     * rather than replacing anything.
+     * `conversation.input.model.options` is the model menu's session-scoped `list` slot —
+     * "session options appended after model and reasoning controls in the root menu" — so
+     * an entry here is a row of the menu the model selector opens, not a control beside
+     * it. Two consequences matter: `order` places the three rows after the life-ledger
+     * entry (order 20) that already occupies the slot; and the slot is session-scoped, so
+     * the framework resolves the session and hands each row both the `sessionId` prop and
+     * its `inject(sessionId)` seat. The slot's stock occupancy is empty, so a fresh id
+     * appends rather than replacing a shipped row.
      */
-    const SWITCH_SLOT = 'conversation.input.right'
+    const SWITCH_SLOT = 'conversation.input.model.options'
     /** The actions both routes dispatch; pinned against the tool schema by the spec. */
     const LOOP_ACTIONS = ['status', 'close', 'open']
     /** The actions the mode route dispatches: read the record, or write it on/off. */
@@ -335,7 +335,7 @@
     }
 
     /**
-     * Build one composer-tool-row heartbeat switch.
+     * Build one heartbeat switch, rendered as a row of the model menu.
      *
      * The two switches differ in exactly four facts — the route path, the registration
      * id, the slot order and the copy prefix — and nothing else: the same state machine,
@@ -422,6 +422,25 @@
         return send({ action: 'close', sessionId }, fetchImpl)
       }
 
+      /**
+       * The verbs one menu row calls, bound to the session the slot seated on it.
+       *
+       * The slot hands a row its session twice — as the `sessionId` prop and as the
+       * argument of the registration's `inject` seat. The binding lives in one place so
+       * the two agree by construction: `inject` returns exactly this object, and a harness
+       * that mounts the component outside the slot machinery gets the same object from the
+       * same function rather than a second description of how the row reaches its route.
+       * @param sessionId - the session the slot seated the row on.
+       * @returns `switchRead` / `switchOpen` / `switchClose`, each taking an optional fetch.
+       */
+      function sessionVerbs(sessionId) {
+        return {
+          switchRead: (fetchImpl) => read(sessionId, fetchImpl),
+          switchOpen: (fetchImpl) => open(sessionId, fetchImpl),
+          switchClose: (fetchImpl) => close(sessionId, fetchImpl),
+        }
+      }
+
       /** The one line under the switch, for one state, in one language. */
       function switchText(t, state) {
         const loop = state.loop
@@ -459,10 +478,11 @@
        * switch is disabled rather than guessing, because a click on an unknown state
        * would open a heartbeat that may already exist (harmless) or report "off" over a
        * live task (not).
-       * @param props - slot runtime props: `sessionId`, the seated `t`, and an optional
-       *   transport override (`loopSend`, or `<dataAttr>Send`; tests pass a fake
-       *   fetch-shaped stand-in; production uses the page's own fetch — never `send`
-       *   itself, which already takes the request-body shape).
+       * @param props - slot runtime props: `sessionId`, the seated `t`, the `inject` seat's
+       *   `switchRead` / `switchOpen` / `switchClose`, and an optional transport override
+       *   (`loopSend`, or `<dataAttr>Send`; tests pass a fake fetch-shaped stand-in;
+       *   production uses the page's own fetch — never `send` itself, which already takes
+       *   the request-body shape).
        */
       function Switch(props) {
         const t = guardedTranslator(props.t, translator(FALLBACK_LOCALE))
@@ -473,6 +493,13 @@
         const send1 = override !== undefined
           ? override
           : (typeof fetch === 'function' ? fetch.bind(undefined) : send)
+        // The injected verbs when the slot seated them, and the identical object from the
+        // same function when this component is mounted directly. Either way the request
+        // goes through `read` / `open` / `close` above; neither path invents another one.
+        const injected = typeof props.switchRead === 'function'
+          && typeof props.switchOpen === 'function'
+          && typeof props.switchClose === 'function'
+        const verbs = injected ? props : sessionVerbs(sessionId)
         const [state, setState] = useState(() => ({
           phase: sessionId === undefined ? 'no-session' : 'reading',
           loop: undefined,
@@ -482,7 +509,7 @@
         useEffect(() => {
           if (sessionId === undefined) return undefined
           let live = true
-          read(sessionId, send1).then((result) => {
+          verbs.switchRead(send1).then((result) => {
             if (!live) return
             setState(result.ok === true
               ? { phase: 'ready', loop: result.loop, code: undefined, error: undefined }
@@ -494,7 +521,7 @@
           if (sessionId === undefined) return undefined
           let live = true
           const stop = watchMenuSwitchChanges(sessionId, dataAttr, () => {
-            read(sessionId, send1).then((result) => {
+            verbs.switchRead(send1).then((result) => {
               if (!live || result.ok !== true) return
               setState({ phase: 'ready', loop: result.loop, code: undefined, error: undefined })
             })
@@ -505,7 +532,7 @@
           if (sessionId === undefined || state.phase === 'busy' || state.phase === 'reading') return
           const closing = state.loop !== undefined && state.loop.open === true
           setState((current) => ({ ...current, phase: 'busy' }))
-          const answered = closing ? close(sessionId, send1) : open(sessionId, send1)
+          const answered = closing ? verbs.switchClose(send1) : verbs.switchOpen(send1)
           void answered.then((result) => {
             setState(result.ok === true
               ? { phase: 'ready', loop: result.loop, code: undefined, error: undefined }
@@ -533,13 +560,15 @@
       }
 
       /**
-       * Register the switch in the composer tool row.
+       * Register the switch as one row of the model menu.
        *
        * `locale: NS` is added only when the composition installs a locale face — the same
        * rule the settings page follows, for the same reason: a registration that names a
        * namespace the renderer cannot seat throws, and a switch in the wrong language
-       * beats no switch. The registration is additive (`list` slot, own id), so nothing
-       * the stock composer renders is replaced.
+       * beats no switch. `inject` is the slot's per-session seat: the framework resolves
+       * the session, calls it with that id and merges what it returns into the row's props,
+       * which is what binds the row to the session whose state it shows. The registration
+       * is additive (`list` slot, own id), so nothing the menu already renders is replaced.
        * @param ctx - the browser plugin context.
        * @param i18n - live locale binding.
        * @returns a disposer, or `undefined` when the registry refused the entry.
@@ -549,6 +578,7 @@
           name: SWITCH_SLOT,
           id: switchId,
           order: switchOrder,
+          inject: sessionVerbs,
         }
         if (i18n.locale !== undefined) options.locale = NS
         try {
@@ -661,6 +691,23 @@
     /** Write the toggle — `/workflow on` (`true`) or `/workflow off` (`false`). Click-only. */
     function setModeEnabled(sessionId, enabled, fetchImpl) {
       return sendMode({ action: 'set', sessionId, enabled }, fetchImpl)
+    }
+
+    /**
+     * The verbs the workflow row calls, bound to the session the slot seated on it.
+     *
+     * The same two functions the exports pin — `readMode` and `setModeEnabled` — with the
+     * session already applied. `inject` returns exactly this object, and a harness that
+     * mounts the component outside the slot machinery gets it from the same function, so
+     * there is one description of how the row reaches the mode route.
+     * @param sessionId - the session the slot seated the row on.
+     * @returns `switchRead` (one route read) and `switchSet` (`/workflow on`, or off).
+     */
+    function modeVerbs(sessionId) {
+      return {
+        switchRead: (fetchImpl) => readMode(sessionId, fetchImpl),
+        switchSet: (enabled, fetchImpl) => setModeEnabled(sessionId, enabled, fetchImpl),
+      }
     }
 
     /**
@@ -808,15 +855,19 @@
      * the same record never gets a second one. That read is not a poll — no timer, no
      * per-event read — and it is silent about failure, because the person at the keyboard
      * did nothing to fail.
-     * @param props - slot runtime props: `sessionId`, the seated `t`, and an optional
-     *   transport override (`modeSend`; tests pass a fetch-shaped stand-in; production
-     *   uses the page's own fetch).
+     * @param props - slot runtime props: `sessionId`, the seated `t`, the `inject` seat's
+     *   `switchRead` / `switchSet`, and an optional transport override (`modeSend`; tests
+     *   pass a fetch-shaped stand-in; production uses the page's own fetch).
      */
     function ModeSwitch(props) {
       const t = guardedTranslator(props.t, translator(FALLBACK_LOCALE))
       const sessionId = typeof props.sessionId === 'string' && props.sessionId !== '' ? props.sessionId : undefined
       const override = typeof props.modeSend === 'function' ? props.modeSend : undefined
       const send1 = override !== undefined ? override : (typeof fetch === 'function' ? fetch.bind(undefined) : undefined)
+      // The injected verbs when the slot seated them, and the identical object from the
+      // same function when this component is mounted directly: one route, one read path.
+      const injected = typeof props.switchRead === 'function' && typeof props.switchSet === 'function'
+      const verbs = injected ? props : modeVerbs(sessionId)
       const [state, setState] = useState(() => ({
         phase: sessionId === undefined ? 'no-session' : 'reading',
         mode: undefined,
@@ -827,7 +878,7 @@
       }))
       /** Read the toggle and repaint; shared by mount and by the retry after a failure. */
       const readNow = (live) => {
-        readMode(sessionId, send1).then((result) => {
+        verbs.switchRead(send1).then((result) => {
           if (live !== undefined && !live()) return
           setState(result.ok === true
             ? { phase: 'ready', mode: result.mode, code: undefined, error: undefined }
@@ -844,7 +895,7 @@
         if (sessionId === undefined) return undefined
         let alive = true
         const stop = watchMenuSwitchChanges(sessionId, 'mode', () => {
-          readMode(sessionId, send1).then((result) => {
+          verbs.switchRead(send1).then((result) => {
             if (!alive || result.ok !== true) return
             setState({ phase: 'ready', mode: result.mode, code: undefined, error: undefined })
           })
@@ -868,7 +919,7 @@
             const seq = newestModeSeq(source.getSnapshot())
             if (seq === undefined || (seen !== undefined && seq <= seen)) return
             seen = seq
-            readMode(sessionId, send1).then((result) => {
+            verbs.switchRead(send1).then((result) => {
               // Nothing repaints a switch the user did not touch with a failure: a refused
               // or lost background read leaves the last known state and its line alone.
               if (!alive || result.ok !== true) return
@@ -903,7 +954,7 @@
         }
         const next = !modeShownOn(state.mode)
         setState((current) => ({ ...current, phase: 'busy' }))
-        void setModeEnabled(sessionId, next, send1).then((result) => {
+        void verbs.switchSet(next, send1).then((result) => {
           setState(result.ok === true
             ? { phase: 'ready', mode: result.mode, code: undefined, error: undefined }
             // A refused write leaves the last known state on screen and says why the click
@@ -944,10 +995,11 @@
     }
 
     /**
-     * Register the workflow switch in the composer tool row.
+     * Register the workflow switch as one row of the model menu.
      *
      * Same rule as the heartbeats: `locale: NS` only when a locale face exists, additive
-     * own id, and a refusing registry costs this switch and nothing else.
+     * own id, `inject` binding the row to the session the slot seated it on, and a refusing
+     * registry costs this switch and nothing else.
      * @param ctx - the browser plugin context.
      * @param i18n - live locale binding.
      * @returns a disposer, or `undefined` when the registry refused the entry.
@@ -957,6 +1009,7 @@
         name: SWITCH_SLOT,
         id: 'dsh-workflow-mode',
         order: MODE_SWITCH_ORDER,
+        inject: modeVerbs,
       }
       if (i18n.locale !== undefined) options.locale = NS
       try {
@@ -1085,7 +1138,7 @@
     }
 
     /**
-     * Mount the three tool-row switches and return one disposer that takes them away.
+     * Mount the three menu rows and return one disposer that takes them away.
      *
      * Auto-continue and self-iterate are heartbeats; the workflow switch is the session
      * toggle `/workflow on|off` writes. They share a slot and nothing else: each owns a

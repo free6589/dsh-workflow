@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { workflowCommand } from '../src/command.js'
 import { DEFAULT_CHILD_TIMEOUT_MS, DEFAULT_ITERATE_INTERVAL_MIN, DEFAULT_ITERATE_TEMPLATE, DEFAULT_LOOP_FAIL_STREAK, DEFAULT_LOOP_INTERVAL_MIN, DEFAULT_LOOP_MAX_ROUNDS, DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_TASKS, DEFAULT_REPLAN, DEFAULT_TIMEOUT_MS, HARD_LIMITS, REMOVED_CONFIG_KEYS } from '../src/config.js'
 import { ITERATE_ROUTE_PATH, ITERATE_TASK_TITLE, LOOP_ROUTE_PATH, LOOP_TASK_TITLE, LOOP_TOOL_NAME, createLoopService, loopPolicyFromConfig } from '../src/loop.js'
 import { createLoopTool, dispatchIterateAction, handleLoopRoute } from '../src/loop-surface.js'
@@ -57,6 +58,7 @@ interface Bundle {
   DSH_WORKFLOW_LOOP: LoopSwitchBundle
   DSH_WORKFLOW_ITERATE: LoopSwitchBundle
   DSH_WORKFLOW_MODE: ModeSwitchBundle
+  DSH_WORKFLOW_SESSION_MENU: { id: string, target: string, order: number }
   DSH_WORKFLOW_INTERNALS: {
     draftOf(value?: Record<string, unknown>): Draft
     validate(draft: Draft): Finding[]
@@ -156,11 +158,11 @@ type LoopSnapshotLike = {
 
 /** One answer from the mode route: the record as written, or the stated refusal. */
 type ModeAnswer =
-  | { ok: true, mode: { enabled: boolean, setBy?: string, turn?: number, workflowMode?: string } }
+  | { ok: true, mode: { enabled: boolean, setBy?: string, turn?: number, workflowMode?: string, source?: string } }
   | { ok: false, code: string, error: string }
 
 /**
- * The workflow switch (`DSH_WORKFLOW_MODE`): the `/workflow on|off` toggle as a dock button.
+ * The workflow switch (`DSH_WORKFLOW_MODE`): the `/workflow on|off` toggle as a menu row.
  *
  * It is not a heartbeat, so it has no interval and no `open`/`close` pair: `set(true)` is
  * `/workflow on`, `set(false)` is `/workflow off`, and both write the one session record the
@@ -1049,7 +1051,7 @@ function loadSwitchExports(): Record<string, unknown> {
   })
 }
 
-/** The loop switch's own share of the bundle (the shape every dock switch mounts with). */
+/** The loop switch's own share of the bundle (the shape every menu switch mounts with). */
 function loadSwitchBundle(): LoopSwitchBundle {
   return loadSwitchExports()['DSH_WORKFLOW_LOOP'] as LoopSwitchBundle
 }
@@ -4327,7 +4329,20 @@ describe('client progress tab: nodes, calls and the wire layer', () => {
 /* ------------------------------------------------------------------ loop switch -- */
 
 /**
- * The composer tool-row loop switch: the *user's* half of the repeat-run feature.
+ * The one slot all three switches register into, and the order the row it shares the
+ * slot with already occupies.
+ *
+ * `conversation.input.model.options` is the model selector's own session-scoped `list`
+ * slot — the rows appended after the model and reasoning controls in the root menu. The
+ * life-ledger bundle (`node_modules/life-ledger/client.js` in a DSH profile) registers
+ * there at order 20, so any row that must render after it needs a larger order; the
+ * three switches use 90, 91 and 92.
+ */
+const SHARED_SWITCH_SLOT = 'conversation.input.model.options'
+const LIFE_LEDGER_ORDER = 20
+
+/**
+ * The model-menu loop switch: the *user's* half of the repeat-run feature.
  *
  * Three things are pinned here, and none of them is cosmetic:
  * 1. **One operation, two callers.** The switch posts to the route `src/loop.ts` names,
@@ -4336,11 +4351,12 @@ describe('client progress tab: nodes, calls and the wire layer', () => {
  * 2. **User-only.** The tool refuses `open`; the browser path is the only one that opens.
  *    That asymmetry is the authorization, so it is asserted in the same test as the shared
  *    action list rather than trusted to a comment.
- * 3. **The composer tool row, and nothing else.** The switch is additive in
- *    `conversation.input.right` — the row's own list slot, rendered just before the model
- *    selector — and that selector is not read, moved or referenced.
+ * 3. **The model menu, and nothing else.** The switch is additive in
+ *    `conversation.input.model.options` — a row of the menu the model selector opens,
+ *    ordered after the life-ledger entry that shares the slot — and the selector itself
+ *    is not read, moved or referenced.
  */
-describe('client composer tool row: the loop switch (one Host operation, two callers)', () => {
+describe('client model menu: the loop switch (one Host operation, two callers)', () => {
   const SESSION = '2d7bd1e7-1111-2222-3333-444455556666'
   const zhDict = bundle.DSH_WORKFLOW_DICT['zh']!
   const enDict = bundle.DSH_WORKFLOW_DICT['en']!
@@ -4349,9 +4365,9 @@ describe('client composer tool row: the loop switch (one Host operation, two cal
   /** The switch section of the bundle source, for the "touches nothing else" checks. */
   const switchSource = (() => {
     const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
-    const start = source.indexOf('// ─── Composer tool row: the two heartbeat switches')
+    const start = source.indexOf('// ─── Composer model menu: the three switches')
     const end = source.indexOf('/** Required services for the page')
-    expect(start, 'the heartbeat switch section is in the bundle').toBeGreaterThan(0)
+    expect(start, 'the switch section is in the bundle').toBeGreaterThan(0)
     expect(end, 'the section ends where the page registration begins').toBeGreaterThan(start)
     return source.slice(start, end)
   })()
@@ -4438,7 +4454,7 @@ describe('client composer tool row: the loop switch (one Host operation, two cal
     expect(await loop.read(SESSION, null)).toMatchObject({ ok: false, code: 'loop/transport' })
   })
 
-  it('mounts in the tool row beside the model selector only, additive, and with the namespace when one exists', () => {
+  it('registers one row in the model menu, after the life-ledger entry, with every verb seated on the session', async () => {
     const registered: Array<{ options: Record<string, unknown>, component: unknown }> = []
     const ctx = (refuse = false) => ({
       slots: {
@@ -4455,14 +4471,34 @@ describe('client composer tool row: the loop switch (one Host operation, two cal
     try {
       loop.mount(ctx(), { locale: { bind: () => translator('zh') } })
       expect(registered).toHaveLength(1)
-      // The tool row's own list slot: the shell renders it immediately before
-      // `conversation.input.model`, so this entry sits left of the model selector.
-      expect(registered[0]!.options['name']).toBe('conversation.input.right')
-      expect(registered[0]!.options['id']).toBe(loop.switchId)
-      expect(registered[0]!.options['order']).toBe(loop.switchOrder)
+      const options = registered[0]!.options
+      // The model selector's own session-scoped list slot: a row of the menu it opens,
+      // ordered after the life-ledger entry that already occupies the slot.
+      expect(options['name']).toBe(SHARED_SWITCH_SLOT)
+      expect(options['id']).toBe(loop.switchId)
+      expect(options['order']).toBe(loop.switchOrder)
+      expect(options['order']).toBeGreaterThan(LIFE_LEDGER_ORDER)
       // A fresh id in a `list` slot: this adds a row, it does not replace a shipped one.
-      expect(registered[0]!.options['locale']).toBe('dsh-workflow')
+      expect(options['locale']).toBe('dsh-workflow')
       expect(registered[0]!.component).toBe(loop.component)
+
+      // The slot's per-session seat: the framework hands the row a session id, calls
+      // `inject(sessionId)` and merges the answer into the row's props. Every verb it
+      // returns reaches the Host route carrying that session id — this is the binding the
+      // menu row reads and writes through, not a second copy of it.
+      const inject = options['inject'] as (sessionId: string) => Record<string, (fetchImpl?: unknown) => Promise<LoopAnswer>>
+      expect(inject, 'the registration carries an inject seat').toBeTypeOf('function')
+      const verbs = inject(SESSION)
+      expect(Object.keys(verbs).sort()).toEqual(['switchClose', 'switchOpen', 'switchRead'])
+      const read = scriptedFetch([{ body: { ok: true, loop: { open: false, sessionId: SESSION } } }])
+      expect(await verbs['switchRead']!(read.fetchImpl)).toMatchObject({ ok: true })
+      expect(read.posted).toEqual([{ action: 'status', sessionId: SESSION }])
+      const open = scriptedFetch([{ body: { ok: true, loop: { open: true, sessionId: SESSION } } }])
+      expect(await verbs['switchOpen']!(open.fetchImpl)).toMatchObject({ ok: true })
+      expect(open.posted).toEqual([{ action: 'open', sessionId: SESSION }])
+      const close = scriptedFetch([{ body: { ok: true, loop: { open: false, sessionId: SESSION } } }])
+      expect(await verbs['switchClose']!(close.fetchImpl)).toMatchObject({ ok: true })
+      expect(close.posted).toEqual([{ action: 'close', sessionId: SESSION }])
 
       // No locale face ⇒ no namespace on the entry, exactly like the settings page.
       loop.mount(ctx(), {})
@@ -4475,12 +4511,19 @@ describe('client composer tool row: the loop switch (one Host operation, two cal
     }
   })
 
-  it('never reaches for the model selector or any DOM outside its own row', () => {
+  it('never reaches for the model selector, the tool row or any DOM outside its own row', () => {
     const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
-    expect(source).not.toMatch(/conversation\.input\.model/)
-    // The ambient strip under the card is no longer a mount point: the switches belong to
-    // the tool row, so the old slot must not creep back in as a second registration.
+    // The row sits in the selector's own list slot; the selector control itself is never
+    // registered against, so a bare `conversation.input.model` entry must not exist.
+    expect(source).not.toMatch(/'conversation\.input\.model'/)
+    // The composer tool row is no longer a mount point, and neither is the ambient strip
+    // under the card: the switches belong to the menu, so neither slot may creep back in
+    // as a second registration.
+    expect(source).not.toMatch(/conversation\.input\.right/)
     expect(source).not.toMatch(/conversation\.composer\.dock/)
+    // The Session Header menu is the separate presentation that stayed: removing the tool
+    // row must not have taken it with it.
+    expect(bundle.DSH_WORKFLOW_SESSION_MENU).toMatchObject({ id: 'dsh-workflow-switches', target: 'sessionHeader' })
     // The switch renders through React and posts through fetch; it never queries the page.
     expect(switchSource).not.toMatch(/querySelector/)
     expect(switchSource).not.toMatch(/getElementById/)
@@ -4734,7 +4777,7 @@ describe('client composer tool row: the loop switch (one Host operation, two cal
  * 4. **Its own row only.** No stylesheet rule, no DOM query, and no read of a neighbour
  *    switch's attributes.
  */
-describe('client composer tool row: the workflow switch (`/workflow on|off` as a button)', () => {
+describe('client model menu: the workflow switch (`/workflow on|off` as a button)', () => {
   const SESSION = '2d7bd1e7-1111-2222-3333-444455556666'
   const MODE = '/dsh-workflow/mode'
   const zhDict = bundle.DSH_WORKFLOW_DICT['zh']!
@@ -5209,7 +5252,7 @@ describe('client composer tool row: the workflow switch (`/workflow on|off` as a
     }
   })
 
-  it('mounts in the tool row after the two heartbeats, with the namespace when one exists', () => {
+  it('registers one menu row after the two heartbeats, and its verbs are bound to the seated session', async () => {
     const mode = modeSwitch()
     const registered: Array<{ options: Record<string, unknown>, component: unknown }> = []
     const ctx = (refuse = false) => ({
@@ -5227,14 +5270,29 @@ describe('client composer tool row: the workflow switch (`/workflow on|off` as a
     try {
       mode.mount(ctx(), { locale: { bind: () => translator('zh') } })
       expect(registered).toHaveLength(1)
-      // Same slot as the two heartbeats, still left of the model selector.
-      expect(registered[0]!.options['name']).toBe('conversation.input.right')
-      expect(registered[0]!.options['id']).toBe(mode.switchId)
-      // Third in the strip: the two heartbeats keep their orders (90, 91).
-      expect(registered[0]!.options['order']).toBe(92)
-      expect(registered[0]!.options['order']).toBeGreaterThan((bundle.DSH_WORKFLOW_ITERATE).switchOrder)
-      expect(registered[0]!.options['locale']).toBe('dsh-workflow')
+      const options = registered[0]!.options
+      // The model menu's own list slot, after the life-ledger entry that shares it.
+      expect(options['name']).toBe(SHARED_SWITCH_SLOT)
+      expect(options['id']).toBe(mode.switchId)
+      // Third row: the two heartbeats keep their orders (90, 91).
+      expect(options['order']).toBe(92)
+      expect(options['order']).toBeGreaterThan(bundle.DSH_WORKFLOW_ITERATE.switchOrder)
+      expect(options['order']).toBeGreaterThan(LIFE_LEDGER_ORDER)
+      expect(options['locale']).toBe('dsh-workflow')
       expect(registered[0]!.component).toBe(mode.component)
+
+      // The seated verbs: a read and a write, each posting the session id the slot
+      // resolved, so the menu row flips the record of the session it belongs to.
+      const inject = options['inject'] as (sessionId: string) => Record<string, (...args: unknown[]) => Promise<ModeAnswer>>
+      expect(inject, 'the registration carries an inject seat').toBeTypeOf('function')
+      const verbs = inject(SESSION)
+      expect(Object.keys(verbs).sort()).toEqual(['switchRead', 'switchSet'])
+      const read = scriptedFetch([{ body: { ok: true, action: 'status', mode: { enabled: false } } }])
+      expect(await verbs['switchRead']!(read.fetchImpl)).toMatchObject({ ok: true })
+      expect(read.posted).toEqual([{ action: 'status', sessionId: SESSION }])
+      const set = scriptedFetch([{ body: { ok: true, action: 'set', mode: { enabled: true } } }])
+      expect(await verbs['switchSet']!(true, set.fetchImpl)).toMatchObject({ ok: true })
+      expect(set.posted).toEqual([{ action: 'set', sessionId: SESSION, enabled: true }])
 
       // No locale face ⇒ no namespace on the entry, exactly like the page and the heartbeats.
       mode.mount(ctx(), {})
@@ -5348,9 +5406,10 @@ describe('client composer tool row: the workflow switch (`/workflow on|off` as a
     expect(modeSource).not.toMatch(/getElementById/)
     // No page-level CSS: the lamp and the rows are inline styles on this switch's own nodes.
     expect(modeSource).not.toMatch(/h\('style'/)
-    // It reads no other switch's attributes and no model selector.
+    // It reads no other switch's attributes and no model selector: the row registers in
+    // the selector's own list slot, which is not the same thing as reading the selector.
     expect(modeSource).not.toMatch(/data-loop-(toggle|state)|data-iterate-(toggle|state)/)
-    expect(modeSource).not.toMatch(/conversation\.input\.model/)
+    expect(modeSource).not.toMatch(/'conversation\.input\.model'/)
   })
 })
 
@@ -5363,7 +5422,7 @@ describe('client composer tool row: the workflow switch (`/workflow on|off` as a
  * route reading the session's own log, and the click's persistence is asserted by
  * reading that log back with `readModeRecord`. A mocked transport cannot pass this.
  */
-describe('client composer tool row: the workflow switch against the real Host route', () => {
+describe('client model menu: the workflow switch against the real Host route', () => {
   const SESSION = '4b1f0f6a-2222-3333-4444-555566667777'
   const zhDict = bundle.DSH_WORKFLOW_DICT['zh']!
 
@@ -5415,6 +5474,63 @@ describe('client composer tool row: the workflow switch against the real Host ro
       expect(noteText(off)).toBe(zhDict['mode.switch.off'])
       // The lamp agrees with the record, not with the click count.
       expect(walk(off).find((element) => element.props['data-mode-lamp'] !== undefined)!.props['data-mode-lamp']).toBe('off')
+    } finally {
+      ;(globalThis as unknown as { document?: unknown }).document = previousDocument
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('shares its state source with the `/workflow` command, through the row\'s injected verbs', async () => {
+    // One record, two callers: the menu row posts to the shipped mode route, and the slash
+    // command writes the same `plugin:dsh-workflow/mode` record `src/mode.ts` owns. This
+    // walks both directions over a real Session — a row write the command can read back,
+    // and a command write the row repaints on its next read — so neither side can grow a
+    // private copy of the toggle.
+    const session = SessionClass.create(SESSION as never)
+    const server = createServer((req, res) => {
+      const path = (req.url ?? '').split('?')[0]!
+      if (path !== CORE_MODE_ROUTE_PATH) {
+        res.statusCode = 404
+        res.end()
+        return
+      }
+      return void handleModeRoute({
+        sessions: { get: (id: string) => (id === SESSION ? session : undefined) },
+        fallback: () => false,
+      }, req, res)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address() as { port: number }
+    const previousDocument = (globalThis as unknown as { document?: unknown }).document
+    ;(globalThis as unknown as { document?: unknown }).document = { baseURI: `http://127.0.0.1:${address.port}/` }
+    try {
+      const mode = loadSwitchExports()['DSH_WORKFLOW_MODE'] as ModeSwitchBundle
+      let options: Record<string, unknown> | undefined
+      mode.mount({
+        slots: {
+          inject: (_name: string, factory: () => unknown) => factory(),
+          register: (entry: Record<string, unknown>) => { options = entry; return () => {} },
+        },
+      }, {})
+      const inject = options!['inject'] as (sessionId: string) => Record<string, (...args: unknown[]) => Promise<ModeAnswer>>
+      expect(inject, 'the menu row is seated with inject').toBeTypeOf('function')
+      const verbs = inject(SESSION)
+
+      // No record yet: the route answers the deployment default and nothing is written.
+      expect(readModeRecord(session)).toBeUndefined()
+      expect(await verbs['switchRead']!()).toMatchObject({ ok: true, mode: { enabled: false, source: 'default' } })
+
+      // The menu row's own verb writes the record the Host owns.
+      expect(await verbs['switchSet']!(true)).toMatchObject({ ok: true, mode: { enabled: true } })
+      expect(readModeRecord(session)).toMatchObject({ v: 1, enabled: true, setBy: 'switch:mode', workflowMode: 'full' })
+
+      // The command is the other caller of that record. Its `off` is what the menu row must
+      // show next: a fresh read through the row's verb, not a cached click.
+      const answered = workflowCommand().handler({ agent: { session, turn: 4 }, rawInput: 'off' })
+      expect(answered.kind).toBe('success')
+      expect(readModeRecord(session)).toMatchObject({ v: 1, enabled: false, setBy: 'command:/workflow off' })
+      expect(await verbs['switchRead']!()).toMatchObject({ ok: true, mode: { enabled: false, source: 'record' } })
     } finally {
       ;(globalThis as unknown as { document?: unknown }).document = previousDocument
       server.closeAllConnections()
