@@ -5,6 +5,8 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-06
+
 ### Changed / 变更
 
 - **三个会话开关挪进模型菜单 / The three session switches now live in the model menu** — 「自动续跑」「自动迭代」「启用workflow」以前画在输入框下面那条工具条上，现在改成模型菜单里的三行：点开输入框里的模型名，这三行就排在模型与推理选项之后、生活台账那一项之后，每行都带一句自己的状态（如「已关闭」或「已启用 · 每 60 分钟 · 还剩 10 轮」）。输入框工具条上的旧入口已经删掉，不是两个地方各画一份；会话标题菜单里的同一组开关保留，作为第二条路，改的仍是同一份会话设置。 / “Auto-continue”, “Auto-iterate” and “Enable workflow” used to be drawn in the strip under the message box. They are now three rows of the model menu: open that menu from the model name in the message box and the rows follow the model and reasoning controls, after the life-ledger item, each with its own state line (for example `Disabled`, or `Enabled · every 60 min · 10 rounds left`). The old entry in the composer strip is gone rather than duplicated, and the same three switches stay in the Session Header menu as a second way in, over the same session settings.
