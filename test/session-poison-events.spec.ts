@@ -18,6 +18,7 @@ import type { Session as SessionType } from '@deepseek-ai/dsh-session'
 import {
   PROGRESS_AGENT_END,
   PROGRESS_AGENT_IMAGE,
+  PROGRESS_AGENT_TITLE,
   PROGRESS_AGENT_START,
   PROGRESS_GUARDIAN_END,
   PROGRESS_GUARDIAN_FINDING,
