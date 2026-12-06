@@ -38,6 +38,44 @@ import type { RoleName } from './types.js'
 /** Languages this plugin ships copy for (the DSH client ships the same two ids). */
 export type NamingLanguage = 'zh' | 'en'
 
+/** How planner-generated task titles choose their language. */
+export type TaskTitleLanguageMode = 'follow' | 'input' | 'zh' | 'en'
+
+let syncedWebUiLanguage: NamingLanguage | undefined
+
+/** Store the active browser locale reported by the authenticated WebUI client. */
+export function setSyncedWebUiLanguage(value: unknown): NamingLanguage {
+  const tag = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  syncedWebUiLanguage = tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_') ? 'zh' : 'en'
+  return syncedWebUiLanguage
+}
+
+/** Most recently reported browser locale, or DSH's English fallback. */
+export function getSyncedWebUiLanguage(): NamingLanguage | undefined {
+  return syncedWebUiLanguage
+}
+
+/** Detect the dominant Chinese or English script in the user's objective. */
+export function detectTaskTitleLanguage(value: unknown): NamingLanguage {
+  if (typeof value !== 'string' || value.trim() === '') return 'zh'
+  const han = (value.match(/\p{Script=Han}/gu) ?? []).length
+  const latin = (value.match(/[A-Za-z]/g) ?? []).length
+  if (han === 0 && latin === 0) return 'zh'
+  // English words contain several Latin letters; scale them down against Han characters.
+  return han >= latin / 2.5 ? 'zh' : 'en'
+}
+
+/** Resolve one run's naming language without changing its execution language. */
+export function resolveTaskTitleLanguage(
+  mode: TaskTitleLanguageMode,
+  objective: unknown,
+  webUiLanguage: NamingLanguage | undefined = getSyncedWebUiLanguage(),
+): NamingLanguage {
+  if (mode === 'zh' || mode === 'en') return mode
+  if (mode === 'input') return detectTaskTitleLanguage(objective)
+  return webUiLanguage ?? 'en'
+}
+
 /** Lifecycle of one child call, as the panel may word it. */
 export type CallState = 'running' | 'ended' | 'failed' | 'cancelled' | 'interrupted'
 
@@ -200,10 +238,9 @@ export function resolveNamingLanguage(value: unknown): NamingLanguage {
  *
  * The DSH locale plugin owns the settings namespace `locale` and stores the
  * selection in its `preference` field (`@deepseek-ai/dsh-client-locale/lib/index.js:4-14`).
- * Its own documentation says absence "delegates to the browser": a Host cannot
- * observe `navigator.language`, so an unset preference is reported as `zh` rather
- * than guessed at, and the panel therefore never shows a language the Host cannot
- * justify.
+ * If no locale is available (headless/test context before the browser sync), preserve
+ * the historical Simplified Chinese fallback; the WebUI sends its actual active locale
+ * over the authenticated sync route when the browser is present.
  * @param descriptors - `ctx.settings.describe()` output, or nothing.
  * @returns the language to render.
  */
@@ -215,7 +252,10 @@ export function namingLanguageFromSettings(
     if (descriptor.ns !== 'locale') continue
     const value = descriptor.value
     if (typeof value !== 'object' || value === null) return 'zh'
-    return resolveNamingLanguage((value as { preference?: unknown }).preference)
+    const preference = (value as { preference?: unknown }).preference
+    if (typeof preference !== 'string' || preference.trim() === '') return 'zh'
+    const tag = preference.trim().toLowerCase()
+    return tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_') ? 'zh' : 'en'
   }
   return 'zh'
 }
@@ -540,6 +580,12 @@ const NAMING_LANGUAGE = (function (value) {
   return 'zh';
 })(args && args.naming ? args.naming.language : '');
 const NAMING = NAMING_COPY[NAMING_LANGUAGE];
+const NAMING_TITLE_LANGUAGE = (function (value, fallback) {
+  const tag = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (tag === 'en' || tag.indexOf('en-') === 0 || tag.indexOf('en_') === 0) return 'en';
+  if (tag === 'zh' || tag.indexOf('zh-') === 0 || tag.indexOf('zh_') === 0) return 'zh';
+  return fallback;
+})(args && args.naming ? args.naming.taskTitleLanguage : '', NAMING_LANGUAGE);
 const NAMING_TITLE_LIMIT = ${TASK_TITLE_DISPLAY_LIMIT};
 const NAMING_ELLIPSIS = ${JSON.stringify(TITLE_ELLIPSIS)};
 const NAMING_FINAL_MARK = ${JSON.stringify(SYNTHESIS_FINAL_MARK)};

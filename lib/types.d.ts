@@ -148,6 +148,8 @@ export interface WorkflowConfig {
     toolName?: string;
     /** Config-level default for the per-session workflow-mode toggle (`off` = normal chat). */
     workflowDefault?: 'on' | 'off';
+    /** Language for planner-generated titles only. */
+    taskTitleLanguage?: 'follow' | 'input' | 'zh' | 'en';
     /** Per-role ordered model chains (planner/worker/verifier/synthesizer/supervisor). */
     roles?: RoleRouting;
     /**
@@ -238,6 +240,8 @@ export interface ResolvedConfig {
     toolName: string;
     /** Config-level default for the per-session workflow-mode toggle (`off` = normal chat). */
     workflowDefault: 'on' | 'off';
+    /** Resolved language policy for planner-generated titles. */
+    taskTitleLanguage?: 'follow' | 'input' | 'zh' | 'en';
     /** Effective per-role chains; an empty array means "inherit the run's route". */
     roles: Record<RoleName, ModelRoute[]>;
     /**

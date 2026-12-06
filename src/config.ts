@@ -413,7 +413,7 @@ export const CONFIG_VERSION = 2
 
 /**
  * Every top-level key the configuration accepts, in schema order.
- * Twenty keys in the accepted surface; sixteen of them reach the settings
+ * Twenty-one keys in the accepted surface; seventeen of them reach the settings
  * page (`toolName`, `blockIntake`, `forceTeamRouting` and `configVersion` are
  * plain, not volatile, so the runtime projection drops them — pinned in
  * `test/settings-projection.spec.ts`).
@@ -424,6 +424,7 @@ export const CONFIG_VERSION = 2
 export const CONFIG_KEYS = [
   'toolName',
   'workflowDefault',
+  'taskTitleLanguage',
   'roles',
   'guardianModel',
   'synthesis',
@@ -652,6 +653,10 @@ export const Config = z.object({
   // `off` means a batch passes through to the model as normal chat until the
   // session turns workflow mode on (the runtime toggle overrides this default).
   workflowDefault: z.union([z.const('on'), z.const('off')]).default('off').volatile(),
+  // Title language does not affect the language used to execute or answer the task.
+  taskTitleLanguage: z.union([z.const('follow'), z.const('input'), z.const('zh'), z.const('en')])
+    .default('follow').description('Language for planner-generated task titles: follow the WebUI, detect the request language, or use Chinese/English. 自动生成的任务名称语言：跟随 WebUI、按用户输入判断，或固定中文/英文')
+    .volatile(),
   // concurrency (default 10, hard maximum 100), task cap (default 10, hard
   // maximum 100) and run deadline (default 0 = unlimited, no hard upper limit).
   // Every other former numeric limit is a fixed internal constant (see
@@ -1188,6 +1193,11 @@ export function resolveConfig(config: WorkflowConfig = {}): ResolvedConfig {
     throw new Error(`workflowDefault must be "on" or "off", got "${String(workflowDefaultRaw)}"`)
   }
   const workflowDefault = workflowDefaultRaw === undefined ? 'off' : workflowDefaultRaw
+  const taskTitleLanguageRaw: unknown = (config as { taskTitleLanguage?: unknown }).taskTitleLanguage
+  const taskTitleLanguage = taskTitleLanguageRaw === undefined ? 'follow' : taskTitleLanguageRaw
+  if (taskTitleLanguage !== 'follow' && taskTitleLanguage !== 'input' && taskTitleLanguage !== 'zh' && taskTitleLanguage !== 'en') {
+    throw new Error(`taskTitleLanguage must be "follow", "input", "zh", or "en", got "${String(taskTitleLanguageRaw)}"`)
+  }
   // The final-answer policy (T4: `layered` default, markdown direct output). A
   // removed `deterministic` value in an old patch is an unknown value now (R-06).
   const synthesisRaw: unknown = (config as { synthesis?: unknown }).synthesis
@@ -1257,6 +1267,7 @@ export function resolveConfig(config: WorkflowConfig = {}): ResolvedConfig {
     ...guardianModel === undefined ? {} : { guardianModel },
     synthesis,
     workflowDefault,
+    taskTitleLanguage,
     maxConcurrency: integer('maxConcurrency', config.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY, 1, HARD_LIMITS.maxConcurrency),
     maxRetries,
     maxTasks: integer('maxTasks', config.maxTasks ?? DEFAULT_MAX_TASKS, 1, HARD_LIMITS.maxTasks),

@@ -35,6 +35,8 @@
 
       // T5 visible-field labels only (no hints, no Danger, no read-only).
       'field.workflowDefault': 'Default before /workflow',
+      'field.taskTitleLanguage': 'Task title language',
+      'field.taskTitleLanguage.hint': 'Affects planner-generated task names only. Follow the active WebUI language, detect the language of your request, or pin Chinese/English.',
       'field.maxConcurrency': 'Jobs at once',
       'field.maxTasks': 'Splits per job',
       'field.timeoutMs': 'Run deadline (minutes)',
@@ -58,6 +60,10 @@
 
       'option.workflowDefault.off': 'Off',
       'option.workflowDefault.on': 'On',
+      'option.taskTitleLanguage.follow': 'Follow WebUI',
+      'option.taskTitleLanguage.input': 'Detect from request',
+      'option.taskTitleLanguage.zh': 'Chinese',
+      'option.taskTitleLanguage.en': 'English',
       'option.loopEnabled.off': 'Off',
       'option.loopEnabled.on': 'On',
       'option.replan.off': 'Off',
@@ -344,6 +350,8 @@
 
       // T5 visible-field labels only (no hints, no Danger, no read-only).
       'field.workflowDefault': '没打 /workflow 时的默认',
+      'field.taskTitleLanguage': '任务名称语言',
+      'field.taskTitleLanguage.hint': '只影响规划器自动生成的任务名称，不改变任务内容。可跟随 WebUI、按用户输入判断，或固定中文/英文。',
       'field.maxConcurrency': '同时干几件',
       'field.maxTasks': '一次拆几件',
       'field.timeoutMs': '运行死线（分钟）',
@@ -367,6 +375,10 @@
 
       'option.workflowDefault.off': '关',
       'option.workflowDefault.on': '开',
+      'option.taskTitleLanguage.follow': '跟随 WebUI（默认）',
+      'option.taskTitleLanguage.input': '按用户输入判断',
+      'option.taskTitleLanguage.zh': '固定中文',
+      'option.taskTitleLanguage.en': '固定英文',
       'option.loopEnabled.off': '关',
       'option.loopEnabled.on': '开',
       'option.replan.off': '关',

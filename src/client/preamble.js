@@ -115,6 +115,7 @@ window.__ModuleLoader__.load({
       // Total switch (mock “总开关”): `off` means normal chat until the session
       // turns workflow mode on; the session toggle overrides this default.
       { key: 'workflowDefault', group: 'mode', kind: 'enum', options: ['off', 'on'], def: 'off' },
+      { key: 'taskTitleLanguage', group: 'mode', kind: 'enum', options: ['follow', 'input', 'zh', 'en'], def: 'follow' },
       // The two advanced numbers (mock “高级”): documented engine-hook limits.
       // Bounds mirror HARD_LIMITS.maxConcurrency / maxTasks (100) and
       // DEFAULT_MAX_CONCURRENCY / DEFAULT_MAX_TASKS (10); test/client.spec.ts

@@ -48,6 +48,7 @@ export interface WorkflowRequestPayload {
         /** Copy language for every user-visible progress string (Issue #22 P1-3). */
         naming: {
             language: NamingLanguage;
+            taskTitleLanguage: NamingLanguage;
         };
         /**
          * Compiled earlier rounds of this session (v0.5), already bounded and

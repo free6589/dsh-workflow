@@ -144,6 +144,9 @@ function planPrompt(resubmitReason) {
   ].concat(resubmitLines, [
     'You decide the split: how many tasks this objective honestly needs (1-' + maxTasks + '), their boundaries, their order, and whether continuing after a failed task is worth it. Nothing below prescribes a number: a single task that honestly covers the objective is a correct plan, and so is a wave of independent tasks; what is wrong is a split that invents work or a split that drops work.',
     'Every task must have: id (unique, short, letters/numbers/_-), title, objective, expectedOutput, acceptanceCriteria (non-empty testable checks), context, constraints.',
+    NAMING_TITLE_LANGUAGE === 'zh'
+      ? 'Write generated task titles in concise Simplified Chinese. Prefer a short action phrase of 6-18 Chinese characters; do not put explanations or full task descriptions in the title.'
+      : 'Write generated task titles in concise English. Prefer a short action phrase of 3-8 words; do not put explanations or full task descriptions in the title.',
     'Respect these limits exactly: workflow objective <= 32000 chars; each task title <= 160 chars; task objective/expectedOutput/context <= 4000 chars each; 1-20 acceptanceCriteria each <= 1000 chars; 0-20 constraints each <= 1000 chars; combined serialized tasks <= 48000 chars. Output outside these limits is rejected. These limits are the gate, not the plan: they say what shape a task may have, never how many to write.',
     'The constraints array is for execution constraints on the worker (scope, safety, non-goals). Never put planning-phase instructions such as "do not execute work" in it; every task will be executed by a worker after planning.',
     // Wave 3 + Wave 4: ordering is expressed through waves and dependsOn. The

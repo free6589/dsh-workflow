@@ -14,7 +14,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { WorkflowRun, WorkflowStartRequest, WorkflowStopReason } from '@deepseek-ai/dsh-workflow'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { namingLanguageFromSettings, taskGroupTitle } from './naming.js'
+import { getSyncedWebUiLanguage, namingLanguageFromSettings, taskGroupTitle } from './naming.js'
 import type { NamingLanguage } from './naming.js'
 import {
   FIXED_MAX_ACTIVE_RUNS, FIXED_MAX_ACTIVE_RUNS_TOTAL, FIXED_RECORD_LIMIT, FIXED_RECORD_RUNS,
@@ -780,21 +780,22 @@ function sessionOfAgent(agent: Agent): Session | undefined {
  * plugin owns the `locale` namespace and stores the selection in its `preference`
  * field (`@deepseek-ai/dsh-client-locale/lib/index.js:4-14`), and this plugin
  * already reads the same projection for its settings page (`src/settings.ts`).
- * An absent preference means "delegate to the browser", which a Host cannot
- * observe, so it falls back to the shipped Chinese copy rather than inventing one.
+ * An absent stored preference is covered by the browser's authenticated locale sync;
+ * before that arrives, DSH's shipped locale fallback is English.
  * @param ctx - plugin context.
  * @returns the language the panel should render in.
  */
 export function progressNamingLanguage(ctx: Context): NamingLanguage {
   try {
     const get = (ctx as unknown as { get?: unknown }).get
-    if (typeof get !== 'function') return 'zh'
+    if (typeof get !== 'function') return getSyncedWebUiLanguage() ?? 'zh'
     const settings = (get as (key: string) => unknown).call(ctx, 'settings') as
       { describe?: (options?: { redactSecrets?: boolean }) => { ns?: unknown, value?: unknown }[] } | undefined
-    if (settings === undefined || typeof settings.describe !== 'function') return 'zh'
-    return namingLanguageFromSettings(settings.describe({ redactSecrets: true }))
+    if (settings === undefined || typeof settings.describe !== 'function') return getSyncedWebUiLanguage() ?? 'zh'
+    const fromSettings = namingLanguageFromSettings(settings.describe({ redactSecrets: true }))
+    return getSyncedWebUiLanguage() ?? fromSettings
   } catch {
-    return 'zh'
+    return getSyncedWebUiLanguage() ?? 'zh'
   }
 }
 

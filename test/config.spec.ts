@@ -119,13 +119,13 @@ describe('configuration surface', () => {
   })
 
   it('ignores every removed key and hands the load path its name (D-155)', () => {
-    // The surface keeps exactly 20 keys (nine plus childTimeoutMs, the mid-run
+    // The surface keeps exactly 21 keys (ten plus childTimeoutMs, the mid-run
     // replan switch, the four repeat-run keys, the two self-iteration keys, the
     // Q8 guardianModel single route, the block-intake switch and the forced-team
-    // route switch); the other 25 are removed now, including the two M3.3 deleted
+    // route switch); the other 26 are removed now, including the two M3.3 deleted
     // the front desk's routing with (`mode`, `legacyGate`).
     expect(CONFIG_KEYS).toEqual([
-      'toolName', 'workflowDefault', 'roles', 'guardianModel', 'synthesis',
+      'toolName', 'workflowDefault', 'taskTitleLanguage', 'roles', 'guardianModel', 'synthesis',
       'maxConcurrency', 'maxTasks', 'timeoutMs', 'childTimeoutMs', 'replan', 'switchOnRateLimit',
       'loopEnabled', 'loopMaxRounds', 'loopFailStreak', 'loopIntervalMin',
       'iterateIntervalMin', 'iterateTemplate', 'blockIntake',
@@ -141,6 +141,11 @@ describe('configuration surface', () => {
     }
     // Spot checks: the typo suggestion still works for surviving keys — the removed-key
     // exemption must not swallow the unknown-key refusal (R-06).
+    expect(resolveConfig({} as never).taskTitleLanguage).toBe('follow')
+    for (const value of ['follow', 'input', 'zh', 'en'] as const) {
+      expect(resolveConfig({ taskTitleLanguage: value } as never).taskTitleLanguage).toBe(value)
+    }
+    expect(() => resolveConfig({ taskTitleLanguage: 'auto' } as never)).toThrow(/taskTitleLanguage/)
     expect(() => resolveConfig({ maxConcurreny: 2 } as never)).toThrow(/did you mean "maxConcurrency"/)
   })
 
@@ -566,15 +571,15 @@ describe('route validation against the runtime', () => {
     const projected = Object.keys(descriptor.value).sort()
     expect(projected).not.toContain('toolName')   // not volatile => not projected
     expect(projected).not.toContain('configVersion')   // not volatile => not projected
-    // The page is the 16 volatile keys (toolName/configVersion are structural and
+    // The page is the 17 volatile keys (toolName/configVersion are structural and
     // blockIntake is load-time only); replan is the switch in the "自动接着干" group,
     // switchOnRateLimit the 429 checkbox (Sec.3-2) in the role group.
     expect(projected).toEqual([
       'childTimeoutMs', 'guardianModel', 'iterateIntervalMin', 'iterateTemplate', 'loopEnabled',
       'loopFailStreak', 'loopIntervalMin', 'loopMaxRounds', 'maxConcurrency', 'maxTasks', 'replan',
-      'roles', 'switchOnRateLimit', 'synthesis', 'timeoutMs', 'workflowDefault',
+      'roles', 'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'workflowDefault',
     ])
-    expect(projected).toHaveLength(16)
+    expect(projected).toHaveLength(17)
     const ctx = ctxWith({
       settings: { configure: () => () => {}, describe: () => [descriptor] },
     })
@@ -594,10 +599,10 @@ describe('route validation against the runtime', () => {
     const surface = describeSurface(ctx)
     expect(surface.level).toBe('info')
     expect(surface.text).toContain('identified by value')
-    // The log states both numbers: 16 volatile keys reach the generated page,
-    // 19 are accepted (toolName/configVersion are plain, not volatile, and
+    // The log states both numbers: 17 volatile keys reach the generated page,
+    // 21 are accepted (toolName/configVersion are plain, not volatile, and
     // blockIntake is read at load time only).
-    expect(surface.text).toContain(`16 of ${CONFIG_KEYS.length} field(s) on the page`)
+    expect(surface.text).toContain(`17 of ${CONFIG_KEYS.length} field(s) on the page`)
     // A foreign schema is not ours, and no field list may be invented from it.
     const foreign = ctxWith({
       settings: {

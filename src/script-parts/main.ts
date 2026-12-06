@@ -6,7 +6,7 @@ import { shardCountFor } from '../shards.js'
 import { REPLAN_LIMITS } from '../replan.js'
 import { STEERING_TOOL_NAME } from '../steering.js'
 import { CAPTAIN_MEMORY_LIMITS } from '../captain-memory.js'
-import { phaseLabel, runTitle } from '../naming.js'
+import { phaseLabel, resolveTaskTitleLanguage, runTitle } from '../naming.js'
 import type { NamingLanguage } from '../naming.js'
 import type { FailureClass, ModelRoute, NormalizedTask, ResolvedConfig, RoleName, SynthesisPolicy } from '../types.js'
 import { SUMMARY_MAX_ATTEMPTS, PLANNER_LEG_CALLS } from './params.js'
@@ -1148,7 +1148,7 @@ export interface WorkflowRequestPayload {
     /** Failure classes that advance a role's chain; empty = built-in policy. */
     switchOn: FailureClass[]
     /** Copy language for every user-visible progress string (Issue #22 P1-3). */
-    naming: { language: NamingLanguage }
+    naming: { language: NamingLanguage; taskTitleLanguage: NamingLanguage }
     /**
      * Compiled earlier rounds of this session (v0.5), already bounded and
      * redacted by `src/carryover.ts`. Absent on a first round.
@@ -1478,7 +1478,10 @@ export function buildWorkflowRequest(
       // Sec.3-2: the built-in policy (empty list) unless the operator unticked the
       // 429 box, in which case the remaining six classes are named explicitly.
       switchOn: config.switchOnRateLimit ? [...FIXED_SWITCH_ON] : [...FIXED_SWITCH_ON_WITHOUT_RATE_LIMIT],
-      naming: { language: namingLanguage },
+      naming: {
+        language: namingLanguage,
+        taskTitleLanguage: resolveTaskTitleLanguage(config.taskTitleLanguage ?? 'follow', objective, namingLanguage),
+      },
       // Cross-round carry-over (v0.5): the earlier rounds of this session, already
       // compiled and bounded by src/carryover.ts. Omitted entirely when there is
       // nothing to carry, so a first-round payload stays byte-identical to the

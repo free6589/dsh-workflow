@@ -2841,7 +2841,7 @@
       '.gw-progress-pnode[data-kind="start"] .gw-progress-pnode-body, .gw-progress-pnode[data-kind="plan"] .gw-progress-pnode-body, .gw-progress-pnode[data-kind="summarize"] .gw-progress-pnode-body, .gw-progress-pnode[data-kind="accept"] .gw-progress-pnode-body, .gw-progress-pnode[data-kind="end"] .gw-progress-pnode-body { justify-content: center; border-radius: 999px; }',
       '.gw-progress-pnode[data-kind="accept"] .gw-progress-pnode-body { min-height: 56px; }',
       '.gw-progress-pnode-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }',
-      '.gw-progress-pnode-word { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }',
+      '.gw-progress-pnode-word { min-width: 0; flex: 1 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: 13px; line-height: 1.25; font-weight: 600; }',
       '.gw-progress-pnode[data-kind="task"] .gw-progress-pnode-word { font-size: 12px; }',
       '.gw-progress-pnode[data-kind="sub"] .gw-progress-pnode-word { font-size: 11px; font-weight: 500; }',
       '.gw-progress-pnode[data-kind="start"] .gw-progress-pnode-word, .gw-progress-pnode[data-kind="end"] .gw-progress-pnode-word { flex: 0 1 auto; }',
@@ -3033,7 +3033,7 @@
       // lines, and nothing is stacked into a column — that would destroy the fork.
       '@media (max-width: 720px) {',
       '  .gw-progress-pnode[data-kind] .gw-progress-pnode-body { min-height: 34px; padding: 4px 8px; }',
-      '  .gw-progress-pnode-word { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }',
+      '  .gw-progress-pnode-word { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }',
       '  .gw-progress-run { white-space: normal; overflow-wrap: anywhere; }',
       '  .gw-progress-count { flex: 1 0 100%; min-width: 0; }',
       '}',
