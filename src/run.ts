@@ -788,14 +788,14 @@ function sessionOfAgent(agent: Agent): Session | undefined {
 export function progressNamingLanguage(ctx: Context): NamingLanguage {
   try {
     const get = (ctx as unknown as { get?: unknown }).get
-    if (typeof get !== 'function') return getSyncedWebUiLanguage() ?? 'en'
+    if (typeof get !== 'function') return getSyncedWebUiLanguage() ?? 'zh'
     const settings = (get as (key: string) => unknown).call(ctx, 'settings') as
       { describe?: (options?: { redactSecrets?: boolean }) => { ns?: unknown, value?: unknown }[] } | undefined
-    if (settings === undefined || typeof settings.describe !== 'function') return getSyncedWebUiLanguage() ?? 'en'
+    if (settings === undefined || typeof settings.describe !== 'function') return getSyncedWebUiLanguage() ?? 'zh'
     const fromSettings = namingLanguageFromSettings(settings.describe({ redactSecrets: true }))
     return getSyncedWebUiLanguage() ?? fromSettings
   } catch {
-    return getSyncedWebUiLanguage() ?? 'en'
+    return getSyncedWebUiLanguage() ?? 'zh'
   }
 }
 

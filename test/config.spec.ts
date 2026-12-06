@@ -571,15 +571,15 @@ describe('route validation against the runtime', () => {
     const projected = Object.keys(descriptor.value).sort()
     expect(projected).not.toContain('toolName')   // not volatile => not projected
     expect(projected).not.toContain('configVersion')   // not volatile => not projected
-    // The page is the 16 volatile keys (toolName/configVersion are structural and
+    // The page is the 17 volatile keys (toolName/configVersion are structural and
     // blockIntake is load-time only); replan is the switch in the "自动接着干" group,
     // switchOnRateLimit the 429 checkbox (Sec.3-2) in the role group.
     expect(projected).toEqual([
       'childTimeoutMs', 'guardianModel', 'iterateIntervalMin', 'iterateTemplate', 'loopEnabled',
       'loopFailStreak', 'loopIntervalMin', 'loopMaxRounds', 'maxConcurrency', 'maxTasks', 'replan',
-      'roles', 'switchOnRateLimit', 'synthesis', 'timeoutMs', 'workflowDefault',
+      'roles', 'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'workflowDefault',
     ])
-    expect(projected).toHaveLength(16)
+    expect(projected).toHaveLength(17)
     const ctx = ctxWith({
       settings: { configure: () => () => {}, describe: () => [descriptor] },
     })

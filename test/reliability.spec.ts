@@ -462,7 +462,7 @@ describe('reliability: live configuration and diagnostics', () => {
     expect(described.level).toBe('info')
     expect(described.text).toContain('page auto-generated')
     expect(described.text).toContain('dsh-workflow')
-    expect(described.text).toContain(`16 of ${CONFIG_KEYS.length} field(s) on the page`)
+    expect(described.text).toContain(`17 of ${CONFIG_KEYS.length} field(s) on the page`)
     expect(described.text).toContain('schema matches')
   })
 })

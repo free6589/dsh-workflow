@@ -292,16 +292,16 @@ describe('P1-3: two languages, no per-run configuration', () => {
     expect(JSON.stringify(NAMING_COPY)).not.toContain('Supervisor')
   })
 
-  it('reads the language from the Host locale setting, defaulting to English', () => {
+  it('reads the language from the Host locale setting, defaulting to Chinese', () => {
     expect(resolveNamingLanguage('en')).toBe('en')
     expect(resolveNamingLanguage('en-GB')).toBe('en')
     expect(resolveNamingLanguage('zh')).toBe('zh')
     expect(resolveNamingLanguage(undefined)).toBe('zh')
     expect(resolveNamingLanguage(42)).toBe('zh')
     expect(namingLanguageFromSettings([{ ns: 'locale', value: { preference: 'en' } }])).toBe('en')
-    expect(namingLanguageFromSettings([{ ns: 'locale', value: {} }])).toBe('en')
-    expect(namingLanguageFromSettings([{ ns: 'other', value: { preference: 'en' } }])).toBe('en')
-    expect(namingLanguageFromSettings(undefined)).toBe('en')
+    expect(namingLanguageFromSettings([{ ns: 'locale', value: {} }])).toBe('zh')
+    expect(namingLanguageFromSettings([{ ns: 'other', value: { preference: 'en' } }])).toBe('zh')
+    expect(namingLanguageFromSettings(undefined)).toBe('zh')
   })
 
   it('chooses task-title language from the UI, request, or fixed preference', () => {

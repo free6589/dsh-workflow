@@ -238,27 +238,26 @@ export function resolveNamingLanguage(value: unknown): NamingLanguage {
  *
  * The DSH locale plugin owns the settings namespace `locale` and stores the
  * selection in its `preference` field (`@deepseek-ai/dsh-client-locale/lib/index.js:4-14`).
- * Its own documentation says absence "delegates to the browser": a Host cannot
- * observe `navigator.language`, so an unset preference is reported as `zh` rather
- * than guessed at, and the panel therefore never shows a language the Host cannot
- * justify.
+ * If no locale is available (headless/test context before the browser sync), preserve
+ * the historical Simplified Chinese fallback; the WebUI sends its actual active locale
+ * over the authenticated sync route when the browser is present.
  * @param descriptors - `ctx.settings.describe()` output, or nothing.
  * @returns the language to render.
  */
 export function namingLanguageFromSettings(
   descriptors: readonly { ns?: unknown, value?: unknown }[] | undefined,
 ): NamingLanguage {
-  if (descriptors === undefined) return 'en'
+  if (descriptors === undefined) return 'zh'
   for (const descriptor of descriptors) {
     if (descriptor.ns !== 'locale') continue
     const value = descriptor.value
-    if (typeof value !== 'object' || value === null) return 'en'
+    if (typeof value !== 'object' || value === null) return 'zh'
     const preference = (value as { preference?: unknown }).preference
-    if (typeof preference !== 'string' || preference.trim() === '') return 'en'
+    if (typeof preference !== 'string' || preference.trim() === '') return 'zh'
     const tag = preference.trim().toLowerCase()
     return tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_') ? 'zh' : 'en'
   }
-  return 'en'
+  return 'zh'
 }
 
 /**

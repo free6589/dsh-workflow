@@ -1870,6 +1870,7 @@ describe('client settings page: draft, validation and path ops', () => {
   it('follows a renamed Loader row instead of silently losing the page (t34 residual)', () => {
     const fullValue = () => ({
       workflowDefault: 'off',
+      taskTitleLanguage: 'follow',
       maxConcurrency: 10,
       maxTasks: 10,
       timeoutMs: 0,
