@@ -5,6 +5,8 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
 ### Added / 新增
 
 - **Configurable planner title language / 任务名称语言可配置** — choose to follow the active WebUI language, detect the dominant language in the user's request, or pin Simplified Chinese / English. Browser-derived locale is synchronized over the authenticated Host route without being written into the profile. Planner-generated titles are prompted to stay concise, and progress graph labels wrap to two lines while retaining the complete title for inspection. / 可选择跟随当前 WebUI 语言、按用户输入中的主要语言判断，或固定中文、英文。浏览器自动识别出的语言通过认证接口同步给宿主，但不会写入 profile。规划器会被要求生成简短任务名称；进度图标题最多显示两行，完整名称仍可查看。
