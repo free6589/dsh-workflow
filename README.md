@@ -140,14 +140,15 @@ Most users can start with defaults. To set a few basic limits in `cordis.patch.y
 `timeoutMs: 0` means the whole run has no run-level deadline. A positive value sets the deadline in milliseconds.
 
 <details>
-<summary><strong>Advanced configuration reference — all twenty accepted keys</strong></summary>
+<summary><strong>Advanced configuration reference — all twenty-one accepted keys</strong></summary>
 
-Configuration belongs under the `dsh-workflow` bundle row. The schema accepts exactly twenty keys. Unknown keys or misspellings are rejected with a suggestion. Older keys no longer used by the plugin are ignored and named in the load log and settings page.
+Configuration belongs under the `dsh-workflow` bundle row. The schema accepts exactly twenty-one keys. Unknown keys or misspellings are rejected with a suggestion. Older keys no longer used by the plugin are ignored and named in the load log and settings page.
 
 | Key | Default | Limit | Meaning |
 |---|---|---|---|
 | `toolName` | See defaults below | Current schema | Accepted plugin setting. |
-| `workflowDefault` | See defaults below | Current schema | Accepted plugin setting. |
+| `workflowDefault` | `off` | `on` / `off` | Default workflow mode before `/workflow`. |
+| `taskTitleLanguage` | `follow` | `follow` / `input` / `zh` / `en` | Language for planner-generated task titles only. |
 | `roles` | See defaults below | Current schema | Accepted plugin setting. |
 | `guardianModel` | See defaults below | Current schema | Accepted plugin setting. |
 | `synthesis` | See defaults below | Current schema | Accepted plugin setting. |
@@ -167,7 +168,7 @@ Configuration belongs under the `dsh-workflow` bundle row. The schema accepts ex
 | `forceTeamRouting` | See defaults below | Current schema | Accepted plugin setting. |
 | `configVersion` | See defaults below | Current schema | Accepted plugin setting. |
 
-Defaults: `toolName` = `dsh_workflow`; `workflowDefault` = `off`; `roles` = empty chains; `guardianModel` = empty; `synthesis` = `layered`; `maxConcurrency` = 10 (hard maximum 100); `maxTasks` = 10 (hard maximum 100); `timeoutMs` = 0 (unlimited); `childTimeoutMs` = 7200000 (120 min); `replan` = true; `switchOnRateLimit` = true; `loopEnabled` = false; `loopMaxRounds` = 10; `loopFailStreak` = 3; `loopIntervalMin` = 0; `iterateIntervalMin` = 0; `iterateTemplate` = built-in template; `blockIntake` = true; `forceTeamRouting` = true; `configVersion` = 2.
+Defaults: `toolName` = `dsh_workflow`; `workflowDefault` = `off`; `taskTitleLanguage` = `follow`; `roles` = empty chains; `guardianModel` = empty; `synthesis` = `layered`; `maxConcurrency` = 10 (hard maximum 100); `maxTasks` = 10 (hard maximum 100); `timeoutMs` = 0 (unlimited); `childTimeoutMs` = 7200000 (120 min); `replan` = true; `switchOnRateLimit` = true; `loopEnabled` = false; `loopMaxRounds` = 10; `loopFailStreak` = 3; `loopIntervalMin` = 0; `iterateIntervalMin` = 0; `iterateTemplate` = built-in template; `blockIntake` = true; `forceTeamRouting` = true; `configVersion` = 2.
 
 A role route uses `{ provider, model }` and may set `maxInFlight` (1–64). Each role can have an ordered fallback chain of up to 50 routes.
 

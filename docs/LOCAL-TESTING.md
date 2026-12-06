@@ -56,7 +56,7 @@ The check opens the actual progress-page component and its shipped stylesheet in
 
 Configuration keys and their hard limits are listed in the
 [README configuration table](../README.md#configuration-reference).
-The plugin accepts exactly twenty keys (`toolName`, `workflowDefault`, `roles`,
+The plugin accepts exactly twenty-one keys (`toolName`, `workflowDefault`, `taskTitleLanguage`, `roles`,
 `guardianModel`, `synthesis`, `maxConcurrency`, `maxTasks`, `timeoutMs`, `childTimeoutMs`, `replan`, `switchOnRateLimit`, `loopEnabled`,
 `loopMaxRounds`, `loopFailStreak`, `loopIntervalMin`, `iterateIntervalMin`,
 `iterateTemplate`, `blockIntake`, `forceTeamRouting`, `configVersion`);

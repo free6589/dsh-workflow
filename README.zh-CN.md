@@ -140,14 +140,15 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 `timeoutMs: 0` 表示整次工作流不设运行时限。设为大于 0 的数字时，单位是毫秒。
 
 <details>
-<summary><strong>高级配置参考（全部二十个有效配置项）</strong></summary>
+<summary><strong>高级配置参考（全部二十一个有效配置项）</strong></summary>
 
-配置写在 `dsh-workflow` bundle 行下。本插件实际接受的配置键正好二十个。未知或拼错的键会被拒绝并给出建议。已经移除的旧键会被忽略，载入日志和设置页会点名提醒。
+配置写在 `dsh-workflow` bundle 行下。本插件实际接受的配置键正好二十一个。未知或拼错的键会被拒绝并给出建议。已经移除的旧键会被忽略，载入日志和设置页会点名提醒。
 
 | 配置键 | 默认值 | 限制 | 用途 |
 |---|---|---|---|
 | `toolName` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
-| `workflowDefault` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
+| `workflowDefault` | `off` | `on` / `off` | `/workflow` 前的默认工作流模式。 |
+| `taskTitleLanguage` | `follow` | `follow` / `input` / `zh` / `en` | 仅决定规划器自动生成的任务名称使用哪种语言。 |
 | `roles` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `guardianModel` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `synthesis` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
@@ -167,7 +168,9 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 | `forceTeamRouting` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `configVersion` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 
-详细默认值：`toolName` = `dsh_workflow`；`workflowDefault` = `off`；`roles` = 空链；`guardianModel` = 空；`synthesis` = `layered`；`maxConcurrency` = 10（硬上限 100）；`maxTasks` = 10（硬上限 100）；`timeoutMs` = 0（不限时）；`childTimeoutMs` = 7200000（120 分钟）；`replan` = true；`switchOnRateLimit` = true；`loopEnabled` = false；`loopMaxRounds` = 10；`loopFailStreak` = 3；`loopIntervalMin` = 0；`iterateIntervalMin` = 0；`iterateTemplate` = 内置模板；`blockIntake` = true；`forceTeamRouting` = true；`configVersion` = 2。
+详细默认值：`toolName` = `dsh_workflow`；`workflowDefault` = `off`；`taskTitleLanguage` = `follow`；`roles` = 空链；`guardianModel` = 空；`synthesis` = `layered`；`maxConcurrency` = 10（硬上限 100）；`maxTasks` = 10（硬上限 100）；`timeoutMs` = 0（不限时）；`childTimeoutMs` = 7200000（120 分钟）；`replan` = true；`switchOnRateLimit` = true；`loopEnabled` = false；`loopMaxRounds` = 10；`loopFailStreak` = 3；`loopIntervalMin` = 0；`iterateIntervalMin` = 0；`iterateTemplate` = 内置模板；`blockIntake` = true；`forceTeamRouting` = true；`configVersion` = 2。
+
+`taskTitleLanguage` 有四种模式：`follow` 跟随当前 WebUI 语言，`input` 根据本次用户输入中的中英文占比判断，`zh` 固定中文，`en` 固定英文。它只影响规划器生成的任务标题，不翻译调用者自己提供的任务标题，也不改变执行语言。
 
 角色路由使用 `{ provider, model }`，还可以可选设置 `maxInFlight`（1–64）限制同一路由同时处理的调用数。每个角色最多可设置 50 条有序备用路由。
 
