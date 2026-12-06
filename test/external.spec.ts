@@ -174,10 +174,10 @@ describe('foreign-child bridge: pure rules', () => {
   it('extracts one useful task-title line, strips markdown, redacts secrets and ignores code fences', () => {
     expect(externalTaskTitleOf({
       role: 'user',
-      content: [{ type: 'text', text: '# 修复登录接口 token=supersecret123\\n第二行不进入标题' }],
+      content: [{ type: 'text', text: '# 修复登录接口 token=supersecret123\n第二行不进入标题' }],
     })).toBe('修复登录接口 token=[REDACTED]')
     expect(externalTaskTitleOf({ content: [{ type: 'image' }] })).toBeUndefined()
-    expect(externalTaskTitleOf({ content: [{ type: 'text', text: '\\n```sh\\necho secret\\n```' }] })).toBeUndefined()
+    expect(externalTaskTitleOf({ content: [{ type: 'text', text: '\n```sh\necho secret\n```' }] })).toBeUndefined()
   })
 
   it('maps every turn-end reason this build knows, and never invents one', () => {
@@ -273,7 +273,7 @@ describe('foreign-child bridge: one live conversation', () => {
     host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
     host.emit('session/event', kid, {
       type: 'user/message',
-      data: { role: 'user', content: [{ type: 'text', text: '修复登录接口 token=supersecret123\\n不要把第二行复制到进度页' }] },
+      data: { role: 'user', content: [{ type: 'text', text: '修复登录接口 token=supersecret123\n不要把第二行复制到进度页' }] },
     })
     host.emit('session/event', kid, {
       type: 'user/message',
