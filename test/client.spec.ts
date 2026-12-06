@@ -427,14 +427,14 @@ describe('client settings page bundle', () => {
   // the Q8 guardian model, childTimeoutMs, the mid-run replan switch and the
   // 429 switch (Sec.3-2): 15 visible FIELDS
   // (workflowDefault/maxConcurrency/maxTasks/timeoutMs/childTimeoutMs,
-  // replan, the four loop keys, iterateIntervalMin, the iterateTemplate textarea and
-  // guardianModel, switchOnRateLimit) plus the 5 role chains equal the 19-key configuration
-  // surface (toolName/roles/synthesis/configVersion are structural and `blockIntake`
-  // is load-time only — none of them is rendered here).
+  // replan, the four loop keys, iterateIntervalMin, the iterateTemplate textarea,
+  // taskTitleLanguage, guardianModel and switchOnRateLimit are individual settings;
+  // the five role chains remain their own controls. Structural and load-time fields
+  // are deliberately not rendered here.
   // Number bounds mirror HARD_LIMITS (100 / 20) and the defaults (10 / 3 / 0); the
   // suite pins all three so a quiet drift fails here instead of in the GUI.
-  it('renders the visible keys: 14 fields plus the 5 role chains', () => {
-    const visible = ['childTimeoutMs', 'workflowDefault', 'guardianModel', 'maxConcurrency', 'maxTasks', 'timeoutMs',
+  it('renders the visible keys: 15 fields plus the 5 role chains', () => {
+    const visible = ['childTimeoutMs', 'workflowDefault', 'taskTitleLanguage', 'guardianModel', 'maxConcurrency', 'maxTasks', 'timeoutMs',
       'replan', 'switchOnRateLimit',
       'loopEnabled', 'loopMaxRounds', 'loopFailStreak', 'loopIntervalMin',
       'iterateIntervalMin', 'iterateTemplate']
@@ -1355,7 +1355,7 @@ describe('client settings page: reading, failure and retry', () => {
     // its label, for every key in it — so the next field added without a control fails
     // here instead of shipping as dead copy.
     const keys = bundle.DSH_WORKFLOW_FIELDS.map(field => field.key)
-    expect(keys).toHaveLength(14)
+    expect(keys).toHaveLength(15)
     for (const [locale, dict] of [['zh', zhDict], ['en', bundle.DSH_WORKFLOW_DICT['en']!]] as const) {
       const { component, props } = mounted(faceFor(READY))
       const tree = renderPage(component, {

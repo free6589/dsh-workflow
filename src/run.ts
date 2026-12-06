@@ -785,7 +785,7 @@ function sessionOfAgent(agent: Agent): Session | undefined {
  * @param ctx - plugin context.
  * @returns the language the panel should render in.
  */
-export function progressNamingLanguage(ctx: Context, mode: ResolvedConfig['taskTitleLanguage'] = 'follow', objective = ''): NamingLanguage {
+export function progressNamingLanguage(ctx: Context, mode: NonNullable<ResolvedConfig['taskTitleLanguage']> = 'follow', objective = ''): NamingLanguage {
   try {
     const get = (ctx as unknown as { get?: unknown }).get
     if (typeof get !== 'function') return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage())
@@ -1098,7 +1098,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunOutco
   const steeringToken = steeringSession === '' ? undefined : mintSteeringToken()
   // One read of the copy language: the request names the run and its phases with it,
   // and the plan announcement below spells its group headers with the same words.
-  const namingLanguage = progressNamingLanguage(ctx, config.taskTitleLanguage, objective)
+  const namingLanguage = progressNamingLanguage(ctx, config.taskTitleLanguage ?? 'follow', objective)
   const request = buildWorkflowRequest(
     objective,
     callerTasks,
