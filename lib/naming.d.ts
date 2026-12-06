@@ -35,6 +35,16 @@ import type { RoleName } from './types.js';
  */
 /** Languages this plugin ships copy for (the DSH client ships the same two ids). */
 export type NamingLanguage = 'zh' | 'en';
+/** How planner-generated task titles choose their language. */
+export type TaskTitleLanguageMode = 'follow' | 'input' | 'zh' | 'en';
+/** Store the active browser locale reported by the authenticated WebUI client. */
+export declare function setSyncedWebUiLanguage(value: unknown): NamingLanguage;
+/** Most recently reported browser locale, or DSH's English fallback. */
+export declare function getSyncedWebUiLanguage(): NamingLanguage | undefined;
+/** Detect the dominant Chinese or English script in the user's objective. */
+export declare function detectTaskTitleLanguage(value: unknown): NamingLanguage;
+/** Resolve one run's naming language without changing its execution language. */
+export declare function resolveTaskTitleLanguage(mode: TaskTitleLanguageMode, objective: unknown, webUiLanguage?: NamingLanguage | undefined): NamingLanguage;
 /** Lifecycle of one child call, as the panel may word it. */
 export type CallState = 'running' | 'ended' | 'failed' | 'cancelled' | 'interrupted';
 /** Status of the whole run node (the stock dictionary's closed key set). */

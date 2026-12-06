@@ -316,7 +316,7 @@ export declare const DEFAULT_MAX_ACTIVE_RUNS_TOTAL = 8;
 export declare const CONFIG_VERSION = 2;
 /**
  * Every top-level key the configuration accepts, in schema order.
- * Twenty keys in the accepted surface; sixteen of them reach the settings
+ * Twenty-one keys in the accepted surface; seventeen of them reach the settings
  * page (`toolName`, `blockIntake`, `forceTeamRouting` and `configVersion` are
  * plain, not volatile, so the runtime projection drops them — pinned in
  * `test/settings-projection.spec.ts`).
@@ -324,7 +324,7 @@ export declare const CONFIG_VERSION = 2;
  * a typo that is silently ignored looks exactly like a setting that "does not
  * work", which is the failure mode the settings surface must not have.
  */
-export declare const CONFIG_KEYS: readonly ["toolName", "workflowDefault", "roles", "guardianModel", "synthesis", "maxConcurrency", "maxTasks", "timeoutMs", "childTimeoutMs", "replan", "switchOnRateLimit", "loopEnabled", "loopMaxRounds", "loopFailStreak", "loopIntervalMin", "iterateIntervalMin", "iterateTemplate", "blockIntake", "forceTeamRouting", "configVersion"];
+export declare const CONFIG_KEYS: readonly ["toolName", "workflowDefault", "taskTitleLanguage", "roles", "guardianModel", "synthesis", "maxConcurrency", "maxTasks", "timeoutMs", "childTimeoutMs", "replan", "switchOnRateLimit", "loopEnabled", "loopMaxRounds", "loopFailStreak", "loopIntervalMin", "iterateIntervalMin", "iterateTemplate", "blockIntake", "forceTeamRouting", "configVersion"];
 /**
  * The role names a configuration may route, in the order `resolveConfig` builds them.
  *
@@ -404,6 +404,7 @@ export declare function limitOverrunWarning({ field, stored, cap }: LimitOverrun
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     toolName: z<string, string, "defined">;
     workflowDefault: z<"on" | "off", "on" | "off", "volatile-defined">;
+    taskTitleLanguage: z<"follow" | "input" | "zh" | "en", "follow" | "input" | "zh" | "en", "volatile-defined">;
     maxConcurrency: z<number, number, "volatile-defined">;
     maxTasks: z<number, number, "volatile-defined">;
     timeoutMs: z<number, number, "volatile-defined">;
@@ -523,6 +524,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
 }>>, Schemastery.ObjectT<NoInfer<{
     toolName: z<string, string, "defined">;
     workflowDefault: z<"on" | "off", "on" | "off", "volatile-defined">;
+    taskTitleLanguage: z<"follow" | "input" | "zh" | "en", "follow" | "input" | "zh" | "en", "volatile-defined">;
     maxConcurrency: z<number, number, "volatile-defined">;
     maxTasks: z<number, number, "volatile-defined">;
     timeoutMs: z<number, number, "volatile-defined">;

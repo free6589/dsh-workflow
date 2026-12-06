@@ -279,12 +279,12 @@ export interface RunOutcome {
  * plugin owns the `locale` namespace and stores the selection in its `preference`
  * field (`@deepseek-ai/dsh-client-locale/lib/index.js:4-14`), and this plugin
  * already reads the same projection for its settings page (`src/settings.ts`).
- * An absent preference means "delegate to the browser", which a Host cannot
- * observe, so it falls back to the shipped Chinese copy rather than inventing one.
+ * An absent stored preference is covered by the browser's authenticated locale sync;
+ * before that arrives, DSH's shipped locale fallback is English.
  * @param ctx - plugin context.
  * @returns the language the panel should render in.
  */
-export declare function progressNamingLanguage(ctx: Context): NamingLanguage;
+export declare function progressNamingLanguage(ctx: Context, mode?: NonNullable<ResolvedConfig['taskTitleLanguage']>, objective?: string): NamingLanguage;
 /**
  * Parse one plan-announcement log line into the tasks it carries.
  *
