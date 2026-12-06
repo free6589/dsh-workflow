@@ -68,6 +68,7 @@
       // Pictures one member row carries (a foreign child's own result). Routed like every
       // other reading: an event the view never matches never reaches the fold.
       'plugin:dsh-workflow/progress/agent-image',
+      'plugin:dsh-workflow/progress/agent-title',
       'plugin:dsh-workflow/progress/violation',
       'plugin:dsh-workflow/progress/run-end',
     ]
@@ -428,6 +429,7 @@
           members: [],
           memberBySeq: new Map(),
           settlements: new Map(),
+          titles: new Map(),
           details: [],
           plan: undefined,
           violations: undefined,
@@ -530,6 +532,19 @@
           draft.guardian = { ...previous, ended: true, cancelled: data.cancelled === true }
           continue
         }
+        if (type === 'plugin:dsh-workflow/progress/agent-title') {
+          const memberSeq = Number(data.seq)
+          const rawTitle = typeof data.title === 'string' ? data.title.replace(/\s+/g, ' ').trim() : ''
+          const title = Array.from(rawTitle).slice(0, 96).join('')
+          if (!Number.isFinite(memberSeq) || title === '') continue
+          const member = draft.memberBySeq.get(memberSeq)
+          if (member !== undefined) {
+            if (member.title === undefined) member.title = title
+          } else if (!draft.titles.has(memberSeq)) {
+            draft.titles.set(memberSeq, title)
+          }
+          continue
+        }
         if (type === 'plugin:dsh-workflow/progress/agent-image') {
           const memberSeq = Number(data.seq)
           if (!Number.isFinite(memberSeq)) continue
@@ -571,6 +586,7 @@
             phase: typeof data.phase === 'string' ? data.phase : undefined,
             childId: typeof data.childId === 'string' ? data.childId : '',
             order: draft.members.length,
+            ...(draft.titles.has(memberSeq) ? { title: draft.titles.get(memberSeq) } : {}),
             startedAt: record.time,
           }
           draft.members.push(member)
@@ -1576,6 +1592,7 @@
             id: run.runId + ':' + member.seq,
             seq: member.seq,
             label: typeof member.label === 'string' && member.label.trim() !== '' ? member.label : '',
+            title: typeof member.title === 'string' && member.title.trim() !== '' ? member.title : '',
             childId: typeof member.childId === 'string' ? member.childId : '',
             startedAt: Number.isFinite(member.startedAt) ? member.startedAt : undefined,
             images: Array.isArray(member.images) ? member.images : [],
@@ -2772,11 +2789,13 @@
       '.gw-progress-roster-empty{ margin: 4px 0; font-size: 12px; color: var(--dsw-alias-label-secondary, inherit); }',
       '.gw-progress-duty{ display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }',
       '.gw-progress-duty-row{ display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2, currentColor); border-radius: 10px; }',
-      '.gw-progress-duty-body{ box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 34px; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }',
+      '.gw-progress-duty-body{ box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 42px; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }',
       '.gw-progress-duty-body[type="button"]{ cursor: pointer; }',
       '.gw-progress-duty-body:focus-visible{ outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }',
       '.gw-progress-duty-dot{ flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }',
-      '.gw-progress-duty-label{ min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }',
+      '.gw-progress-duty-copy{ display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }',
+      '.gw-progress-duty-label{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 1.35; }',
+      '.gw-progress-duty-kind{ overflow: hidden; color: var(--dsw-alias-label-secondary, inherit); font-size: 11px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }',
       '.gw-progress-duty-time{ flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); font-variant-numeric: tabular-nums; }',
       '.gw-progress-duty-state{ flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; }',
       '.gw-progress-duty-row[data-state="doing"]{ border-color: var(--dsw-alias-state-business-primary); background-image: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent), color-mix(in srgb, var(--dsw-alias-state-business-primary) 5%, transparent)); }',
@@ -3051,8 +3070,9 @@
       '.gw-progress-roster-title { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 650; }',
       '.gw-progress-duty { gap: 8px; }',
       '.gw-progress-duty-row { gap: 5px; padding: 4px 12px; border-radius: 12px; background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-l1, transparent)); }',
-      '.gw-progress-duty-body { min-height: 38px; gap: 10px; }',
+      '.gw-progress-duty-body { min-height: 44px; gap: 10px; }',
       '.gw-progress-duty-label { font-size: 13px; font-weight: 600; }',
+      '.gw-progress-duty-kind { font-size: 11px; }',
       '.gw-progress-duty-time { font-size: 11px; font-variant-numeric: tabular-nums; }',
       '.gw-progress-duty-state { font-size: 11px; font-weight: 650; }',
       '.gw-progress-duty-row[data-state="doing"] { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 38%, transparent); background-image: linear-gradient(145deg, color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent), transparent); }',
@@ -4011,6 +4031,8 @@
       const open = props.opened.indexOf(row.id) !== -1
       const canOpenChild = row.childId !== '' && props.canOpen(row.childId)
       const hasImages = props.imageCache !== undefined && row.images.length > 0
+      const title = row.title === '' ? t('progress.roster.untitled') : row.title
+      const kind = row.label === '' ? t('progress.roster.row') : row.label
       const openable = canOpenChild || hasImages
       const body = h(openable ? 'button' : 'div', {
         className: 'gw-progress-duty-body',
@@ -4020,8 +4042,9 @@
         onClick: openable ? () => props.onToggle(row.id) : undefined,
       },
       h('span',{  key: 'dot', className: 'gw-progress-duty-dot', 'aria-hidden': 'true' }),
-      h('span',{  key: 'label', className: 'gw-progress-duty-label' },
-        row.label === '' ? t('progress.roster.row') : row.label),
+      h('span',{  key: 'copy', className: 'gw-progress-duty-copy' },
+        h('span',{  key: 'label', className: 'gw-progress-duty-label', title, 'data-gw-progress-duty-title': true }, title),
+        h('span',{  key: 'kind', className: 'gw-progress-duty-kind', 'data-gw-progress-duty-kind': true }, kind)),
       h('span',{  key: 'time', className: 'gw-progress-duty-time' },
         row.startedAt === undefined ? '' : progressClockText(row.startedAt)),
       h('span',{  key: 'state', className: 'gw-progress-duty-state', 'data-gw-progress-duty-state': row.state },
@@ -4455,6 +4478,20 @@
         const cancelled = data.cancelled === true
         if (previous.ended && previous.cancelled === cancelled) return state
         return changed({ guardian: { ...previous, ended: true, cancelled } })
+      }
+      if (type === 'plugin:dsh-workflow/progress/agent-title') {
+        const seq = Number(data.seq)
+        const rawTitle = typeof data.title === 'string' ? data.title.replace(/\s+/g, ' ').trim() : ''
+        const title = Array.from(rawTitle).slice(0, 96).join('')
+        if (!Number.isFinite(seq) || title === '') return state
+        const member = state.memberBySeq.get(seq)
+        if (member === undefined || member.title !== undefined) return state
+        const updated = { ...member, title }
+        const members = state.members.slice()
+        members[member.order] = updated
+        const memberBySeq = new Map(state.memberBySeq)
+        memberBySeq.set(seq, updated)
+        return changed({ members, memberBySeq })
       }
       if (type === 'plugin:dsh-workflow/progress/agent-image') {
         const seq = Number(data.seq)
