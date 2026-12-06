@@ -291,7 +291,7 @@ describe('P1-3: two languages, no per-run configuration', () => {
     expect(JSON.stringify(NAMING_COPY)).not.toContain('Supervisor')
   })
 
-  it('reads the language from the Host locale setting, defaulting to Chinese', () => {
+  it('reads the language from the Host locale setting, defaulting to English', () => {
     expect(resolveNamingLanguage('en')).toBe('en')
     expect(resolveNamingLanguage('en-GB')).toBe('en')
     expect(resolveNamingLanguage('zh')).toBe('zh')
@@ -316,7 +316,7 @@ describe('P1-3: two languages, no per-run configuration', () => {
     expect(detectTaskTitleLanguage('Add unit tests for the login API')).toBe('en')
   })
 
-  it('needs no user-entered names: every string comes from the shipped table', async () =>
+  it('needs no user-entered names: every string comes from the shipped table', async () => {
     const agent: ScriptAgent = async (_prompt, options) =>
       (roleOf(options.label) === 'worker' || roleOf(options.label, 'en') === 'worker'
         ? execution('done')
