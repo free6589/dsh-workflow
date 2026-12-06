@@ -38,6 +38,44 @@ import type { RoleName } from './types.js'
 /** Languages this plugin ships copy for (the DSH client ships the same two ids). */
 export type NamingLanguage = 'zh' | 'en'
 
+/** How planner-generated task titles choose their language. */
+export type TaskTitleLanguageMode = 'follow' | 'input' | 'zh' | 'en'
+
+let syncedWebUiLanguage: NamingLanguage | undefined
+
+/** Store the active browser locale reported by the authenticated WebUI client. */
+export function setSyncedWebUiLanguage(value: unknown): NamingLanguage {
+  const tag = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  syncedWebUiLanguage = tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_') ? 'zh' : 'en'
+  return syncedWebUiLanguage
+}
+
+/** Most recently reported browser locale, or DSH's English fallback. */
+export function getSyncedWebUiLanguage(): NamingLanguage {
+  return syncedWebUiLanguage ?? 'en'
+}
+
+/** Detect the dominant Chinese or English script in the user's objective. */
+export function detectTaskTitleLanguage(value: unknown): NamingLanguage {
+  if (typeof value !== 'string' || value.trim() === '') return 'zh'
+  const han = (value.match(/\\p{Script=Han}/gu) ?? []).length
+  const latin = (value.match(/[A-Za-z]/g) ?? []).length
+  if (han === 0 && latin === 0) return 'zh'
+  // English words contain several Latin letters; scale them down against Han characters.
+  return han >= latin / 2.5 ? 'zh' : 'en'
+}
+
+/** Resolve one run's naming language without changing its execution language. */
+export function resolveTaskTitleLanguage(
+  mode: TaskTitleLanguageMode,
+  objective: unknown,
+  webUiLanguage: NamingLanguage = getSyncedWebUiLanguage(),
+): NamingLanguage {
+  if (mode === 'zh' || mode === 'en') return mode
+  if (mode === 'input') return detectTaskTitleLanguage(objective)
+  return webUiLanguage
+}
+
 /** Lifecycle of one child call, as the panel may word it. */
 export type CallState = 'running' | 'ended' | 'failed' | 'cancelled' | 'interrupted'
 
@@ -215,7 +253,10 @@ export function namingLanguageFromSettings(
     if (descriptor.ns !== 'locale') continue
     const value = descriptor.value
     if (typeof value !== 'object' || value === null) return 'zh'
-    return resolveNamingLanguage((value as { preference?: unknown }).preference)
+    const preference = (value as { preference?: unknown }).preference
+    if (typeof preference !== 'string' || preference.trim() === '') return 'en'
+    const tag = preference.trim().toLowerCase()
+    return tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_') ? 'zh' : 'en'
   }
   return 'zh'
 }

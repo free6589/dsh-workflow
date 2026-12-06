@@ -18,6 +18,7 @@ import { ITERATE_TASK_TITLE, createLoopService, loopPolicyFromConfig, scheduleSe
 import { installLoop } from './loop-surface.js'
 import type { LoopHostContext } from './loop-surface.js'
 import { installModeRoute } from './mode-surface.js'
+import { installTitleLanguageRoute } from './title-language-surface.js'
 import type { ModeHostContext } from './mode-surface.js'
 import { installConfigNoticesRoute } from './config-notices-surface.js'
 import type { ConfigNoticesHostContext } from './config-notices-surface.js'
@@ -574,6 +575,8 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
     leftovers: () => [...announcedRemovedKeys],
     logger,
   })
+
+  installTitleLanguageRoute(ctx as unknown as ModeHostContext)
 
   installModeRoute({
     ctx: ctx as unknown as ModeHostContext,
