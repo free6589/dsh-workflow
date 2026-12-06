@@ -599,10 +599,10 @@ describe('route validation against the runtime', () => {
     const surface = describeSurface(ctx)
     expect(surface.level).toBe('info')
     expect(surface.text).toContain('identified by value')
-    // The log states both numbers: 16 volatile keys reach the generated page,
-    // 19 are accepted (toolName/configVersion are plain, not volatile, and
+    // The log states both numbers: 17 volatile keys reach the generated page,
+    // 21 are accepted (toolName/configVersion are plain, not volatile, and
     // blockIntake is read at load time only).
-    expect(surface.text).toContain(`16 of ${CONFIG_KEYS.length} field(s) on the page`)
+    expect(surface.text).toContain(`17 of ${CONFIG_KEYS.length} field(s) on the page`)
     // A foreign schema is not ours, and no field list may be invented from it.
     const foreign = ctxWith({
       settings: {
