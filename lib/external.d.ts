@@ -112,6 +112,15 @@ export declare function nextExternalSeq(highestSeq: number): number;
  * @returns the reference, or `undefined`.
  */
 export declare function externalImageRefOf(value: unknown): ProgressImageRef | undefined;
+/** Maximum visible title length for one foreign child task. */
+export declare const EXTERNAL_TASK_TITLE_CHARS = 96;
+/**
+ * The first meaningful text line of a child's incoming task message.
+ *
+ * This is deliberately a title, not a transcript: only one line is copied into the
+ * parent session, secrets are redacted, and fenced code is never promoted to a title.
+ */
+export declare function externalTaskTitleOf(data: unknown): string | undefined;
 /**
  * The pictures one child session event carries, in reading order, deduplicated.
  *
