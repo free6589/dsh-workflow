@@ -32,7 +32,7 @@ import {
 } from '../src/records.js'
 import { PROGRESS_EVENT_TYPES } from '../src/progress-tab.js'
 
-/** The twelve facts a run writes, in fold order (the last added: the house-rule bypass mark). */
+/** The thirteen routed progress record names, including optional row metadata. */
 const NINE = [
   PROGRESS_RUN_START,
   PROGRESS_AGENT_START,
@@ -44,6 +44,7 @@ const NINE = [
   PROGRESS_GUARDIAN_FINDING,
   PROGRESS_GUARDIAN_END,
   PROGRESS_AGENT_IMAGE,
+  PROGRESS_AGENT_TITLE,
   PROGRESS_VIOLATION,
   PROGRESS_RUN_END,
 ] as const
@@ -81,11 +82,11 @@ function recordFullRun(session: SessionType): string[] {
 }
 
 describe('session-poison-events: progress writes never poison the log', () => {
-  it('all twelve lifecycle names live under the plugin record namespace', () => {
+  it('all thirteen routed progress record names live under the plugin record namespace', () => {
     for (const type of NINE) {
       expect(type.startsWith('plugin:dsh-workflow/progress/')).toBe(true)
     }
-    // The routing whitelist carries the same twelve, entry for entry: an event
+    // The routing whitelist carries the same thirteen, entry for entry: an event
     // named only here is routed away before the fold ever sees it.
     expect([...PROGRESS_EVENT_TYPES]).toEqual([...NINE])
   })

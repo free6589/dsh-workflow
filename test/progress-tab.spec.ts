@@ -158,6 +158,8 @@ describe('progress tab: the event contract', () => {
       // Pictures one member row carries: routed and folded, and absent from every stream
       // written before this record existed.
       PROGRESS_AGENT_IMAGE,
+      // The first task-title line is optional row metadata, never a new workflow step.
+      PROGRESS_AGENT_TITLE,
       // The house-rule bypass mark: it only adds a reading to a row a foreign child
       // already owns, and is absent from every stream written while the switch was off.
       PROGRESS_VIOLATION,
