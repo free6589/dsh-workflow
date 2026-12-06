@@ -125,7 +125,7 @@ describe('configuration surface', () => {
     // route switch); the other 25 are removed now, including the two M3.3 deleted
     // the front desk's routing with (`mode`, `legacyGate`).
     expect(CONFIG_KEYS).toEqual([
-      'toolName', 'workflowDefault', 'roles', 'guardianModel', 'synthesis',
+      'toolName', 'workflowDefault', 'taskTitleLanguage', 'roles', 'guardianModel', 'synthesis',
       'maxConcurrency', 'maxTasks', 'timeoutMs', 'childTimeoutMs', 'replan', 'switchOnRateLimit',
       'loopEnabled', 'loopMaxRounds', 'loopFailStreak', 'loopIntervalMin',
       'iterateIntervalMin', 'iterateTemplate', 'blockIntake',
@@ -141,6 +141,11 @@ describe('configuration surface', () => {
     }
     // Spot checks: the typo suggestion still works for surviving keys — the removed-key
     // exemption must not swallow the unknown-key refusal (R-06).
+    expect(resolveConfig({} as never).taskTitleLanguage).toBe('follow')
+    for (const value of ['follow', 'input', 'zh', 'en'] as const) {
+      expect(resolveConfig({ taskTitleLanguage: value } as never).taskTitleLanguage).toBe(value)
+    }
+    expect(() => resolveConfig({ taskTitleLanguage: 'auto' } as never)).toThrow(/taskTitleLanguage/)
     expect(() => resolveConfig({ maxConcurreny: 2 } as never)).toThrow(/did you mean "maxConcurrency"/)
   })
 

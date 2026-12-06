@@ -51,8 +51,8 @@ export function setSyncedWebUiLanguage(value: unknown): NamingLanguage {
 }
 
 /** Most recently reported browser locale, or DSH's English fallback. */
-export function getSyncedWebUiLanguage(): NamingLanguage {
-  return syncedWebUiLanguage ?? 'en'
+export function getSyncedWebUiLanguage(): NamingLanguage | undefined {
+  return syncedWebUiLanguage
 }
 
 /** Detect the dominant Chinese or English script in the user's objective. */
@@ -69,11 +69,11 @@ export function detectTaskTitleLanguage(value: unknown): NamingLanguage {
 export function resolveTaskTitleLanguage(
   mode: TaskTitleLanguageMode,
   objective: unknown,
-  webUiLanguage: NamingLanguage = getSyncedWebUiLanguage(),
+  webUiLanguage: NamingLanguage | undefined = getSyncedWebUiLanguage(),
 ): NamingLanguage {
   if (mode === 'zh' || mode === 'en') return mode
   if (mode === 'input') return detectTaskTitleLanguage(objective)
-  return webUiLanguage
+  return webUiLanguage ?? 'en'
 }
 
 /** Lifecycle of one child call, as the panel may word it. */

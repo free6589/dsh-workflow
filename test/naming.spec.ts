@@ -14,6 +14,9 @@ import {
   synthesisDraftLabel,
   taskGroupTitle,
   taskVerdictText,
+  detectTaskTitleLanguage,
+  resolveTaskTitleLanguage,
+  setSyncedWebUiLanguage,
   truncateTaskTitle,
 } from '../src/naming.js'
 import { WORKFLOW_SCRIPT } from '../src/script.js'
@@ -295,12 +298,25 @@ describe('P1-3: two languages, no per-run configuration', () => {
     expect(resolveNamingLanguage(undefined)).toBe('zh')
     expect(resolveNamingLanguage(42)).toBe('zh')
     expect(namingLanguageFromSettings([{ ns: 'locale', value: { preference: 'en' } }])).toBe('en')
-    expect(namingLanguageFromSettings([{ ns: 'locale', value: {} }])).toBe('zh')
+    expect(namingLanguageFromSettings([{ ns: 'locale', value: {} }])).toBe('en')
     expect(namingLanguageFromSettings([{ ns: 'other', value: { preference: 'en' } }])).toBe('zh')
     expect(namingLanguageFromSettings(undefined)).toBe('zh')
   })
 
-  it('needs no user-entered names: every string comes from the shipped table', async () => {
+  it('chooses task-title language from the UI, request, or fixed preference', () => {
+    expect(setSyncedWebUiLanguage('zh-CN')).toBe('zh')
+    expect(resolveTaskTitleLanguage('follow', 'Build a feature')).toBe('zh')
+    expect(setSyncedWebUiLanguage('en')).toBe('en')
+    expect(resolveTaskTitleLanguage('follow', '请修复这个问题')).toBe('en')
+    expect(resolveTaskTitleLanguage('input', '请修复这个登录问题')).toBe('zh')
+    expect(resolveTaskTitleLanguage('input', 'Please fix this login problem')).toBe('en')
+    expect(resolveTaskTitleLanguage('zh', 'Please fix this login problem')).toBe('zh')
+    expect(resolveTaskTitleLanguage('en', '请修复这个问题')).toBe('en')
+    expect(detectTaskTitleLanguage('请修复登录 API 并增加单元测试')).toBe('zh')
+    expect(detectTaskTitleLanguage('Add unit tests for the login API')).toBe('en')
+  })
+
+  it('needs no user-entered names: every string comes from the shipped table', async () =>
     const agent: ScriptAgent = async (_prompt, options) =>
       (roleOf(options.label) === 'worker' || roleOf(options.label, 'en') === 'worker'
         ? execution('done')

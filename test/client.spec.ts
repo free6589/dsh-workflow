@@ -42,7 +42,7 @@ interface Bundle {
   apply(ctx: unknown): void
   inject: string[]
   NS: string
-  DSH_WORKFLOW_FIELDS: Array<{ key: string, kind: string, min?: number, max?: number, def?: unknown, group: string }>
+  DSH_WORKFLOW_FIELDS: Array<{ key: string, kind: string, min?: number, max?: number, def?: unknown, group: string, options?: string[] }>
   DSH_WORKFLOW_READ_ONLY: string[]
   DSH_WORKFLOW_ROLES: string[]
   DSH_WORKFLOW_SWITCHABLE_CLASSES: string[]
