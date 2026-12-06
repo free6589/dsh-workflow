@@ -119,10 +119,10 @@ describe('configuration surface', () => {
   })
 
   it('ignores every removed key and hands the load path its name (D-155)', () => {
-    // The surface keeps exactly 20 keys (nine plus childTimeoutMs, the mid-run
+    // The surface keeps exactly 21 keys (ten plus childTimeoutMs, the mid-run
     // replan switch, the four repeat-run keys, the two self-iteration keys, the
     // Q8 guardianModel single route, the block-intake switch and the forced-team
-    // route switch); the other 25 are removed now, including the two M3.3 deleted
+    // route switch); the other 26 are removed now, including the two M3.3 deleted
     // the front desk's routing with (`mode`, `legacyGate`).
     expect(CONFIG_KEYS).toEqual([
       'toolName', 'workflowDefault', 'taskTitleLanguage', 'roles', 'guardianModel', 'synthesis',

@@ -300,7 +300,7 @@ describe('P1-3: two languages, no per-run configuration', () => {
     expect(namingLanguageFromSettings([{ ns: 'locale', value: { preference: 'en' } }])).toBe('en')
     expect(namingLanguageFromSettings([{ ns: 'locale', value: {} }])).toBe('en')
     expect(namingLanguageFromSettings([{ ns: 'other', value: { preference: 'en' } }])).toBe('zh')
-    expect(namingLanguageFromSettings(undefined)).toBe('zh')
+    expect(namingLanguageFromSettings(undefined)).toBe('en')
   })
 
   it('chooses task-title language from the UI, request, or fixed preference', () => {

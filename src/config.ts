@@ -413,7 +413,7 @@ export const CONFIG_VERSION = 2
 
 /**
  * Every top-level key the configuration accepts, in schema order.
- * Twenty keys in the accepted surface; sixteen of them reach the settings
+ * Twenty-one keys in the accepted surface; seventeen of them reach the settings
  * page (`toolName`, `blockIntake`, `forceTeamRouting` and `configVersion` are
  * plain, not volatile, so the runtime projection drops them — pinned in
  * `test/settings-projection.spec.ts`).

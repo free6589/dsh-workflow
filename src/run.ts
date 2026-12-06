@@ -780,18 +780,18 @@ function sessionOfAgent(agent: Agent): Session | undefined {
  * plugin owns the `locale` namespace and stores the selection in its `preference`
  * field (`@deepseek-ai/dsh-client-locale/lib/index.js:4-14`), and this plugin
  * already reads the same projection for its settings page (`src/settings.ts`).
- * An absent preference means "delegate to the browser", which a Host cannot
- * observe, so it falls back to the shipped Chinese copy rather than inventing one.
+ * An absent stored preference is covered by the browser's authenticated locale sync;
+ * before that arrives, DSH's shipped locale fallback is English.
  * @param ctx - plugin context.
  * @returns the language the panel should render in.
  */
 export function progressNamingLanguage(ctx: Context, mode: ResolvedConfig['taskTitleLanguage'] = 'follow', objective = ''): NamingLanguage {
   try {
     const get = (ctx as unknown as { get?: unknown }).get
-    if (typeof get !== 'function') return 'zh'
+    if (typeof get !== 'function') return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage())
     const settings = (get as (key: string) => unknown).call(ctx, 'settings') as
       { describe?: (options?: { redactSecrets?: boolean }) => { ns?: unknown, value?: unknown }[] } | undefined
-    if (settings === undefined || typeof settings.describe !== 'function') return 'zh'
+    if (settings === undefined || typeof settings.describe !== 'function') return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage())
     const fromSettings = namingLanguageFromSettings(settings.describe({ redactSecrets: true }))
     return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage() ?? fromSettings)
   } catch {

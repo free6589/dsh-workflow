@@ -22,8 +22,8 @@ describe('the settings fixture matches the runtime projection', () => {
     expect(projected).toHaveLength(17)
     expect(projected).toEqual([
       'childTimeoutMs', 'guardianModel', 'iterateIntervalMin', 'iterateTemplate', 'loopEnabled', 'loopFailStreak',
-      'loopIntervalMin', 'loopMaxRounds', 'maxConcurrency', 'maxTasks', 'replan', 'roles', 'taskTitleLanguage',
-      'switchOnRateLimit', 'synthesis', 'timeoutMs', 'workflowDefault',
+      'loopIntervalMin', 'loopMaxRounds', 'maxConcurrency', 'maxTasks', 'replan', 'roles',
+      'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'workflowDefault',
     ])
     for (const structural of ['toolName', 'configVersion', 'blockIntake']) {
       expect(projected).not.toContain(structural)

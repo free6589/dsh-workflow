@@ -58,7 +58,7 @@ export function getSyncedWebUiLanguage(): NamingLanguage | undefined {
 /** Detect the dominant Chinese or English script in the user's objective. */
 export function detectTaskTitleLanguage(value: unknown): NamingLanguage {
   if (typeof value !== 'string' || value.trim() === '') return 'zh'
-  const han = (value.match(/\\p{Script=Han}/gu) ?? []).length
+  const han = (value.match(/\p{Script=Han}/gu) ?? []).length
   const latin = (value.match(/[A-Za-z]/g) ?? []).length
   if (han === 0 && latin === 0) return 'zh'
   // English words contain several Latin letters; scale them down against Han characters.
@@ -248,17 +248,17 @@ export function resolveNamingLanguage(value: unknown): NamingLanguage {
 export function namingLanguageFromSettings(
   descriptors: readonly { ns?: unknown, value?: unknown }[] | undefined,
 ): NamingLanguage {
-  if (descriptors === undefined) return 'zh'
+  if (descriptors === undefined) return 'en'
   for (const descriptor of descriptors) {
     if (descriptor.ns !== 'locale') continue
     const value = descriptor.value
-    if (typeof value !== 'object' || value === null) return 'zh'
+    if (typeof value !== 'object' || value === null) return 'en'
     const preference = (value as { preference?: unknown }).preference
     if (typeof preference !== 'string' || preference.trim() === '') return 'en'
     const tag = preference.trim().toLowerCase()
     return tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_') ? 'zh' : 'en'
   }
-  return 'zh'
+  return 'en'
 }
 
 /**
