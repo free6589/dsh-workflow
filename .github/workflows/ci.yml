@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -27,30 +27,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
-      - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/task-title-language-and-compact-display'
-        with:
-          ref: ${{ github.head_ref }}
-          path: pr-branch
-      - name: Commit generated library output (temporary bootstrap)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/task-title-language-and-compact-display'
-        env:
-          BRANCH: ${{ github.head_ref }}
-        run: |
-          git -C pr-branch config user.name "github-actions[bot]"
-          git -C pr-branch config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          rm -rf pr-branch/lib
-          cp -a lib pr-branch/lib
-          git -C pr-branch add lib/
-          if ! git -C pr-branch diff --cached --quiet; then
-            git -C pr-branch commit -m "build: regenerate compiled library"
-            git -C pr-branch push origin "HEAD:${BRANCH}"
-            git fetch origin "${BRANCH}"
-            git checkout --detach FETCH_HEAD
-          else
-            echo "Generated library is already current."
-          fi
-          rm -rf pr-branch
       - run: git diff --exit-code -- lib/
       - run: npm run verify:lib
       - run: npm test
