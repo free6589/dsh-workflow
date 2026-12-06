@@ -294,7 +294,18 @@
           // Last, so the switch joins the list after the page and the panel: the slot is
           // additive, and the entries that existed before keep their positions.
           restartSwitch()
-          return teardown
+          const syncTitleLanguage = () => {
+            const snapshot = typeof locale.getSnapshot === 'function' ? locale.getSnapshot() : undefined
+            const active = snapshot && snapshot.active
+            const language = typeof active === 'string' && (active === 'zh' || active.startsWith('zh-') || active.startsWith('zh_')) ? 'zh' : 'en'
+            void postRoute(TITLE_LANGUAGE_ROUTE_PATH, { language }).catch(() => undefined)
+          }
+          syncTitleLanguage()
+          const stopTitleLanguageSync = typeof locale.subscribe === 'function' ? locale.subscribe(syncTitleLanguage) : undefined
+          return () => {
+            if (typeof stopTitleLanguageSync === 'function') stopTitleLanguageSync()
+            teardown()
+          }
         })
         // `uiWorkspace` is optional and late for the same reason `locale` is: a required
         // injection would leave the plugin pending in a composition that has no workspace

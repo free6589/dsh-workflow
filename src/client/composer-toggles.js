@@ -32,6 +32,7 @@
     // `src/gate.ts` already honors. One truth source, two callers — the switch here and
     // the command there — so no second `masterEnabled` field is invented anywhere.
     const MODE_ROUTE_PATH = '/dsh-workflow/mode'
+    const TITLE_LANGUAGE_ROUTE_PATH = '/dsh-workflow/title-language'
     // The record the switch follows in the session's own event window: the exact string
     // `src/mode.ts` appends, so a write the *command* makes is visible to the button
     // without a second route, a new host channel or a timer.

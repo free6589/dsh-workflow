@@ -819,6 +819,15 @@
         h('div', { style: styles.card },
           h('h3', { style: styles.groupTitle }, t('group.mode')),
           h(FieldRow, {
+            key: 'taskTitleLanguage', fieldKey: 'taskTitleLanguage',
+            title: t('field.taskTitleLanguage'),
+            control: h(EnumField, {
+              field: fieldByKey('taskTitleLanguage'), value: draft.taskTitleLanguage, disabled, t,
+              onChange, id: 'gw-field-taskTitleLanguage', ariaLabel: t('field.taskTitleLanguage'),
+            }),
+          }),
+          h('p', { style: styles.hint, 'data-gw-task-title-language-hint': true }, t('field.taskTitleLanguage.hint')),
+          h(FieldRow, {
             key: 'workflowDefault', fieldKey: 'workflowDefault',
             title: t('field.workflowDefault'),
             control: h(Toggle, {
