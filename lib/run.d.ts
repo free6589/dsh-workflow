@@ -284,7 +284,7 @@ export interface RunOutcome {
  * @param ctx - plugin context.
  * @returns the language the panel should render in.
  */
-export declare function progressNamingLanguage(ctx: Context, mode?: NonNullable<ResolvedConfig['taskTitleLanguage']>, objective?: string): NamingLanguage;
+export declare function progressNamingLanguage(ctx: Context): NamingLanguage;
 /**
  * Parse one plan-announcement log line into the tasks it carries.
  *
