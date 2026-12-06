@@ -19,7 +19,8 @@ import {
   setSyncedWebUiLanguage,
   truncateTaskTitle,
 } from '../src/naming.js'
-import { WORKFLOW_SCRIPT } from '../src/script.js'
+import { buildWorkflowRequest, WORKFLOW_SCRIPT } from '../src/script.js'
+import { resolveConfig } from '../src/config.js'
 import { delay, indexOfPhase, roleOf, runWorkflowScript, type ScriptAgent } from './helpers.js'
 import { execution, failingVerification, task, verification } from './fixtures.js'
 
@@ -312,8 +313,19 @@ describe('P1-3: two languages, no per-run configuration', () => {
     expect(resolveTaskTitleLanguage('input', 'Please fix this login problem')).toBe('en')
     expect(resolveTaskTitleLanguage('zh', 'Please fix this login problem')).toBe('zh')
     expect(resolveTaskTitleLanguage('en', '请修复这个问题')).toBe('en')
+    expect(resolveTaskTitleLanguage('zh', 'Build a feature', 'en')).toBe('zh')
+    expect(resolveTaskTitleLanguage('input', '请修复这个问题', 'en')).toBe('zh')
+    expect(resolveTaskTitleLanguage('follow', '请修复这个问题', 'en')).toBe('en')
     expect(detectTaskTitleLanguage('请修复登录 API 并增加单元测试')).toBe('zh')
     expect(detectTaskTitleLanguage('Add unit tests for the login API')).toBe('en')
+  })
+
+  it('keeps progress labels in the WebUI language when task titles use another language', () => {
+    const config = resolveConfig({ taskTitleLanguage: 'zh' } as never)
+    const request = buildWorkflowRequest('Build a feature', undefined, config, 'en')
+    expect(request.args.naming).toEqual({ language: 'en', taskTitleLanguage: 'zh' })
+    const detected = buildWorkflowRequest('请修复登录问题', undefined, resolveConfig({ taskTitleLanguage: 'input' } as never), 'en')
+    expect(detected.args.naming).toEqual({ language: 'en', taskTitleLanguage: 'zh' })
   })
 
   it('needs no user-entered names: every string comes from the shipped table', async () => {

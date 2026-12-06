@@ -14,7 +14,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { WorkflowRun, WorkflowStartRequest, WorkflowStopReason } from '@deepseek-ai/dsh-workflow'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { getSyncedWebUiLanguage, namingLanguageFromSettings, resolveTaskTitleLanguage, taskGroupTitle } from './naming.js'
+import { getSyncedWebUiLanguage, namingLanguageFromSettings, taskGroupTitle } from './naming.js'
 import type { NamingLanguage } from './naming.js'
 import {
   FIXED_MAX_ACTIVE_RUNS, FIXED_MAX_ACTIVE_RUNS_TOTAL, FIXED_RECORD_LIMIT, FIXED_RECORD_RUNS,
@@ -785,17 +785,17 @@ function sessionOfAgent(agent: Agent): Session | undefined {
  * @param ctx - plugin context.
  * @returns the language the panel should render in.
  */
-export function progressNamingLanguage(ctx: Context, mode: NonNullable<ResolvedConfig['taskTitleLanguage']> = 'follow', objective = ''): NamingLanguage {
+export function progressNamingLanguage(ctx: Context): NamingLanguage {
   try {
     const get = (ctx as unknown as { get?: unknown }).get
-    if (typeof get !== 'function') return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage())
+    if (typeof get !== 'function') return getSyncedWebUiLanguage() ?? 'en'
     const settings = (get as (key: string) => unknown).call(ctx, 'settings') as
       { describe?: (options?: { redactSecrets?: boolean }) => { ns?: unknown, value?: unknown }[] } | undefined
-    if (settings === undefined || typeof settings.describe !== 'function') return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage())
+    if (settings === undefined || typeof settings.describe !== 'function') return getSyncedWebUiLanguage() ?? 'en'
     const fromSettings = namingLanguageFromSettings(settings.describe({ redactSecrets: true }))
-    return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage() ?? fromSettings)
+    return getSyncedWebUiLanguage() ?? fromSettings
   } catch {
-    return resolveTaskTitleLanguage(mode, objective, getSyncedWebUiLanguage())
+    return getSyncedWebUiLanguage() ?? 'en'
   }
 }
 
@@ -1098,7 +1098,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunOutco
   const steeringToken = steeringSession === '' ? undefined : mintSteeringToken()
   // One read of the copy language: the request names the run and its phases with it,
   // and the plan announcement below spells its group headers with the same words.
-  const namingLanguage = progressNamingLanguage(ctx, config.taskTitleLanguage ?? 'follow', objective)
+  const namingLanguage = progressNamingLanguage(ctx)
   const request = buildWorkflowRequest(
     objective,
     callerTasks,
