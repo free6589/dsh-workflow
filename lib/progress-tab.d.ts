@@ -61,7 +61,7 @@ import type { ProgressImageRef, ProgressPlanAnnounceTask } from './records.js';
  * values to a node and never decides a state, so it is not a lifecycle event and does not
  * belong in the routing list ({@link PROGRESS_DETAIL_EVENT_TYPE}).
  */
-export declare const PROGRESS_EVENT_TYPES: readonly ["plugin:dsh-workflow/progress/run-start", "plugin:dsh-workflow/progress/agent-start", "plugin:dsh-workflow/progress/agent-end", "plugin:dsh-workflow/progress/summary-final", "plugin:dsh-workflow/progress/summary-rejected", "plugin:dsh-workflow/progress/plan-announce", "plugin:dsh-workflow/progress/guardian-start", "plugin:dsh-workflow/progress/guardian-finding", "plugin:dsh-workflow/progress/guardian-end", "plugin:dsh-workflow/progress/agent-image", "plugin:dsh-workflow/progress/violation", "plugin:dsh-workflow/progress/run-end"];
+export declare const PROGRESS_EVENT_TYPES: readonly ["plugin:dsh-workflow/progress/run-start", "plugin:dsh-workflow/progress/agent-start", "plugin:dsh-workflow/progress/agent-end", "plugin:dsh-workflow/progress/summary-final", "plugin:dsh-workflow/progress/summary-rejected", "plugin:dsh-workflow/progress/plan-announce", "plugin:dsh-workflow/progress/guardian-start", "plugin:dsh-workflow/progress/guardian-finding", "plugin:dsh-workflow/progress/guardian-end", "plugin:dsh-workflow/progress/agent-image", "plugin:dsh-workflow/progress/agent-title", "plugin:dsh-workflow/progress/violation", "plugin:dsh-workflow/progress/run-end"];
 /**
  * The optional detail payload, kept apart from {@link PROGRESS_EVENT_TYPES} on purpose.
  *
@@ -124,6 +124,8 @@ export interface ProgressMemberFact {
     phase?: string;
     /** Child session the call opened. */
     childId: string;
+    /** First meaningful line of the child's incoming task message, when available. */
+    title?: string;
     /** Arrival order of the `agent-start`, used to keep plan order stable. */
     order: number;
     /** Session time of the start event, when known. */
@@ -395,18 +397,6 @@ export interface DetailSources {
     /** Child-session text that may contain a fenced coordination block. */
     readonly coordinationText?: string;
 }
-/**
- * Fold recorded events into runs.
- *
- * Order-insensitive and idempotent: a repeated `agent-start` does not add a second row, a
- * repeated `agent-end` cannot change an outcome twice (last settlement wins, as a replay
- * of the same event carries the same value), and an `agent-end` that arrives before its
- * own `agent-start` still settles the row once the start appears. A run with no
- * `run-start` is dropped: the node that opens the run is what the recorder writes first,
- * and inventing a run from a settlement would be a claim about work nobody announced.
- * @param records - recorded events, in any order.
- * @returns runs in ascending `anchorSeq` order.
- */
 export declare function foldProgressRuns(records: readonly ProgressEventRecord[]): ProgressRunFacts[];
 /**
  * Pick the run the tab shows: the latest announced run.

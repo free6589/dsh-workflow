@@ -26,6 +26,7 @@ import {
 import {
   PROGRESS_AGENT_END,
   PROGRESS_AGENT_START,
+  PROGRESS_AGENT_TITLE,
   PROGRESS_GUARDIAN_END,
   PROGRESS_AGENT_IMAGE,
   PROGRESS_GUARDIAN_FINDING,
@@ -157,6 +158,8 @@ describe('progress tab: the event contract', () => {
       // Pictures one member row carries: routed and folded, and absent from every stream
       // written before this record existed.
       PROGRESS_AGENT_IMAGE,
+      // The first task-title line is optional row metadata, never a new workflow step.
+      PROGRESS_AGENT_TITLE,
       // The house-rule bypass mark: it only adds a reading to a row a foreign child
       // already owns, and is absent from every stream written while the switch was off.
       PROGRESS_VIOLATION,
@@ -239,6 +242,20 @@ describe('progress tab: the event contract', () => {
         outcome: 'completed',
       },
     ])
+  })
+
+
+  it('folds standalone task titles whether they arrive before or after their row', () => {
+    const [run] = foldProgressRuns([
+      rec(PROGRESS_RUN_START, { runId: 'external:one', name: '外部子代理' }, 10, 1_000),
+      rec(PROGRESS_AGENT_TITLE, { runId: 'external:one', seq: 1, title: '标题先到' }, 11, 1_100),
+      rec(PROGRESS_AGENT_TITLE, { runId: 'external:one', seq: 1, title: '重复标题不能覆盖' }, 12, 1_200),
+      rec(PROGRESS_AGENT_START, { runId: 'external:one', seq: 1, label: '外部子代理', childId: 'child-1' }, 13, 1_300),
+      rec(PROGRESS_AGENT_START, { runId: 'external:one', seq: 2, label: '外部子代理', childId: 'child-2' }, 14, 1_400),
+      rec(PROGRESS_AGENT_TITLE, { runId: 'external:one', seq: 2, title: '标题后到' }, 15, 1_500),
+      rec(PROGRESS_AGENT_TITLE, { runId: 'external:one', seq: 2, title: '   ' }, 16, 1_600),
+    ])
+    expect(run?.members.map((member) => member.title)).toEqual(['标题先到', '标题后到'])
   })
 
   it('folds a stream written under the retired tool-workflow names', () => {

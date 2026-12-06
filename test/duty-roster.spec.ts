@@ -30,6 +30,7 @@ interface ProgressMember {
   seq: number
   label: string
   phase?: string
+  title?: string
   childId: string
   order: number
   startedAt?: number
@@ -303,10 +304,23 @@ describe('没跑插件的会话：只画值班表（真实形状 fixture）', ()
     const times = runs.map((run) => clockOf(run.members[0]!.startedAt!))
     expect(pageTexts(page)).toEqual([
       '值班表',
-      '外部子代理', times[0], '干完',
-      '外部子代理', times[1], '没过',
-      '外部子代理', times[2], '在干',
+      '未命名任务', '外部子代理', times[0], '干完',
+      '未命名任务', '外部子代理', times[1], '没过',
+      '未命名任务', '外部子代理', times[2], '在干',
     ])
+  })
+
+
+  it('shows a real task title first and keeps the external-child type secondary', () => {
+    const titledRuns = runs.map((run, index) => index === 1
+      ? { ...run, members: run.members.map((member) => ({ ...member, title: '修复登录接口' })) }
+      : run)
+    const page = pageOf(titledRuns, progress.selectActiveRun(titledRuns))
+    const titles = hooksOf(page, 'data-gw-progress-duty-title')
+    const kinds = hooksOf(page, 'data-gw-progress-duty-kind')
+    expect(titles.map(textOf)).toContain('修复登录接口')
+    expect(kinds.map(textOf)).toEqual(['外部子代理', '外部子代理', '外部子代理'])
+    expect(hooksOf(page, 'data-gw-progress-pnode')).toHaveLength(0)
   })
 
   it('draws no workflow skeleton: no card, no step sentence, no frames, no verdict', () => {

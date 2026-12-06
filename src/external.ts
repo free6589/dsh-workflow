@@ -45,6 +45,7 @@ import {
   PROGRESS_AGENT_END,
   PROGRESS_AGENT_IMAGE,
   PROGRESS_AGENT_START,
+  PROGRESS_AGENT_TITLE,
   PROGRESS_IMAGE_LIMIT,
   PROGRESS_IMAGE_MEDIA_TYPES,
   PROGRESS_RUN_END,
@@ -57,7 +58,7 @@ import {
 } from './records.js'
 import type { ProgressImageRef } from './records.js'
 import { readModeRecord } from './mode.js'
-import { redactError } from './redact.js'
+import { redactError, redactSecrets } from './redact.js'
 
 /** Prefix of the run id this layer opens for a child that had no run to join. */
 export const EXTERNAL_RUN_PREFIX = 'external:'
@@ -219,6 +220,44 @@ function contentOf(payload: Record<string, unknown>): unknown[] | undefined {
   return Array.isArray(content) ? content : undefined
 }
 
+/** Maximum visible title length for one foreign child task. */
+export const EXTERNAL_TASK_TITLE_CHARS = 96
+
+/**
+ * The first meaningful text line of a child's incoming task message.
+ *
+ * This is deliberately a title, not a transcript: only one line is copied into the
+ * parent session, secrets are redacted, and fenced code is never promoted to a title.
+ */
+export function externalTaskTitleOf(data: unknown): string | undefined {
+  const payload = asRecord(data)
+  if (payload === undefined) return undefined
+  const content = contentOf(payload)
+  if (content === undefined) return undefined
+  for (const block of content) {
+    const record = asRecord(block)
+    if (record === undefined || record['type'] !== 'text' || typeof record['text'] !== 'string') continue
+    let inFence = false
+    for (const rawLine of record['text'].split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (line.startsWith('```')) {
+        inFence = !inFence
+        continue
+      }
+      if (inFence || line === '') continue
+      const candidate = line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^(?:[-*+]\s+|\d+[.)]\s+)/, '')
+        .replace(/^>\s?/, '')
+        .trim()
+      const safe = redactSecrets(candidate).replace(/\s+/g, ' ').trim()
+      if (safe === '') continue
+      return Array.from(safe).slice(0, EXTERNAL_TASK_TITLE_CHARS).join('')
+    }
+  }
+  return undefined
+}
+
 /**
  * The pictures one child session event carries, in reading order, deduplicated.
  *
@@ -306,12 +345,16 @@ interface TrackedChild {
   images: Set<string>
   /** Whether this child's run is closed; no later event writes into it. */
   closed: boolean
+  /** First task title copied from the child's incoming user message. */
+  title?: string
 }
 
 /** Events from an unknown child that arrived during an engine spawn race window. */
 interface BufferedChild {
   parentId: string
   events: ObservedEvent[]
+  /** Bounded title only; the user's full message is never buffered. */
+  title?: string
 }
 
 /** A settled child can be retired; an in-flight child must keep its slot until it ends. */
@@ -423,8 +466,9 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
     const existing = pendingChildren.get(childId)
     const eventType = typeof event.type === 'string' ? event.type : ''
     const isLifecycle = eventType === 'turn/start' || eventType === 'turn/end'
-    const hasImage = externalImagesOf(event.data).length > 0
-    if (!isLifecycle && !hasImage) return
+    const images = externalImagesOf(event.data)
+    const title = eventType === 'user/message' ? externalTaskTitleOf(event.data) : undefined
+    if (!isLifecycle && images.length === 0 && title === undefined) return
     if (existing === undefined) {
       if (pendingChildren.size >= EXTERNAL_PENDING_CHILD_LIMIT) {
         warnOnce('external-pending-capacity', `foreign-child spawn-race buffer reached its ${EXTERNAL_PENDING_CHILD_LIMIT}-child limit; dropping another race-window row`)
@@ -435,8 +479,18 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
       pendingChildOrder.push(childId)
     }
     const target = pendingChildren.get(childId)
-    if (target === undefined || target.events.length >= EXTERNAL_PENDING_EVENT_LIMIT) return
-    target.events.push(event)
+    if (target === undefined) return
+    if (title !== undefined && target.title === undefined) target.title = title
+    if (target.events.length >= EXTERNAL_PENDING_EVENT_LIMIT) return
+    if (isLifecycle) {
+      target.events.push(event)
+    } else if (images.length > 0) {
+      // Keep attachment references, not the message/tool payload that carried them.
+      target.events.push({
+        type: event.type,
+        data: { content: images.map((image) => ({ type: 'image', attachment: image })) },
+      })
+    }
   }
 
   /** Forget one buffered child and keep its id from reopening after disposal. */
@@ -612,6 +666,21 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
    * window closes, the exact buffered lifecycle/image events are replayed; if the engine claimed
    * the child meanwhile, the replay is discarded by the claim check.
    */
+
+  /** Add the first known user-task title to the row without copying the transcript. */
+  const recordTaskTitle = (child: TrackedChild, title: string): void => {
+    if (child.title !== undefined) return
+    const safeTitle = redactSecrets(title).replace(/\s+/g, ' ').trim()
+    if (safeTitle === '') return
+    const parent = sessionOf(child.parentId)
+    if (parent === undefined) return
+    if (!append(parent, PROGRESS_AGENT_TITLE, {
+      runId: child.runId,
+      seq: child.seq,
+      title: Array.from(safeTitle).slice(0, EXTERNAL_TASK_TITLE_CHARS).join(''),
+    })) return
+    child.title = safeTitle
+  }
   const translateForeignEvent = (
     childId: string,
     parentId: string,
@@ -631,6 +700,10 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
       }
       child = openChild(childId, parentId)
       if (child === undefined) return
+    }
+    if (type === 'user/message') {
+      const title = externalTaskTitleOf(data)
+      if (title !== undefined) recordTaskTitle(child, title)
     }
     if (child.closed) return
     if (type === 'turn/end') {
@@ -656,6 +729,10 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
         }
       } catch (error) {
         warnOnce(childId, `foreign-child buffered replay failed for session "${childId}": ${redactError(error)}`)
+      }
+      if (pending.title !== undefined) {
+        const child = children.get(childId) ?? openChild(childId, parentId)
+        if (child !== undefined) recordTaskTitle(child, pending.title)
       }
     }
   }

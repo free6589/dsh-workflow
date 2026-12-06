@@ -40,9 +40,9 @@ import {
  * 契约冻结钉子（wave-contract-2026-11-27）：只断言冻结面现状，不引入新行为。
  *
  * 冻结了什么（读端键 + 快照现状）：
- * - progress-tab 读端键：PROGRESS_EVENT_TYPES 12 项（顺序固定）、3 个事件常量、
+ * - progress-tab 读端键：PROGRESS_EVENT_TYPES 13 项（顺序固定）、3 个事件常量、
  *   DETAIL_FIELDS 7 项（顺序固定）、VIEW_TARGET/NODE_KIND。
- * - client 镜像白名单：src/client/index.js 内同名 PROGRESS_EVENT_TYPES 12 项、
+ * - client 镜像白名单：src/client/index.js 内同名 PROGRESS_EVENT_TYPES 13 项、
  *   DETAIL_FIELDS、VIEW/NODE 常量，与 typed 侧逐条一致。
  * - records 的 plugin 键：TERMINAL/ROUTING/DISPOSE 三个 plugin:dsh-workflow/* 常量
  *   存在且互不相同；progress 六事件常量与 progress-tab 侧一致。
@@ -76,6 +76,8 @@ const FROZEN_EVENTS = [
   // The pictures one member row produced (a foreign child's own result): one more routed
   // fact, added on purpose with the foreign-child bridge (see src/external.ts).
   'plugin:dsh-workflow/progress/agent-image',
+  // The first task-title line for a foreign child: optional metadata for an existing row.
+  'plugin:dsh-workflow/progress/agent-title',
   // The house-rule bypass mark: one more routed fact, added with the switch's rule block
   // (see src/house-rules.ts / src/external.ts).
   'plugin:dsh-workflow/progress/violation',
@@ -116,7 +118,7 @@ function clientProgress(): Record<string, unknown> {
 }
 
 describe('contract-freeze: progress-tab 读端键（11+3+7+2）', () => {
-  it('PROGRESS_EVENT_TYPES 冻结为 12 项且顺序固定', () => {
+  it('PROGRESS_EVENT_TYPES 冻结为 13 项且顺序固定', () => {
     expect([...PROGRESS_EVENT_TYPES]).toEqual([...FROZEN_EVENTS])
   })
 

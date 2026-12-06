@@ -19,6 +19,7 @@ import {
   externalImageRefOf,
   externalParentOf,
   externalRunId,
+  externalTaskTitleOf,
   EXTERNAL_CHILD_LIMIT,
   externalStopReason,
   externalTurnOutcome,
@@ -31,6 +32,7 @@ import {
   PROGRESS_AGENT_IMAGE,
   PROGRESS_VIOLATION,
   PROGRESS_AGENT_START,
+  PROGRESS_AGENT_TITLE,
   PROGRESS_RUN_END,
   PROGRESS_RUN_START,
   hasPendingEngineSpawn,
@@ -168,6 +170,16 @@ describe('foreign-child bridge: pure rules', () => {
     expect(externalImagesOf({})).toEqual([])
   })
 
+
+  it('extracts one useful task-title line, strips markdown, redacts secrets and ignores code fences', () => {
+    expect(externalTaskTitleOf({
+      role: 'user',
+      content: [{ type: 'text', text: '# 修复登录接口 token=supersecret123\n第二行不进入标题' }],
+    })).toBe('修复登录接口 token=[REDACTED]')
+    expect(externalTaskTitleOf({ content: [{ type: 'image' }] })).toBeUndefined()
+    expect(externalTaskTitleOf({ content: [{ type: 'text', text: '\n```sh\necho secret\n```' }] })).toBeUndefined()
+  })
+
   it('maps every turn-end reason this build knows, and never invents one', () => {
     expect(externalTurnOutcome({ reason: { kind: 'completed' } })).toBe('completed')
     expect(externalTurnOutcome({ reason: { kind: 'aborted' } })).toBe('cancelled')
@@ -252,6 +264,33 @@ describe('foreign-child bridge: one live conversation', () => {
     expect(run?.stopReason).toBe('completed')
     expect(run?.members).toHaveLength(1)
     expect(run?.members[0]).toMatchObject({ label: LABEL, childId: 'child-alone', outcome: 'completed' })
+  })
+
+
+  it('records the first user task line as a bounded, redacted row title', () => {
+    const { host, parent } = setUp()
+    const kid = child(host, 'child-titled')
+    host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
+    host.emit('session/event', kid, {
+      type: 'user/message',
+      data: { role: 'user', content: [{ type: 'text', text: '修复登录接口 token=supersecret123\n不要把第二行复制到进度页' }] },
+    })
+    host.emit('session/event', kid, {
+      type: 'user/message',
+      data: { role: 'user', content: [{ type: 'text', text: '后续消息不得覆盖原始任务标题' }] },
+    })
+    host.emit('session/event', kid, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+
+    const records = recordsOf(parent)
+    const titles = records.filter((record) => record.type === PROGRESS_AGENT_TITLE)
+    expect(titles).toHaveLength(1)
+    expect(titles[0]?.data).toMatchObject({
+      runId: externalRunId('child-titled'),
+      title: '修复登录接口 token=[REDACTED]',
+    })
+    expect(JSON.stringify(records)).not.toContain('supersecret123')
+    const [run] = foldProgressRuns(records.map((record, index) => ({ ...record, seq: index, time: 1_000 + index })))
+    expect(run?.members[0]?.title).toBe('修复登录接口 token=[REDACTED]')
   })
 
   it('keeps a live parent run when other conversations rotate through the bounded state cache', () => {
@@ -386,6 +425,10 @@ describe('foreign-child bridge: one live conversation', () => {
     const foreign = child(mixed.host, 'child-inside-window')
     mixed.host.emit('session/event', foreign, { type: 'turn/start', data: { turn: 1 } })
     mixed.host.emit('session/event', foreign, {
+      type: 'user/message',
+      data: { role: 'user', content: [{ type: 'text', text: '修复子代理标题丢失' }] },
+    })
+    mixed.host.emit('session/event', foreign, {
       type: 'tool/result',
       data: {
         meta: {
@@ -402,6 +445,9 @@ describe('foreign-child bridge: one live conversation', () => {
     const start = records.find((record) => record.type === PROGRESS_AGENT_START)
     expect(start?.data).toMatchObject({ childId: 'child-inside-window', label: LABEL })
     expect(records.filter((record) => record.type === PROGRESS_AGENT_IMAGE)).toHaveLength(1)
+    expect(records.find((record) => record.type === PROGRESS_AGENT_TITLE)?.data).toMatchObject({
+      title: '修复子代理标题丢失',
+    })
     const end = records.find((record) => record.type === 'plugin:dsh-workflow/progress/agent-end')
     expect(end?.data).toMatchObject({ outcome: 'completed' })
   })

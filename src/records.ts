@@ -516,6 +516,18 @@ export interface ProgressViolation {
  */
 export const PROGRESS_AGENT_IMAGE = 'plugin:dsh-workflow/progress/agent-image'
 
+/** A foreign child row's first meaningful incoming task line, added after its start event. */
+export const PROGRESS_AGENT_TITLE = 'plugin:dsh-workflow/progress/agent-title'
+/** Maximum length accepted for a task title copied into the progress journal. */
+export const PROGRESS_TASK_TITLE_CHARS = 96
+
+/** Payload of {@link PROGRESS_AGENT_TITLE}: the title for an existing member row. */
+export interface ProgressAgentTitle {
+  runId: string
+  seq: number
+  title: string
+}
+
 /** One durable image reference, in the shape the attachment service reads back. */
 export interface ProgressImageRef {
   attachmentId: string
@@ -620,6 +632,8 @@ declare module '@deepseek-ai/dsh-session' {
     'plugin:dsh-workflow/progress/plan-announce': ProgressPlanAnnounce
     /** Progress: the pictures one member row produced (a foreign child's own result). */
     'plugin:dsh-workflow/progress/agent-image': ProgressAgentImage
+    /** Progress: the first meaningful task line a foreign child received. */
+    'plugin:dsh-workflow/progress/agent-title': ProgressAgentTitle
     /** Progress: a foreign child worked while the house rule was on (no run to join). */
     'plugin:dsh-workflow/progress/violation': ProgressViolation
   }
