@@ -5,6 +5,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-08
+
+### Fixed / 修复
+
+- **Migration guide bundle name corrected and pinned / 迁移指南包名修正并钉死** — the copy-paste YAML block told users to write the display title (`name: DSH Workflow`) into the slot the installer resolves as a package name, repeating the v1.0.1 activation breakage. The guide now shows the machine-readable name (`name: dsh-workflow`), and a new test fails if any YAML `name:` row in the guide ever drifts from `cordis.patch.yml` again. / 迁移指南里那段复制即用的配置让人把展示用的名字填进装机要认的位置（`name: DSH Workflow`），和 v1.0.1 那次装不上的毛病一模一样。指南已改回机器能认的名字（`name: dsh-workflow`），并新增一条测试：以后指南里任何 YAML `name:` 行再和 `cordis.patch.yml` 对不上，CI 直接变红。
+
 ## [1.2.0] - 2026-12-06
 
 ### Added / 新增
