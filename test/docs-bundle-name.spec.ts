@@ -21,7 +21,7 @@ const repoFile = (name: string) => readFileSync(new URL(`../${name}`, import.met
 const canonicalName = (() => {
   const match = repoFile('cordis.patch.yml').match(/^\s*name:\s*(.+)$/m)
   expect(match, 'cordis.patch.yml carries no name: row').not.toBeNull()
-  return (match as RegExpMatchArray)[1].trim()
+  return ((match as RegExpMatchArray)[1] ?? '').trim()
 })()
 
 describe('migration guide repeats the canonical bundle name', () => {
