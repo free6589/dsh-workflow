@@ -8,7 +8,7 @@ Replace the old plugin row with this new identity. Do not leave both rows enable
 
 ~~~yaml
 - id: dsh-workflow
-  name: DSH Workflow
+  name: dsh-workflow
   config:
     workflowDefault: off
     toolName: dsh_workflow
