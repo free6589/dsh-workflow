@@ -7,14 +7,13 @@ the machine, outside Git tracking.
 
 ## 1. Session startup
 
-1. Read this file.
-2. Read `README.md`; read `docs/ARCHITECTURE.md`, `docs/ACCEPTANCE.md`, and
-   `docs/LOCAL-TESTING.md` when the task touches design, behavior, or
-   verification.
-3. Run `git status --short --branch`, inspect the latest commits, and check the
-   GitHub Issues/PRs relevant to the task.
-4. Compare the documentation with the actual code and test output. Documentation
-   never overrides observed reality.
+1. Read the files the task names. `README.md` for usage, `docs/ARCHITECTURE.md`
+   for design, `docs/ACCEPTANCE.md` for acceptance, `docs/LOCAL-TESTING.md`
+   for verification — none is mandatory for tasks that need none of them.
+2. Run `git status --short --branch` before changing files. Check commits,
+   Issues, and PRs only when the task depends on history.
+3. Documentation never overrides observed reality. Compare docs with code and
+   test output; report the discrepancy and trust the code.
 
 ## 2. Local development memory
 
@@ -42,89 +41,44 @@ Never write a claim as confirmed when only reasoning or a plan supports it.
 
 ## 4. Verification
 
-- Every reported test result names the exact command, environment, and result.
-- A command that was not executed is `NOT_RUN`; a command that could not run is
-  `BLOCKED` with the error.
-- Unit tests are deterministic and need no online model.
-- Mock only expensive or nondeterministic boundaries (a model, a network). Keep
-  the registry, Loader, and plugin lifecycle real wherever the test claims to
-  cover them.
-- A child's self-report is not verification. Inspect evidence, files, commands,
-  or independent sources.
-- Before calling a change done, copy the live profile into an isolated home
-  (`DSH_HOME=<scratch>`, never the live `~/.dsh`), install the built plugin
-  there, and run one real workflow end to end with a live model. Never write the
-  live home or restart the running instance for this; delete the scratch home
-  afterwards.
-- Before ending a session, `git status --short` must show no test leftovers: no
-  `*.log`, `*.tgz`, `*.bak`, `*.orig`, `*~`, harness HTML/PNG, or one-claim
-  copies. Durable evidence goes to the local memory trees; everything else is
-  deleted, not committed.
+- `.github/workflows/ci.yml` is the authoritative gate (typecheck, lint,
+  build, `lib/` consistency, tests, pack dry-run). Do not restate its steps
+  here; read the file when it matters.
+- Locally, run only focused checks for the change (one spec file, typecheck,
+  a targeted debug). Never run the full suite locally to feel safe; PR CI
+  runs it. Never claim CI passed without reading the run for the exact commit.
+- `npm run build` regenerates `lib/`; commit `lib/` with its `src/` change.
+  `npm run verify:lib` must pass. A test leftover check is `git status
+  --short`: no `*.log`, `*.tgz`, `*.bak`, `*.orig`, `*~`.
+- A child's self-report is not verification. Mock only models and networks;
+  keep registries, Loader, and lifecycle real where claimed.
 
 ## 5. Architecture invariants
 
-- This plugin is an external bundle. It must not fork or reimplement the agent
-  loop, and must not modify the core repository. Use documented extension points
-  only.
-- The primary execution path is a workflow script executed by the workflow
-  engine; child work is created through the engine's `agent()` hook, which uses
-  the subagent capability.
-- Concurrency is bounded per run: default 10, hard maximum 100. Retries are
-  bounded: default 1, hard maximum 3. No unbounded loops.
-- Verification is independent from execution and validates evidence per
-  acceptance criterion.
-- Plugin unload cancels or disposes active workflow runs and releases all
-  registrations. No ownerless background work.
-- Keep the plugin inert when its bundle row is not mounted.
+External bundle using documented extension points only: engine-script
+execution via the `agent()` hook, independent verification per acceptance
+criterion, no ownerless background work, inert when unmounted. Bounds live in
+`src/config.ts`: `DEFAULT_MAX_CONCURRENCY` (10) with hard cap
+`HARD_LIMITS.maxConcurrency` (100); retries are `FIXED_MAX_RETRIES` (1) with
+hard cap `HARD_LIMITS.maxRetries` (3) — read them there, not here.
 
 ## 6. Execution safety
 
-- Never write secrets (keys, tokens, passwords, `.env` contents, private keys,
-  unredacted credentials) into source, tests, docs, issues, commits, logs, or
-  reports.
-- Do not read or print credentials unless a task strictly requires a boolean
-  presence check. Never echo their values.
-- Never bypass approval, sandbox, permission, or tool-policy controls.
-- Never restart, reload, kill, or otherwise disrupt a running DSH instance.
-  Verify in a new profile, on a new port, in a new instance.
-- Do not publish to npm, create releases, or change repository visibility
-  without explicit operator authorization.
-- Do not force-push, rewrite shared history, or push over an unknown remote.
-  Inspect the remote first.
-- One task, one branch. Check `git branch -a` before opening a branch. Delete a
-  branch within 24 hours after its PR merges.
+No secrets in code, tests, docs, issues, commits, logs, or reports; presence
+checks are boolean-only, values never echoed. No approval/sandbox bypasses,
+no disruption of running DSH instances (verify on isolated homes and ports),
+no npm publish or releases without explicit operator authorization, no
+force-push or history rewrites.
 
-## 7. Releases
+## 7. Releases, commits, and PRs
 
-- On an explicit release request, run the full flow without stopping to ask:
-  `npm run ci` (must exit 0) → create annotated tag `vX.Y.Z` on the release
-  commit → push `main` → push the tag → watch the remote Release run until
-  success.
-- Never skip the CI gate, never push a tag before CI passes locally, and never
-  leave a pushed tag unwatched.
-- Record each user-visible change under `[Unreleased]` in `CHANGELOG.md`, in both
-  English and Simplified Chinese.
-- Bump `package.json` and `package-lock.json` together when preparing a release,
-  and update the matching changelog section.
-- Use version tags in the form `vMAJOR.MINOR.PATCH`. Publish only from a merged
-  `main` commit after CI passes.
-- The Release workflow validates the tag against `package.json`, runs the tests,
-  verifies committed `lib/` artifacts, requires matching changelog notes, and
-  only then creates a GitHub Release.
-- Never move or overwrite a published tag. Never commit credentials or private
-  runtime data.
+Follow `docs/RELEASING.md`. The short form: user-visible changes go under
+`[Unreleased]` in both languages, version tags are `vMAJOR.MINOR.PATCH` from
+a merged `main` commit, and nothing merges or tags without green PR CI plus
+operator approval. PR bodies state what changed, which commands ran, and
+their results.
 
-## 8. Commit and PR hygiene
-
-- Keep the remote tree code-only: no caches, logs, screenshots, session dumps,
-  or generated evidence.
-- Run `npm run build` and commit `lib/` together with the `src/` change it came
-  from; `npm run verify:lib` must pass.
-- Use PRs for reviewable code. Describe the change, the commands run, and their
-  results in the PR body.
-- Do not leave a branch or a worktree behind after its PR merges.
-
-## 9. Talking to the operator
+## 8. Talking to the operator
 
 - The operator is not a programmer. Use plain everyday language: conclusion
   first, one or two sentences of why, then whether it matters and whether
@@ -132,8 +86,4 @@ Never write a claim as confirmed when only reasoning or a plan supports it.
 - No code details: no file paths, line numbers, function names, raw error text,
   or implementation internals. Translate any unavoidable technical term into
   plain words first.
-- Use everyday analogies, never jargon.
-- Answer yes/no questions with "yes" or "no" first, then explain. Never circle.
-- Every user-facing message — a report, a verdict, a confirmation, a failure
-  note — must pass this plain-language gate: a non-programmer can read it and
-  act on it without having to ask what it means.
+- Answer yes/no questions with "yes" or "no" first, then explain.
