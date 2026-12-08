@@ -58,8 +58,9 @@ Never write a claim as confirmed when only reasoning or a plan supports it.
 External bundle using documented extension points only: engine-script
 execution via the `agent()` hook, independent verification per acceptance
 criterion, no ownerless background work, inert when unmounted. Bounds live in
-`src/config.ts` (`DEFAULT_MAX_CONCURRENCY`, hard 100; `DEFAULT_MAX_RETRIES`,
-hard 3) — read them there, not here.
+`src/config.ts`: `DEFAULT_MAX_CONCURRENCY` (10) with hard cap
+`HARD_LIMITS.maxConcurrency` (100); retries are `FIXED_MAX_RETRIES` (1) with
+hard cap `HARD_LIMITS.maxRetries` (3) — read them there, not here.
 
 ## 6. Execution safety
 
