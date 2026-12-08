@@ -5,6 +5,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-08
+
+### Changed / 变更
+
+- **Agent instructions pruned to what checks cannot catch / 精简给 Agent 的说明，只留检查覆盖不到的** — 通过 18 次钉模盲测验证：小任务上多余的启动必读和复述 CI/配置的段落零加成。根说明从近 6.8k 压到约 4.2k，删掉的部分由 CI 与测试接管；上限数字改指源码，发布流程改指专门的发布文档。 / Verified by 18 pinned-model blinded runs: extra startup reading and prose restating CI/config bought nothing on small tasks. Root instructions shrink from ~6.8k to ~4.2k bytes, with CI and tests taking over the deleted parts; limit numbers now point at the source, release flow at the release guide.
+
 ## [1.2.1] - 2026-12-08
 
 ### Fixed / 修复
