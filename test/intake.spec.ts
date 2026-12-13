@@ -5,11 +5,9 @@
  * Coverage is deliberately end-to-end on the intake layer, offline and
  * deterministic:
  *
- *   1. the size boundary — a prompt over the budget is refused with the measured
- *      count and the number of parts it would take to send it through;
- *   2. the refusal texts — both shipped languages, always, so a refusal can never
+ *   1. the refusal text — both shipped languages, always, so a refusal can never
  *      read as silence;
- *   3. template assembly — `assembleTaskPrompt` renders the documented template
+ *   2. template assembly — `assembleTaskPrompt` renders the documented template
  *      (`docs/task-prompt-template.md`) and the test proves the default template
  *      itself fits the budget and does not open with a slash command.
  */
@@ -20,8 +18,6 @@ import {
   INTAKE_LIMITS,
   isPromptShapedArgument,
   refuseDiscardedCommandPrompt,
-  refuseEmptyPrompt,
-  refuseOversizePrompt,
 } from '../src/intake.js'
 
 /** A refusal must carry one English line and one Simplified-Chinese line. */
@@ -35,32 +31,9 @@ function expectBilingual(text: string): void {
 }
 
 describe('intake size boundary', () => {
-  it('refuses a 32 001-character prompt with the measured count and the limit', () => {
-    const refusal = refuseOversizePrompt(INTAKE_LIMITS.promptChars + 1)
-    expect(refusal.code).toBe('oversize')
-    expect(refusal.chars).toBe(INTAKE_LIMITS.promptChars + 1)
-    expect(refusal.limit).toBe(INTAKE_LIMITS.promptChars)
-    expect(refusal.text).toContain(`${INTAKE_LIMITS.promptChars + 1}`)
-    // The part count is what tells the reader how many messages to send.
-    expect(refusal.text).toContain('parts')
-    expectBilingual(refusal.text)
-  })
-
   it('keeps the boundary at the workflow objective budget, not a local constant', async () => {
     const { TASK_LIMITS } = await import('../src/input.js')
     expect(INTAKE_LIMITS.promptChars).toBe(TASK_LIMITS.objectiveChars)
-  })
-
-  it('refuses an empty prompt', () => {
-    const refusal = refuseEmptyPrompt()
-    expect(refusal.code).toBe('empty')
-    expect(refusal.chars).toBe(0)
-    expectBilingual(refusal.text)
-  })
-
-  it('reports the number of parts for a prompt twice the budget', () => {
-    expect(refuseOversizePrompt(2 * INTAKE_LIMITS.promptChars).text).toContain('about 2 parts')
-    expect(refuseOversizePrompt(2 * INTAKE_LIMITS.promptChars).text).toContain('约 2 段')
   })
 })
 

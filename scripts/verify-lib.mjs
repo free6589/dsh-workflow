@@ -51,6 +51,12 @@ try {
   mkdirSync(committed)
   extract(['lib'], committed)
 
+  // The build must be compared against a tree that holds only what it emits: HEAD's lib/
+  // is already preserved under `committed/`, and leaving it in the build directory made
+  // "present in HEAD's lib/ but not emitted" unreachable — an orphan survived there for
+  // five months.
+  rmSync(join(scratch, 'lib'), { recursive: true, force: true })
+
   // The archive is HEAD's tree; build it with the same dependencies the working tree uses.
   symlinkSync(join(root, 'node_modules'), join(scratch, 'node_modules'), 'dir')
   execFileSync(process.execPath, [join(scratch, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.build.json'], {

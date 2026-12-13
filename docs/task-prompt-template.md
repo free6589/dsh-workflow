@@ -4,9 +4,10 @@ Status: **since `[Unreleased]`**. Measured on DSH `0.2.1-rc.2` (the installed
 runtime this repository is developed against).
 
 This is the default template for a task a reader pastes into a session that runs
-`dsh-workflow`. It is the intake contract: the prompt assembly path in
-`src/intake.ts` is the code that enforces the rules below, and
-`test/intake.spec.ts` assembles this template and checks it against those rules.
+`dsh-workflow`. It is the intake contract: `src/intake.ts` supplies the refusal
+texts and the predicate that picks between them, and `test/intake.spec.ts`
+assembles this template and checks it against those rules. Of the rules below,
+only the command-layer refusal is code that reaches a reader today.
 
 ## Why this file exists
 
@@ -31,14 +32,17 @@ usage error and is never sent as a message: the transcript records
 `command/done` with `kind: "error"` and no `user/message`, no `agent/pre-step`
 and no workflow run. That is the stall.
 
-Two consequences, both enforced in code now:
+Two consequences; only the first is enforced in code now:
 
 - a non-toggle argument is refused **explicitly** — the argument that is a
   prompt gets the measured, bilingual refusal from `src/intake.ts`, naming the
   characters that were discarded (`src/command.ts`);
-- the gate's own oversize refusal is bilingual and states the received count
-  and the number of parts it would take to send the prompt through
-  (`src/gate.ts`, `src/intake.ts`).
+- the second is not enforced anywhere: nothing in this plugin refuses or
+  shortens a long message on its way to the model. The 32,000-character budget
+  (`TASK_LIMITS.objectiveChars`, `src/index.ts`) applies only where work is
+  actually commissioned, so if your prompt runs longer than that, split it
+  yourself before sending — a `dsh_workflow` call carrying more than 32,000
+  characters is rejected with `objective must be at most 32000 characters`.
 
 ## Template
 
@@ -76,15 +80,18 @@ test can prove the template itself fits.
 2. **Budget: 32000 characters.** `TASK_LIMITS.objectiveChars`
    (`src/input.ts`) is the largest objective the workflow can be handed, and the
    intake limit is that same number — one limit, one meaning. A message over it
-   is refused before any run, in both languages, with the received count and the
-   number of parts it would take to send it through.
+   is neither refused nor truncated: it reaches the model unchanged. The error
+   comes later, where work is actually commissioned — a `dsh_workflow` call over
+   the budget is rejected with `objective must be at most 32000 characters`.
 3. **Nothing is silently shortened.** Oversize and malformed prompts are
-   refused, never truncated into a run; a refusal keeps the message routable so
-   the corrected message can still be sent.
+   never truncated into a run: a malformed prompt is refused, and a refusal keeps
+   the message routable so the corrected message can still be sent; an oversize
+   prompt arrives whole, and rule 2 says where the bound does bite.
 4. **Malformed prompts** — a prompt the commands layer swallowed (this file's
-   stall), an empty message, or an oversize one — all answer with an explicit
-   refusal text. Silence is treated as a defect: an empty turn is what made the
-   original report impossible to diagnose.
+   stall) — answer with an explicit refusal text. That is the only intake refusal
+   a reader can reach today: an empty message and an oversize one get no refusal
+   text from this plugin. Silence is treated as a defect: an empty turn is what
+   made the original report impossible to diagnose.
 
 ## Evidence
 
@@ -95,5 +102,5 @@ test can prove the template itself fits.
   bytes) at `command/done` seq 2945 and 2954, each after a `command/run` whose
   argument is the whole prompt.
 - Limits cited: `src/input.ts` (`TASK_LIMITS.objectiveChars: 32_000`),
-  `src/index.ts` (the tool description states 32000), `src/gate.ts`
-  (`refusalOf`), `src/intake.ts` (`INTAKE_LIMITS.promptChars`).
+  `src/index.ts` (the tool description states 32000), `src/intake.ts`
+  (`INTAKE_LIMITS.promptChars`).

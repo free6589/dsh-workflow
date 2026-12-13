@@ -7,6 +7,10 @@
 // order to reproduce it byte for byte. No import/export rewriting, no codegen —
 // `cat` in this order equals `index.js` (asserted below and by test/client.spec.ts).
 //
+// The default invocation is a check, not a build step: when the fragments do not reproduce
+// `index.js` exactly it refuses and exits non-zero (CI leans on that). Generation is opt-in:
+//   node scripts/assemble-client.mjs --write
+//
 // Fragment map (boundaries fall on blank lines between top-level statements):
 //   preamble.js         lines 1-225    header comment, factory prologue, FIELDS/ROLES/version consts
 //   i18n.js             lines 226-897  EN/ZH dictionaries, translate/translator, locale helpers
@@ -18,7 +22,7 @@
 //   composer-toggles.js lines 6598-7537 composer tool-row switches (loop/iterate/mode)
 //   shell.js            lines 7538-7994 inject/mount/apply + exports assembly
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -43,13 +47,22 @@ export function assembleClientBundle() {
 
 const invoked = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
 if (invoked) {
+  const write = process.argv.includes('--write')
   const out = assembleClientBundle()
   const target = join(dir, 'index.js')
-  if (readFileSync(target, 'utf8') !== out) {
+  // A missing target is drift, not a crash: the default mode's answer to "the bundle is not
+  // what these fragments say" has to be the same whether the file differs or is absent.
+  const current = existsSync(target) ? readFileSync(target, 'utf8') : undefined
+  const size = Buffer.byteLength(out) // `out.length` would report UTF-16 code units.
+  if (write) {
+    writeFileSync(target, out)
+    const unchanged = current === out ? ' (unchanged)' : ''
+    console.log(`client bundle assembled: ${size} bytes → src/client/index.js${unchanged}`)
+  } else if (current !== out) {
     console.error('client fragments do not reassemble to src/client/index.js byte-identically; refusing to write.')
     process.exitCode = 1
   } else {
     writeFileSync(target, out)
-    console.log(`client bundle assembled: ${out.length} bytes → src/client/index.js`)
+    console.log(`client bundle assembled: ${size} bytes → src/client/index.js`)
   }
 }

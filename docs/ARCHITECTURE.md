@@ -654,8 +654,14 @@ CI can run:
   subagent provider — the real `dsh-ptc-runtime`, `dsh-sandbox`, `dsh-scope`,
   `dsh-session` and `dsh-workflow-ptc` devDependencies exist for that suite, not
   for the published plugin;
-- mandatory-entry tests (`test/gate.spec.ts`, `test/history.spec.ts`) that drive
-  `agent/pre-step` through a fake agent boundary, including the refusal paths;
+- entry-boundary tests (`test/block-flag-baseline.spec.ts`,
+  `test/block-flag.spec.ts`, `test/house-rules.spec.ts`, `test/m3-intake.spec.ts`)
+  that drive `agent/pre-step` through a fake agent boundary: the default load answers
+  eight pinned payloads byte for byte with `enter`, an over-long prompt reaches the
+  loop unchanged with no notice appended, neither the intake switch nor the mode
+  record decides a user message, and a stopped heartbeat is the one thing that is
+  answered `reject` — the mandatory-entry refusal paths were deleted with the gate
+  in M3.3;
 - composition tests (`test/composition.spec.ts`) that dispatch `agent/pre-step`
   through a **real cordis waterfall** shared with faithful reproductions of the
   in-tree listeners (provenance in `test/composition-listeners.ts`), so the

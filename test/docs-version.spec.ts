@@ -66,11 +66,39 @@ describe('README version claims match package.json', () => {
     expect(readmeZh).toContain('不要用这个标签安装 DSH Workflow。')
   })
 
-  it('installs the renamed package from main until a new branded release exists', () => {
-    for (const readme of [readmeEn, readmeZh]) {
-      expect(readme).toContain('dsh-workflow#main')
-      const releasePins = [...readme.matchAll(/dsh-workflow#(v\d+\.\d+\.\d+)/g)]
-      expect(releasePins).toHaveLength(0)
+  /**
+   * Two install paths, both copy-pasteable: `main` for the moving tip and the declared
+   * release for a pin. The old assertion forbade every `#vX.Y.Z` install — a rule that
+   * was right while no DSH Workflow release existed and became wrong the moment
+   * `v1.2.4` shipped: it left "use the `v1.2.4` tag" as prose the reader has to finish
+   * themselves, while `docs/RELEASING.md:188` documents `#vX.Y.Z` as the supported form.
+   * A pin that drifts off `package.json` is the failure worth catching, not the pin.
+   */
+  it('shows the pinned install and keeps every pin on the declared version', () => {
+    for (const [name, readme] of [['README.md', readmeEn], ['README.zh-CN.md', readmeZh]] as const) {
+      expect(readme, `${name} no longer offers the moving main branch`).toContain('dsh-workflow#main')
+      const pins = [...readme.matchAll(/dsh-workflow#(v\d+\.\d+\.\d+)/g)].map((match) => match[1] as string)
+      expect(pins.length, `${name} never shows the pinned install command`).toBeGreaterThan(0)
+      for (const pin of pins) {
+        expect(pin, `${name} pins a version package.json does not declare`).toBe(`v${version}`)
+      }
+    }
+  })
+
+  /**
+   * The install section is the first command a reader runs, so a condition left over
+   * from the round that landed the work reads as "not usable yet". On 2026-12-13 both
+   * READMEs still said "after PR #110 is merged" (merged 2026-12-05) and "Until the new
+   * release is published" beside the tag that release had already produced. Pull-request
+   * numbers and release timing are CHANGELOG.md's and docs/RELEASING.md's business; the
+   * shop window states the plugin as it is.
+   */
+  it('does not gate the install on work that already landed', () => {
+    for (const [name, readme] of [['README.md', readmeEn], ['README.zh-CN.md', readmeZh]] as const) {
+      expect(/\bPR #\d+/.test(readme), `${name} still waits for a pull request to merge`).toBe(false)
+      for (const stale of ['Until the new release is published', '新 Release 发布前']) {
+        expect(readme.includes(stale), `${name} still says "${stale}"`).toBe(false)
+      }
     }
   })
 

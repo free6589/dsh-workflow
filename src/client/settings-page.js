@@ -450,6 +450,9 @@
       const target = known !== undefined && known.latest !== null ? known.latest : UPDATE_LATEST
       const newer = isNewerVersion(target, readback)
       const canInstall = known !== undefined && known.canInstall === true && newer
+      // A status that could not name a release leaves nothing to install: no command, no
+      // "finish the upgrade", no copy button. The body already says the list was unread.
+      const blind = known !== undefined && known.latest === null
 
       /** Paint one status answer, or the reason there is none. */
       const applyStatus = (result) => {
@@ -463,7 +466,9 @@
         setState({
           // "Nothing newer" is the Host's verdict and is shown as such; a newer release
           // this Host cannot install stays in `check`, where the note explains why.
-          phase: isNewerVersion(latest, installedNow) ? 'check' : 'latest',
+          // "No tags read" is not "you are on the latest": the phase must not claim a
+          // verdict the Host did not give. Only a named release can be compared.
+          phase: update.latest === null || isNewerVersion(latest, installedNow) ? 'check' : 'latest',
           status: update,
           checking: false,
           installed: undefined,
@@ -556,11 +561,22 @@
         'data-gw-update-can-install': canInstall ? 'yes' : 'no',
       },
         h('h3', { style: styles.groupTitle }, t('update.title')),
-        h('p', { style: styles.hint }, t('update.body', { current: readback, target, command })),
-        h('p', { style: styles.mono, 'data-gw-update-command': true }, command),
-        // The verdict is suppressed in `failed`: "you are on the latest release" printed
-        // next to "we could not ask" is a contradiction a reader cannot resolve.
-        state.phase === 'failed'
+        // `latest: null` means the Host could not read the list, not that this build is
+        // the newest: the body must not name a release the Host never named.
+        h('p', { style: styles.hint },
+          blind
+            ? t('update.body.blind', { current: readback })
+            : t('update.body', { current: readback, target, command })),
+        blind
+          ? null
+          : h('p', { style: styles.mono, 'data-gw-update-command': true }, command),
+        // The verdict needs an answer behind it. Before the first status `newer` is
+        // computed from this build's own constants, so printing "you are on the latest
+        // release" would be the page deciding a question it never asked; an answer that
+        // could not name a release (`latest === null`) is not an "up to date" either.
+        // `failed` stays silent for the reason it always did: a claim printed next to
+        // "we could not ask" is a contradiction the reader cannot resolve.
+        state.phase === 'failed' || known === undefined || known.latest === null
           ? null
           : h('p',
             { style: styles.hint, 'data-gw-update-state': newer ? 'newer' : 'latest' },
@@ -577,7 +593,10 @@
             },
             t('update.unavailable'))
           : null,
-        state.phase === 'latest'
+        // The note is about a build that just landed on disk: only the install read-back
+        // sets `installed`. A status answer saying "you are on the latest" installed
+        // nothing, so telling the reader to refresh would contradict the line above it.
+        state.phase === 'latest' && state.installed !== undefined
           ? h('p', { style: styles.hint, 'data-gw-update-refresh': true }, t('update.refresh'))
           : null,
         state.phase === 'failed'
@@ -589,11 +608,15 @@
             },
             t('update.failed', { message: state.error === undefined ? '?' : String(state.error) }))
           : null,
-        h('p', { style: styles.hint, 'data-gw-update-terminal': true }, t('update.terminal')),
+        blind
+          ? null
+          : h('p', { style: styles.hint, 'data-gw-update-terminal': true }, t('update.terminal')),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
           h('span', { style: styles.hint, 'data-gw-update-current': readback }, `${t('update.current')}: ${readback}`),
           primary,
-          h('button', { type: 'button', style: styles.button, onClick: copy, 'data-action': 'update-copy' }, t('update.copy'))))
+          blind
+            ? null
+            : h('button', { type: 'button', style: styles.button, onClick: copy, 'data-action': 'update-copy' }, t('update.copy'))))
     }
 
     /**
@@ -968,4 +991,3 @@
           }, t('action.discard')),
           h('span', { style: { ...styles.hint, marginLeft: 'auto' } }, t('status.revision', { revision: String(revision) }))))
     }
-

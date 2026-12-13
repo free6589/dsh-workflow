@@ -47,4 +47,4 @@
 - 断言：`test/i18n-parity.spec.ts`（契约钉）、`test/progress-panel.spec.ts`（三格、折起、真机硬闸）、
   `test/progress-panel-model.spec.ts`（账面折三源、三格状态）、`test/progress-connector.spec.ts`（三格计数）、
   `test/client.spec.ts`（键集合）。
-- 产物：`src/client/index.js`（fragments 拼装）与 `lib/client.js`（`npm run build`）按同一份源码重建，逐字节一致。
+- 产物：`lib/client.js`（`npm run build` 从 `src/client/index.js` 逐字节照抄）与 `src/client/index.js`（手写源；九个 fragments 拼起来必须与它一字不差，不等时装配脚本拒绝写并以非零码退出，`node scripts/assemble-client.mjs --write` 才是生成）逐字节一致。

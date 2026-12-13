@@ -2,26 +2,27 @@
  * Prompt intake: the bounds a pasted task prompt has to fit through, and the
  * refusal text when it does not.
  *
- * Intake has two entry points, and both of them had a silent path before this
- * change:
+ * The module was written against two entry points, and both of them had a silent
+ * path before this change:
  *
- * - **the gate** (`agent/pre-step`, `src/gate.ts`) refuses a message that is
- *   over the workflow objective budget, and that refusal was English-only text.
- *   The refusal itself was never silent, but a reader of a Chinese prompt was
- *   told nothing about the limit, the count, or what to do next.
+ * - **the gate** (`agent/pre-step`) used to refuse a message over the workflow
+ *   objective budget. That gateway and `inspectPrompt` were deleted with M3.3
+ *   (2026-11-25), and the refusal it returned went with them: no listener on
+ *   `agent/pre-step` reads a message's length any more.
  * - **the `/workflow` command** (`src/command.ts`) parses the whole first line as a
  *   command, so a message that opens with `/workflow` — the shape every stored team
  *   task prompt uses, because it is meant for a workflow-enabled session — never
- *   reaches the gate at all. The grammar used to answer any argument other than
- *   `on`/`off` with one terse usage line, and the whole prompt was gone: the
+ *   arrives as a message at all. The grammar used to answer any argument other
+ *   than `on`/`off` with one terse usage line, and the whole prompt was gone: the
  *   measured case dropped 2 041 characters with nothing left in the transcript
  *   to explain it (two independent sessions, see
  *   `docs/knowledge/VALIDATION.md`).
  *
- * This module owns the limits, the detection of the two shapes, and one
- * bilingual refusal text per shape. Both languages are always emitted, in this
- * order, because the intake boundary is the point where a reader has no other
- * place to learn why their message did nothing.
+ * This module owns the limits, the detection of the argument shape (a typo versus a
+ * swallowed prompt), and the single bilingual refusal text the command layer emits.
+ * Both languages are always emitted, in this order, because the intake boundary is
+ * the point where a reader has no other place to learn why their message did
+ * nothing.
  */
 
 import { TASK_LIMITS } from './input.js'
@@ -29,9 +30,9 @@ import { TASK_LIMITS } from './input.js'
 /**
  * Intake bounds.
  *
- * The prompt budget is the workflow objective budget (`TASK_LIMITS.objectiveChars`)
- * and not a smaller local constant: the gate's refusal is exactly the number the
- * engine would have been handed, so one number has to mean one thing. The
+ * The prompt budget is the workflow objective budget, not a smaller local
+ * constant: this is the number the engine is handed for an objective, and one
+ * number has to keep meaning one thing. The
  * command-argument bound only decides *which* refusal text a non-toggle argument
  * gets — a one-line typo keeps the terse grammar line, a multi-line or long
  * argument is a dropped prompt and gets the full one.
@@ -44,7 +45,7 @@ export const INTAKE_LIMITS = {
 } as const
 
 /** Why a prompt was refused at intake. */
-export type IntakeRefusalCode = 'empty' | 'oversize' | 'command-prompt'
+export type IntakeRefusalCode = 'command-prompt'
 
 /** A refusal with everything the message-repair action needs, in both languages. */
 export interface IntakeRefusal {
@@ -54,9 +55,6 @@ export interface IntakeRefusal {
   chars: number
   /**
    * The limit that was applied, echoed so the text can be checked against the code.
-   *
-   * Absent for a refusal that is not about a size: there is no budget to quote, and
-   * inventing one would put a number in the text that nothing measured.
    */
   limit?: number
   /** The refusal, English first then Simplified Chinese. */
@@ -66,9 +64,11 @@ export interface IntakeRefusal {
 /**
  * One task prompt section of the documented template: a heading and its body.
  *
- * `assembleTaskPrompt` renders these into the one prompt the gate accepts, so the
- * template the repository documents is assembled by the same rule the gate
- * enforces (see `docs/task-prompt-template.md` and `test/intake.spec.ts`).
+ * `assembleTaskPrompt` renders these into one prompt and measures it against the
+ * same budget a commission is held to, so the template the repository documents is
+ * checked by assembly rather than by reading (see `docs/task-prompt-template.md`
+ * and `test/intake.spec.ts`). It has no production caller today: only tests
+ * assemble the template.
  */
 export interface PromptSection {
   /** Markdown heading, rendered on its own line. */
@@ -80,46 +80,6 @@ export interface PromptSection {
 /** One line, English, then one line, Simplified Chinese. */
 function bilingual(en: string, zh: string, nextEn: string, nextZh: string): string {
   return [en, zh, nextEn, nextZh].join('\n')
-}
-
-/** Refusal for a message with no text to route. */
-export function refuseEmptyPrompt(): IntakeRefusal {
-  return {
-    code: 'empty',
-    chars: 0,
-    limit: INTAKE_LIMITS.promptChars,
-    text: bilingual(
-      'this message carried no text to route, so no workflow step ran',
-      '这条消息没有可派工的文字，因此没有启动任何流程',
-      'add the task text and send the message again',
-      '补上任务内容后重新发送',
-    ),
-  }
-}
-
-/**
- * Refusal for a prompt over the objective budget.
- *
- * The count is measured, not restated: the reader can check the message they
- * wrote against the number in the text, and the chunk count tells them exactly
- * how many messages it takes to get the whole prompt through.
- *
- * @param chars - characters measured in the refused message.
- * @param limit - the budget applied; defaults to the intake prompt budget.
- */
-export function refuseOversizePrompt(chars: number, limit = INTAKE_LIMITS.promptChars): IntakeRefusal {
-  const chunks = Math.max(1, Math.ceil(chars / limit))
-  return {
-    code: 'oversize',
-    chars,
-    limit,
-    text: bilingual(
-      `the message is longer than the ${limit}-character workflow objective limit (received ${chars} characters, about ${chunks} parts)`,
-      `消息超过 ${limit} 字符的工作流目标上限（实际收到 ${chars} 字符，约 ${chunks} 段）`,
-      `split it into parts of at most ${limit} characters and send them one at a time`,
-      `拆成每段不超过 ${limit} 字符、分条发送`,
-    ),
-  }
 }
 
 /**
