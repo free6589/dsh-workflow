@@ -78,6 +78,9 @@ function recordsOf(session: Session) {
 function fakeHost() {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const sessions = new Map<string, Session>()
+  /** How many of each session's own records have already been published on the feed. */
+  const published = new Map<string, number>()
+  let publishing = false
   const ctx = {
     on(event: string, handler: (...args: unknown[]) => void) {
       const list = listeners.get(event) ?? []
@@ -96,14 +99,51 @@ function fakeHost() {
   const emit = (event: string, ...args: unknown[]) => {
     for (const handler of Array.from(listeners.get(event) ?? [])) handler(...args)
   }
+  /**
+   * Publish every record appended since the last pass, the way the real host does.
+   *
+   * A real `appendPluginRecord` reaches `session/event` like any other append, so the
+   * bridge sees its own `agent-start` row go by and claims that child id. A fake feed
+   * that only relayed hand-written records hid exactly that feedback: the in-memory
+   * `claimed` set stayed clean, the bridge kept translating a child it had already
+   * claimed, and the real machine dropped the title, the pictures and the real
+   * outcome of every translated child while these tests stayed green.
+   */
+  const publish = () => {
+    if (publishing) return
+    publishing = true
+    try {
+      let appended = true
+      while (appended) {
+        appended = false
+        for (const [id, session] of sessions) {
+          const records = session.ownEvents().map((event) => pluginRecordOf(event)).filter((record) => record !== undefined)
+          const seen = published.get(id) ?? 0
+          for (let at = seen; at < records.length; at += 1) {
+            published.set(id, at + 1)
+            const record = records[at]
+            if (record === undefined) continue
+            emit('session/event', session, { type: record.type, data: record.data })
+            appended = true
+          }
+        }
+      }
+    } finally {
+      publishing = false
+    }
+  }
   return {
     ctx,
     sessions,
-    emit,
+    emit: (event: string, ...args: unknown[]) => {
+      emit(event, ...args)
+      publish()
+    },
+    publish,
     /** Append a progress record to a session and relay it, as a real append would. */
     record(session: Session, type: string, data: Record<string, unknown>) {
       appendPluginRecord(session, type as never, data as never)
-      emit('session/event', session, { type, data })
+      publish()
     },
     listenerCount(event: string) {
       return (listeners.get(event) ?? []).length
@@ -438,6 +478,67 @@ describe('foreign-child bridge: one live conversation', () => {
     const titles = records.filter((record) => record.type === PROGRESS_AGENT_TITLE)
     expect(titles).toHaveLength(1)
     expect(titles[0]?.data).toMatchObject({ runId: externalRunId('child-catalog-only'), title: '做栏目录制管理页' })
+  })
+
+  it('keeps translating a child whose own row has already claimed it (real feed order)', async () => {
+    // The exact order one real machine run produced (2026-12-13, session-2562563f):
+    // the child's turn/start opens the row, the host publishes that `agent-start`
+    // back on the feed (which claims the child id), and only then do the parent's
+    // catalog and the child's own message arrive. Claiming is what a row does to its
+    // own child, so it must not stop the bridge from naming, picturing or settling it.
+    const { host, parent } = setUp()
+    const kid = child(host, 'child-real-order')
+    host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
+    host.emit('session/event', parent, {
+      type: 'subagent/catalog',
+      data: { version: 3, childId: 'child-real-order', mode: 'continuable', label: '查天气' },
+    })
+    host.emit('session/event', kid, {
+      type: 'user/message',
+      data: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Agent lead sent a message: ' },
+          { type: 'text', text: '查一下新加坡今天的天气，用一句话回答' },
+          { type: 'text', text: 'Your final answer is delivered automatically if your parent is still online.' },
+        ],
+      },
+    })
+    host.emit('session/event', kid, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+    // The catalog names the row from inside the parent's own publication, so it is
+    // written on a microtask, after that publication closes.
+    await Promise.resolve()
+
+    const records = recordsOf(parent)
+    const titles = records.filter((record) => record.type === PROGRESS_AGENT_TITLE)
+    expect(titles).toHaveLength(1)
+    expect(titles[0]?.data).toMatchObject({ runId: externalRunId('child-real-order'), title: '查天气' })
+    // The row must settle from the child's own `turn/end`, not from its disposal —
+    // a disposal-settled row reports `failed` no matter how the work really ended.
+    const ends = records.filter((record) => record.type === PROGRESS_AGENT_END)
+    expect(ends).toHaveLength(1)
+    expect(ends[0]?.data).toMatchObject({ outcome: 'completed' })
+  })
+
+  it('lets a queued catalog title win over a message that arrives in the same tick', async () => {
+    const { host, parent } = setUp()
+    const kid = child(host, 'child-same-tick')
+    host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
+    host.emit('session/event', parent, {
+      type: 'subagent/catalog',
+      data: { version: 3, childId: 'child-same-tick', mode: 'continuable', label: '查天气' },
+    })
+    // The task message is translated synchronously; it must not steal the name the
+    // catalog already queued, even though its own write happens on a later tick.
+    host.emit('session/event', kid, {
+      type: 'user/message',
+      data: { role: 'user', content: [{ type: 'text', text: '查一下新加坡今天的天气' }] },
+    })
+    await Promise.resolve()
+
+    const titles = recordsOf(parent).filter((record) => record.type === PROGRESS_AGENT_TITLE)
+    expect(titles).toHaveLength(1)
+    expect(titles[0]?.data).toMatchObject({ title: '查天气' })
   })
 
   it('writes one row per engine child even when its first event beats every claim (panel-fixes-37 race)', () => {

@@ -400,6 +400,8 @@ interface TrackedChild {
   closed: boolean
   /** First task title copied from the child's incoming user message. */
   title?: string
+  /** A title write is queued after the parent's own publication finishes. */
+  titlePending?: boolean
 }
 
 /** Events from an unknown child that arrived during an engine spawn race window. */
@@ -726,18 +728,49 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
    */
 
   /** Add the first known user-task title to the row without copying the transcript. */
-  const recordTaskTitle = (child: TrackedChild, title: string): void => {
-    if (child.title !== undefined) return
+  /**
+   * Name one row, once.
+   *
+   * `defer` exists because of one measured constraint: a `subagent/catalog` record is
+   * published **on the parent conversation**, so this listener runs inside that
+   * session's own append, and the store refuses a reentrant append to the same session
+   * (`session append cannot reenter while another append is being published`,
+   * `@deepseek-ai/dsh-session` `publicationEntry`). Appending synchronously there threw,
+   * the title was dropped, and the row fell back to whatever the child's own message
+   * said — measured on a real run, 2026-12-13. A microtask runs after the publication
+   * closes, which is the earliest safe moment.
+   * @param child - the tracked row to name.
+   * @param title - the candidate title.
+   * @param defer - queue the write past the current publication instead of writing now.
+   */
+  const recordTaskTitle = (child: TrackedChild, title: string, defer = false): void => {
+    if (child.title !== undefined || child.titlePending === true) return
     const safeTitle = redactSecrets(title).replace(/\s+/g, ' ').trim()
     if (safeTitle === '') return
     const parent = sessionOf(child.parentId)
     if (parent === undefined) return
-    if (!append(parent, PROGRESS_AGENT_TITLE, {
-      runId: child.runId,
-      seq: child.seq,
-      title: Array.from(safeTitle).slice(0, EXTERNAL_TASK_TITLE_CHARS).join(''),
-    })) return
-    child.title = safeTitle
+    const write = (): void => {
+      if (!append(parent, PROGRESS_AGENT_TITLE, {
+        runId: child.runId,
+        seq: child.seq,
+        title: Array.from(safeTitle).slice(0, EXTERNAL_TASK_TITLE_CHARS).join(''),
+      })) {
+        child.titlePending = false
+        return
+      }
+      child.title = safeTitle
+      child.titlePending = false
+    }
+    if (!defer) {
+      write()
+      return
+    }
+    child.titlePending = true
+    try {
+      queueMicrotask(write)
+    } catch {
+      setTimeout(write, 0)
+    }
   }
   const translateForeignEvent = (
     childId: string,
@@ -842,12 +875,17 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
     // child call that started.
     if (type === 'subagent/catalog') {
       const catalogChild = typeof data?.['childId'] === 'string' ? (data as Record<string, unknown>)['childId'] as string : ''
-      if (catalogChild === '' || isClaimed(catalogChild) || retiredChildren.has(catalogChild)) return
+      // No claim check here: `claimed` also carries this layer's own `agent-start`
+      // rows once the host publishes them back on the feed, so filtering on it would
+      // drop the catalog of exactly the children this layer tracks. A row is never
+      // opened from a catalog record either way — only an existing one is named.
+      if (catalogChild === '' || retiredChildren.has(catalogChild)) return
       const catalog = externalCatalogTitleOf(data)
       if (catalog === undefined) return
       const tracked = children.get(catalogChild)
       if (tracked !== undefined) {
-        recordTaskTitle(tracked, catalog)
+        // Published on the parent itself: write after that publication closes.
+        recordTaskTitle(tracked, catalog, true)
         return
       }
       const buffered = pendingChildren.get(catalogChild)
@@ -865,7 +903,13 @@ export function installExternalBridge(input: ExternalBridgeInput): () => void {
     const header = (session as { header?: ExternalSessionHeader }).header
     const parentId = externalParentOf(header)
     if (parentId === undefined) return
-    if (isClaimed(sessionId) || retiredChildren.has(sessionId)) return
+    // A child this layer tracks is claimed too — by its own row, which the host
+    // publishes back on this same feed. Skipping on `claimed` alone therefore
+    // dropped every later event of a translated child (its task title, its
+    // pictures, its real `turn/end` outcome); only a child with no row of ours
+    // may be skipped as someone else's.
+    if (retiredChildren.has(sessionId)) return
+    if (isClaimed(sessionId) && !children.has(sessionId)) return
     try {
       translateForeignEvent(sessionId, parentId, type, data, true)
     } catch (error) {

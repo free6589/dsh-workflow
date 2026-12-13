@@ -5,6 +5,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-13
+
+### Fixed / 修复
+
+- **外部子代理的标题、图片与真实结局重新写进进度页 / Foreign children get their title, pictures and real outcome again** — 1.2.3 的标题修复在真机上不生效：桥把自己的 `agent-start` 写进父会话后，宿主又把它当作事件回灌，于是桥把该子代理标成「已认领」；之后这个子代理的每一条事件（标题来源的 `subagent/catalog`、任务消息、图片、`turn/end`）都被这道检查挡掉，标题永远写不进去，行还经常被「会话销毁」路径收尾成失败。现在认领只用来挡住「别人家的孩子」：已经有自己行的子代理继续被翻译，catalog 也不再受认领状态影响。测试夹具改成和真机一样回灌插件自己写的记录，并新增一条按真机事件顺序（先把行建好、再收到 catalog 与任务消息）跑的回归测试——撤掉修复它立刻变红。 / The 1.2.3 title fix never fired on a real machine: after the bridge appended its own `agent-start` row, the host published that record back on the feed, which marked the child as claimed; every later event of that child (the parent's `subagent/catalog` that carries the label, its task message, its pictures, its `turn/end`) was then dropped by that check, so no title was written and rows were often settled as failed by the disposal path. Claiming now only skips someone else's child: a child that has a row of ours keeps being translated, and the catalog no longer consults the claim set. The test fixture now publishes the plugin's own records the way a real host does, and a regression test replays the real event order (row first, then catalog and task message) — it fails as soon as the fix is reverted.
+
 ## [1.2.3] - 2026-12-13
 
 ### Fixed / 修复
