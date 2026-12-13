@@ -106,14 +106,64 @@ describe('settings-page upgrade entry', () => {
     const rendered = JSON.stringify((UpdateCard as (props: unknown) => unknown)({ t: zhT }))
     expect(rendered).toContain('data-gw-update')
     expect(rendered).toContain('data-gw-update-command')
-    // The verdict and the "this page cannot install for you" note are part of the
-    // card (manual item Sec.2-4), not a separate save-path surface.
-    expect(rendered).toContain('data-gw-update-state')
     expect(rendered).toContain('data-gw-update-terminal')
     expect(rendered).toContain('data-action')
     expect(rendered).toContain('update-copy')
     // No form field: the card never joins draft/ops/save.
     expect(rendered).not.toContain('data-field')
+  })
+
+  it('prints no verdict until an answer can back it', async () => {
+    // (a) first paint: nothing was asked, so nothing may be judged.
+    const net = queueFetch([{ body: NEWER }])
+    const card = mountCard({ t: en, updateFetch: net.fetchImpl })
+    expect(verdictOf(card.run())).toBeUndefined()
+    expect(net.calls).toHaveLength(0)
+
+    // (b) an answer that could not name a release is not "you are on the latest".
+    const blind = queueFetch([{
+      body: {
+        ok: true, action: 'status',
+        update: { current: '1.2.4', latest: null, latestSource: 'none', canInstall: false, command: '' },
+      },
+    }])
+    const blindCard = mountCard({ t: en, updateFetch: blind.fetchImpl })
+    const blindTree = await blindCard.click('update-check')
+    expect(verdictOf(blindTree)).toBeUndefined()
+    // "no tags read" is not "you are on the latest": the phase attribute says so too.
+    expect(attr(blindTree, 'data-gw-update-phase')).toBe('check')
+    // The body must not name a "latest release" the Host never named: `latest: null`
+    // means the list could not be read, not that this build is the newest.
+    expect(JSON.stringify(blindTree)).not.toContain('latest release')
+    expect(JSON.stringify(blindTree)).toContain('could not read the release list')
+
+    // Nothing to install is known, so the card must not show an install order either:
+    // no command line, no "paste it to finish the upgrade", no copy button.
+    for (const attrName of ['data-gw-update-command', 'data-gw-update-terminal', 'update-copy']) {
+      expect(JSON.stringify(blindTree), `${attrName} in the blind answer`).not.toContain(attrName)
+    }
+
+    // (c) a real answer prints it.
+    expect(verdictOf(await card.click('update-check'))).toBe('newer')
+  })
+
+  it('does not tell the reader to refresh when nothing was installed', async () => {
+    // A status answer that names this build as the newest installs nothing: there is no
+    // new build to activate, and the page already says "you are on the latest release".
+    const net = queueFetch([{
+      body: {
+        ok: true, action: 'status',
+        update: { current: '1.2.4', latest: '1.2.4', latestSource: 'remote', canInstall: false, command: '' },
+      },
+    }])
+    const card = mountCard({ t: en, updateFetch: net.fetchImpl })
+    const tree = await card.click('update-check')
+
+    expect(elementWith(tree, 'data-gw-update-state')).toBeDefined()
+    // The answer really did land in the `latest` phase; the refresh note is what must
+    // not follow it. Written with `walk` because `elementWith` is the "must exist" helper.
+    expect(attr(tree, 'data-gw-update-phase')).toBe('latest')
+    expect(walk(tree).find((element) => element.props['data-gw-update-refresh'] !== undefined)).toBeUndefined()
   })
 
   it('the card copy never renders a dictionary key id', () => {
@@ -238,6 +288,12 @@ function elementWith(tree: unknown, key: string): Element {
   const element = walk(tree).find((candidate) => candidate.props[key] !== undefined)
   expect(element, `an element carrying ${key}`).toBeDefined()
   return element!
+}
+
+/** The card's verdict word, or `undefined` when the card printed none. */
+function verdictOf(tree: unknown): unknown {
+  const element = walk(tree).find((candidate) => candidate.props['data-gw-update-state'] !== undefined)
+  return element?.props['data-gw-update-state']
 }
 
 /** The value of one attribute the card is pinned on. */

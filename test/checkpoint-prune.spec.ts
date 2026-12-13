@@ -106,6 +106,27 @@ async function waitForGone(path: string, budgetMs = 5_000): Promise<void> {
   throw new Error(`expected ${path} to be pruned within ${budgetMs} ms`)
 }
 
+/**
+ * Poll until the notes the recorder logged contain a matching line.
+ *
+ * The sweep is fire-and-forget, and the note is logged in the promise
+ * continuation of the unlink, so "the file is gone" does not mean "the note is
+ * in the array": the unlink is visible to a synchronous `existsSync` before the
+ * `rm` promise has resolved on the event loop. Asserting the log straight after
+ * `waitForGone` therefore reads whatever turn the loop happened to be on.
+ */
+async function waitForNote(notes: string[], predicate: (line: string) => boolean, budgetMs = 5_000): Promise<void> {
+  const deadline = Date.now() + budgetMs
+  while (Date.now() < deadline) {
+    if (notes.some(predicate)) return
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+  }
+  const received = notes.length === 0
+    ? '  (no line was logged)'
+    : notes.map((line, index) => `  ${index + 1}. ${line}`).join('\n')
+  throw new Error(`expected a matching log line within ${budgetMs} ms; received ${notes.length}:\n${received}`)
+}
+
 /* ------------------------------------------------- 1. retention (pruning) -- */
 
 describe('checkpoint pruning', () => {
@@ -456,6 +477,7 @@ describe('the sweep the recorder runs', () => {
       recorder.adopt({ id: 'run-adopt-sweep' })
       await waitForGone(expired)
       expect(existsSync(fresh)).toBe(true)
+      await waitForNote(notes, line => line.includes('prune') && line.includes('1 expired'))
       expect(notes.some(line => line.includes('prune') && line.includes('1 expired'))).toBe(true)
     } finally {
       recorder.dispose()
@@ -546,6 +568,7 @@ describe('the sweep the recorder runs', () => {
     try {
       recorder.adopt({ id: 'run-adopt-window' })
       await waitForGone(nineDays)
+      await waitForNote(notes, line => line.includes('prune') && line.includes('1 expired'))
       expect(notes.some(line => line.includes('prune') && line.includes('1 expired'))).toBe(true)
       for (const path of threeDays) expect(existsSync(path)).toBe(true)
     } finally {

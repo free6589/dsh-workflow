@@ -209,9 +209,10 @@ export declare function recordRouting(session: Session | undefined, entry: {
  * with the rest of the journal. The old `tool-workflow/*` names for the same facts
  * polluted the session: the harness rejects a log whose `ignorable != true` event has
  * a type outside its known set, so two real sessions stopped opening. The payload
- * shapes are unchanged — only the channel moved — and `test/records.spec.ts` still
- * pins the shapes, so a DSH upgrade that renames a field fails a test instead of
- * silently emptying the panel. {@link PROGRESS_SUMMARY_FINAL} is the one addition,
+ * shapes are unchanged — only the channel moved — and `test/progress.spec.ts` and
+ * `test/progress-tab.spec.ts` pin them, so a DSH upgrade that renames a field fails a
+ * test instead of silently emptying the panel. {@link PROGRESS_SUMMARY_FINAL} is the
+ * one addition,
  * and it is optional by construction: a reader that has never heard of it ignores it.
  *
  * `run-start` opens the node, `agent-start`/`agent-end` add and settle one member

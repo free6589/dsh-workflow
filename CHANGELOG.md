@@ -5,6 +5,28 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-13
+
+### Fixed / 修复
+
+- **升级卡不再冒充它读不到的结论 / The upgrade card stops claiming what it cannot read** — 宿主读不到发布列表时，卡片原先仍会印「最新发布 X」、把内部相位说成 `latest`、并列出安装命令与「贴到终端才算装好」。现在这一路只显示「已装版本 + 宿主这次没读到发布列表」，不出现任何编造的版本号、判定句、安装命令与刷新提示。 / When the Host cannot read the release list, the card used to print a "latest release" it had never been told, report the `latest` phase, and show an install command for an upgrade that does not exist. That path now shows the installed version and says the list was unread — no invented number, no verdict, no install order, no refresh note.
+
+- **「刷新以激活新构建」只在真的装完之后出现 / The refresh note only follows a real install** — 这句原先只要相位是 `latest` 就显示，包括「宿主说你已是最新」这条什么都没装的路。 / The note used to appear whenever the phase was `latest`, including the path where the Host simply said you are on the newest release and nothing was installed.
+
+- **发布包里不再带无关的天气模块 / An unrelated weather module no longer ships** — `lib/weather/nycweatherservice.*` 没有对应源文件、与本插件无关，却因 `files` 通配被带进 tarball。 / `lib/weather/nycweatherservice.*` had no source and nothing to do with this plugin, but the `files` glob shipped it anyway.
+
+- **`lib/` 的校验现在真能抓到孤儿产物 / The `lib/` check now catches orphans** — 校验脚本原先在含 HEAD 产物的目录里构建，导致「提交里有、构建不产出」这条检查永远为空；现在构建前先清空该目录。 / The check used to build inside a tree that already held HEAD's `lib/`, so "present in HEAD's lib/ but not emitted" could never fire; the build directory is now cleared first.
+
+- **文档与注释不再描述已删除的网关 / Docs and comments stop describing a deleted gate** — `docs/task-prompt-template.md`、`docs/ARCHITECTURE.md` 与 `src/intake.ts` 里关于「超长提示词会被拒绝」的说法改成了今天的事实（消息原样送达，预算只在派工时生效），并删掉两个零调用方的拒绝构造函数。 / The claims that an over-long prompt is refused are gone from the prompt-template page, the architecture page and `src/intake.ts`: a message reaches the model unchanged, and the budget bites where work is commissioned. Two refusals with no caller were deleted with them.
+
+### Changed / 变更
+
+- **安装说明给出可照抄的固定版本命令 / The install section gives a copy-paste pinned command** — README 现在同时给出跟随 `#main` 与固定 `#v1.2.5` 的两条 `dsh plugin add` 命令，并去掉了「等 PR 合并/等新 Release」这类已经过期的条件句。 / Both READMEs now show `dsh plugin add` for `#main` and for the pinned `#v1.2.5`, and the stale "once the PR lands / once a release is published" conditions are gone.
+
+### 升级须知 / Upgrade notes
+
+- 不用准备任何东西：没有配置键、schema、默认值或已存记录变化。 / Nothing to prepare: no config key, schema, default or stored record changes.
+
 ## [1.2.4] - 2026-12-13
 
 ### Fixed / 修复

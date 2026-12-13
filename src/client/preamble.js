@@ -207,12 +207,13 @@ window.__ModuleLoader__.load({
      * newest known release side by side; the upgrade itself reuses the existing
      * plugin-install channel (`dsh plugin add`), never a second installer.
      * `PLUGIN_VERSION` is the shipped version (release task bumps it with
-     * package.json); `UPDATE_LATEST` is the newest published release, refreshed
-     * by a later round and intentionally static here so the page never phones
-     * home on its own. Both must stay plain `X.Y.Z` strings (see `isVersion`).
+     * package.json); `UPDATE_LATEST` is that same shipped version, frozen into the
+     * bundle at build time — it is not fetched and never moves on its own, which is
+     * what keeps the page from phoning home. Both must stay plain `X.Y.Z` strings
+     * (see `isVersion`).
      */
-    const PLUGIN_VERSION = '1.2.4'
-    const UPDATE_LATEST = '1.2.4'
+    const PLUGIN_VERSION = '1.2.5'
+    const UPDATE_LATEST = '1.2.5'
     const UPDATE_COMMAND = 'dsh plugin --profile <profile> add github:free6589/dsh-workflow#v' + UPDATE_LATEST
     /**
      * Whether the shipped version is the newest known release.

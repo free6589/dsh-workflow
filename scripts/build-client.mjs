@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rebuild the browser bundle from its fragments, then copy it into lib/ as-is.
+// Reassemble the browser bundle from its fragments (byte-identical or fail), then copy it into lib/ as-is.
 //
 // `src/client/index.js` is assembled from `src/client/{preamble,i18n,draft,styles,
 // settings-page,task-panel,progress-tab,composer-toggles,shell}.js` (see
