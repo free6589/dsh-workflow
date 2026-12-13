@@ -5,6 +5,16 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-13
+
+### Added / 新增
+
+- **一页把两套协作机制的边界讲清楚 / One page that draws the boundary against the built-in team surface** — 新增 [docs/COMPARISON-AGENT-TEAMS.md](docs/COMPARISON-AGENT-TEAMS.md)：`dsh_workflow` 与 DSH 会话里的团队能力（共享任务、任务板、小队、子代理/workflow/ralph/schedule/goal）逐项对照，写明各自的强项、三处会互相打架的地方（家规禁走名单、共用同一个子代理并发池、两本账没有桥），以及按代价排序的改进项与可加的功能。每条结论带 `文件:行号`；本版真机跑过的一次运行与团队侧实测数据都记在文里，没测到的单列一节，不拿推断冒充实测。 / A new page, [docs/COMPARISON-AGENT-TEAMS.md](docs/COMPARISON-AGENT-TEAMS.md), compares `dsh_workflow` with the team surface a DSH session exposes — shared tasks, the task board, squads, and the `subagent`/`workflow`/`ralph`/`schedule`/goal primitives. It names where each is stronger, the three places they collide (the house-rule forbidden list, one shared subagent pool, two ledgers with no bridge), and lists improvements and candidate features ordered by what they cost a user. Every claim carries a `file:line` pointer; one real run and the live team-side probe are recorded in the page, and what was not measured is listed as not measured rather than inferred.
+
+### 升级须知 / Upgrade notes
+
+- 不用准备任何东西：没有配置键、schema、默认值或已存记录变化。 / Nothing to prepare: no config key, schema, default or stored record changes.
+
 ## [1.2.5] - 2026-12-13
 
 ### Fixed / 修复
