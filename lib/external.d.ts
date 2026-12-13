@@ -119,8 +119,22 @@ export declare const EXTERNAL_TASK_TITLE_CHARS = 96;
  *
  * This is deliberately a title, not a transcript: only one line is copied into the
  * parent session, secrets are redacted, and fenced code is never promoted to a title.
+ * Delegation envelope lines are skipped first, so a wrapped task message titles
+ * the row with its own first line rather than with the lead-in.
  */
 export declare function externalTaskTitleOf(data: unknown): string | undefined;
+/**
+ * The display title one `subagent/catalog` record names for its child.
+ *
+ * The parent session records one `subagent/catalog` per spawned child, carrying
+ * the child's short label (`手机端缓存下载路修一个真bug`). That record is the
+ * parent's own fact — not a line scraped from the child's transcript — so it is
+ * the primary title source; the scraped `user/message` line is the fallback for
+ * producers that never write a catalog entry.
+ * @param data - the catalog record payload.
+ * @returns the bounded title, or `undefined` when the record names none.
+ */
+export declare function externalCatalogTitleOf(data: unknown): string | undefined;
 /**
  * The pictures one child session event carries, in reading order, deduplicated.
  *
