@@ -15,6 +15,7 @@ import{ describe, expect, it } from 'vitest'
 import {
   EXTERNAL_SEQ_BASE,
   EXTERNAL_SESSION_LIMIT,
+  externalCatalogTitleOf,
   externalImagesOf,
   externalImageRefOf,
   externalParentOf,
@@ -178,6 +179,25 @@ describe('foreign-child bridge: pure rules', () => {
     })).toBe('修复登录接口 token=[REDACTED]')
     expect(externalTaskTitleOf({ content: [{ type: 'image' }] })).toBeUndefined()
     expect(externalTaskTitleOf({ content: [{ type: 'text', text: '\n```sh\necho secret\n```' }] })).toBeUndefined()
+  })
+
+  it('skips the delegation envelope and titles the row with the real task line', () => {
+    expect(externalTaskTitleOf({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Agent lead sent a message: ' },
+        { type: 'text', text: '你负责 tv-kit 服务端管理页这条线。这一轮做第四张卡片\n第二行不进入标题' },
+        { type: 'text', text: 'Your final answer is delivered automatically if your parent is still online.' },
+      ],
+    })).toBe('你负责 tv-kit 服务端管理页这条线。这一轮做第四张卡片')
+  })
+
+  it('reads the catalog label as the row title, and refuses an empty one', () => {
+    expect(externalCatalogTitleOf({ childId: 'c1', label: '手机端缓存下载路修一个真bug' }))
+      .toBe('手机端缓存下载路修一个真bug')
+    expect(externalCatalogTitleOf({ childId: 'c1', label: '  ' })).toBeUndefined()
+    expect(externalCatalogTitleOf({ childId: 'c1' })).toBeUndefined()
+    expect(externalCatalogTitleOf(null)).toBeUndefined()
   })
 
   it('maps every turn-end reason this build knows, and never invents one', () => {
@@ -390,6 +410,34 @@ describe('foreign-child bridge: one live conversation', () => {
     seen.host.emit('session/event', kid2, { type: 'turn/start', data: { turn: 1 } })
     // Only the recorder's own two rows exist: the bridge wrote nothing for this child.
     expect(recordsOf(seen.parent).filter((record) => record.type === PROGRESS_AGENT_START)).toHaveLength(1)
+  })
+
+  it('titles the row from the parent catalog even when the child message is envelope-only', () => {
+    const { host, parent } = setUp()
+    const kid = child(host, 'child-catalog-only')
+    // The parent records the catalog while spawning; the child's task message
+    // carries nothing but delegation envelope around the same task.
+    host.emit('session/event', parent, {
+      type: 'subagent/catalog',
+      data: { version: 3, childId: 'child-catalog-only', mode: 'continuable', label: '做栏目录制管理页' },
+    })
+    host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
+    host.emit('session/event', kid, {
+      type: 'user/message',
+      data: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Agent lead sent a message: ' },
+          { type: 'text', text: '做栏目录制管理页——12 个央视栏目的状态页' },
+        ],
+      },
+    })
+    host.emit('session/event', kid, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+
+    const records = recordsOf(parent)
+    const titles = records.filter((record) => record.type === PROGRESS_AGENT_TITLE)
+    expect(titles).toHaveLength(1)
+    expect(titles[0]?.data).toMatchObject({ runId: externalRunId('child-catalog-only'), title: '做栏目录制管理页' })
   })
 
   it('writes one row per engine child even when its first event beats every claim (panel-fixes-37 race)', () => {

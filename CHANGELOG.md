@@ -5,6 +5,16 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-13
+
+### Fixed / 修复
+
+- **外部子代理在进度页显示真实任务标题 / Standalone subagent rows now show their real task titles** — 没跑工作流的会话，进度页的值班表以前全是「未命名任务」：子代理行建起来了，但标题记录一条都没写进去。两个原因：子会话的任务消息是三块拼起来的（`Agent lead sent a message: ` 前缀 + 真任务 + `Your final answer…` 后缀），旧抓取取到的是前缀；父会话自己记的 `subagent/catalog` 里明明有真短标题，桥却没读。现在主路读父会话的 `subagent/catalog`，任务消息只做兜底且先剔掉前后缀再取第一行；标题早到（行还没建）会先收下、行建好再补。旧会话当时就没写标题记录，升级后仍是旧样子，新起的子代理才会显示真标题。 / On sessions that never ran a workflow, the duty roster showed every foreign child as “Untitled task”: the rows were recorded but no title record ever landed. Two causes: a `subagent` child's incoming task message is wrapped in three blocks (an `Agent lead sent a message: ` lead-in, the real task, a `Your final answer…` trailer) and the old extractor returned the lead-in; and the parent session's own `subagent/catalog` already carries the child's short label, which the bridge never read. The bridge now reads the parent-side catalog first, falls back to the task message with the envelope stripped, and buffers an early title until its row exists. Sessions recorded before the upgrade keep their old rows; newly spawned children show real titles.
+
+### Changed / 变更
+
+- **Agent 协作说明展开为完整版本 / Agent instructions expanded to the full version** — AGENTS.md 从精简版展开为覆盖会话启动、仓库边界、云端 CI 优先、架构约束、安全红线、发版流程与收尾清单的完整版本，执行口径不变（仓库只跟代码、本地记忆不进 Git、CI 为准）。 / AGENTS.md expands from the pruned edition to the full version covering session startup, repository boundaries, cloud-CI-first verification, architecture invariants, security, release flow and the closing checklist; the working rules are unchanged (code only in Git, local memory stays local, CI is authoritative).
+
 ## [1.2.2] - 2026-12-08
 
 ### Changed / 变更
