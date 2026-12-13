@@ -212,8 +212,8 @@ window.__ModuleLoader__.load({
      * what keeps the page from phoning home. Both must stay plain `X.Y.Z` strings
      * (see `isVersion`).
      */
-    const PLUGIN_VERSION = '1.2.5'
-    const UPDATE_LATEST = '1.2.5'
+    const PLUGIN_VERSION = '1.2.6'
+    const UPDATE_LATEST = '1.2.6'
     const UPDATE_COMMAND = 'dsh plugin --profile <profile> add github:free6589/dsh-workflow#v' + UPDATE_LATEST
     /**
      * Whether the shipped version is the newest known release.
@@ -224,4 +224,3 @@ window.__ModuleLoader__.load({
      * so the page and the tests cannot disagree about it.
      */
     const UPDATE_UP_TO_DATE = PLUGIN_VERSION === UPDATE_LATEST
-
