@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { Session } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { displayCheckpointPath, workflowCommand, WORKFLOW_USAGE_TEXT, registerWorkflowCommand } from '../src/command.js'
+import { displayCheckpointPath, toggleApplied, workflowCommand, WORKFLOW_USAGE_TEXT, registerWorkflowCommand } from '../src/command.js'
 import type { WorkflowCommandAgent, WorkflowCommandDefinition, WorkflowCommandResult } from '../src/command.js'
 import { apply } from '../src/index.js'
 import { readModeRecord, setMode } from '../src/mode.js'
@@ -28,8 +28,8 @@ import { isPromptShapedArgument } from '../src/intake.js'
 import { canAcceptBlock } from '../src/user-source.js'
 
 /** Documented settle texts (also asserted verbatim below). */
-const ON_TEXT = 'DSH Workflow ON — the model may commission reviewed blocks of work in this session, as long as the block intake is switched on. Messages themselves are not turned into a workflow.'
-const OFF_TEXT = 'DSH Workflow OFF — normal chat.'
+const ON_TEXT = 'DSH Workflow ON — from the next message every turn carries the routing rules: work that changes files, needs more than one step, or needs checking goes to the tool instead of being done inline. The block intake still has its own switch, and messages themselves are never turned into a workflow.'
+const OFF_TEXT = 'DSH Workflow OFF — normal chat, and the tool refuses here until the switch is turned back on (the composer switch, or /workflow on).'
 
 /**
  * The stored team task prompt that stalled intake (measured, two independent
@@ -565,5 +565,21 @@ describe('the status answer names the heartbeat that starts runs by itself', () 
       .handler({ agent: { session }, rawInput: 'status' })
     expect(text.kind).toBe('success')
     expect(text.text).toContain('- Heartbeat: unknown (the scheduler did not answer: schedule gone)')
+  })
+})
+
+describe('a concurrent writer is not a failed toggle', () => {
+  it('answers with the state the user asked for, whoever wrote it', () => {
+    // The value is the promise; `setBy`/`turn` are provenance. A second writer landing
+    // after ours used to turn "on" into "toggle not changed" while the state was on.
+    expect(toggleApplied(true, { v: 1, enabled: true, turn: 2, setBy: 'switch:mode' } as never, true)).toBe(true)
+    // Our own record, same value: still applied.
+    expect(toggleApplied(true, { v: 1, enabled: true, turn: 1, setBy: 'command:/workflow' } as never, true)).toBe(true)
+    // The read-back contradicts the request: not applied, whoever wrote it.
+    expect(toggleApplied(true, { v: 1, enabled: false, turn: 1, setBy: 'switch:mode' } as never, true)).toBe(false)
+    // A refused append never counts, even when the state happens to match.
+    expect(toggleApplied(false, { v: 1, enabled: true, turn: 1, setBy: 'command:/workflow' } as never, true)).toBe(false)
+    // Nothing to read back is not evidence of anything.
+    expect(toggleApplied(true, undefined, true)).toBe(false)
   })
 })

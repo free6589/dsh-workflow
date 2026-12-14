@@ -38,6 +38,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Session } from '@deepseek-ai/dsh-session';
+import type { ModeRecord } from './mode.js';
 /** Agent surface the handler needs (the live agent carries more). */
 export interface WorkflowCommandAgent {
     /** Session the durable toggle is written to; the gate reads it back. */
@@ -73,6 +74,19 @@ export interface WorkflowCommandDefinition {
 export interface CommandLogger {
     warn?(message: string): void;
 }
+/**
+ * Whether the toggle's receipt may claim the requested state.
+ *
+ * The value is the promise; the writer and the turn are provenance, and a concurrent writer
+ * (the composer switch in another tab, a second command) can leave a different provenance
+ * over the same value. Requiring our own `setBy` reported "toggle not changed" while the
+ * state was exactly what was asked for — a false failure in the other direction.
+ * @param wrote - whether the append itself was accepted.
+ * @param current - the record read back, or undefined when the session has none.
+ * @param enable - the state the user asked for.
+ * @returns true when the receipt may say the state is what was requested.
+ */
+export declare function toggleApplied(wrote: boolean, current: ModeRecord | undefined, enable: boolean): boolean;
 /** The `kind: 'error'` settle text for an argument that is not a toggle word. */
 export declare const WORKFLOW_USAGE_TEXT = "Usage: /workflow [on|off|status]. This text was not sent as a prompt, so nothing ran.";
 /**
