@@ -7,6 +7,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.27] - 2026-12-14
+
+### Fixed / 修复
+
+- **图例说的标记，和图里画的不是一回事 / The legend named marks the figure does not draw** — 「小方块：执行、检查、复核」其实是横格，而且卡片只画它真走过的步子（调过一次的卡就只有一格）；「亮线：走过的线／暗线：没走的线」说的其实是点选后高亮：和点中那一步不相连的线才变暗，两步都走过的线也会暗；「暗点是还没跑到」只说对了一半——运行已经结束的，暗是因为记录没来，不会再来。三句连同卡片上那条横格的提示都改成图里真实的样子，两种语言同步。 / Three of the manual's five sentences described something else: the marks are bars (and a card draws only the legs it walked), the dim/lit pair is a click trace rather than a history, and "not run yet" is only half of what a dark mark means.
+
 ## [1.3.26] - 2026-12-14
 
 ### Fixed / 修复
