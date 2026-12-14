@@ -3,6 +3,10 @@
 Notable user-facing changes are recorded here in English and Simplified Chinese.
 用户可见的功能和修复会在这里以英文和简体中文记录。
 
+## [Unreleased]
+
+Nothing yet / 暂无
+
 ## [1.3.0] - 2026-12-14
 
 ### Added / 新增
