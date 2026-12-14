@@ -242,14 +242,14 @@
       'progress.chain.review': 'Review',
       'progress.unphased': 'Unphased',
       'progress.empty.title': 'No workflow progress in this session yet',
-      'progress.houseRule.violation': 'House rule is on: {count} outside subagent(s) did multi-step work without going through the workflow',
+      'progress.houseRule.violation': 'House rule is on: {count} subagent(s) did multi-step work without going through the workflow',
       // The duty roster a conversation with no workflow run draws: one row per foreign
       // child, three words only, and each row opens its pictures and its own session.
       'progress.roster.title': 'Duty roster',
       'progress.roster.doing': 'Working',
       'progress.roster.done': 'Finished',
       'progress.roster.failed': 'Failed',
-      'progress.roster.row': 'External subagent',
+      'progress.roster.row': 'Subagent',
       'progress.roster.untitled': 'Unnamed task',
       'progress.roster.empty': 'Nobody is on duty right now',
       'progress.guardian.title': 'Guardian monitor',
@@ -537,7 +537,7 @@
       // 手机上摊开调用用的那张抽屉：里面是什么，以及收起来的那一个控件。
       'progress.panel.calls': '调用',
       'progress.panel.collapse': '收起',
-      // 外部子代理那一行带回来的效果图（展开的抽屉里画）。
+      // 子代理那一行带回来的效果图（展开的抽屉里画）。
       'progress.panel.images': '效果图',
       'progress.panel.image': '效果图',
       'progress.panel.imageFailed': '这张图没能加载',
@@ -572,13 +572,13 @@
       'progress.chain.review': '复核',
       'progress.unphased': '未分阶段',
       'progress.empty.title': '这次会话还没有工作流进度',
-      'progress.houseRule.violation': '家规开着：{count} 个外部子代理绕开工作流干了活',
-      // 没跑工作流的会话画的值班表：每个外部子代理一行，只有三种状态，点开看图和子会话。
+      'progress.houseRule.violation': '家规开着：{count} 个子代理绕开工作流干了活',
+      // 没跑工作流的会话画的值班表：每个子代理一行，只有三种状态，点开看图和子会话。
       'progress.roster.title': '值班表',
       'progress.roster.doing': '在干',
       'progress.roster.done': '干完',
       'progress.roster.failed': '没过',
-      'progress.roster.row': '外部子代理',
+      'progress.roster.row': '子代理',
       'progress.roster.untitled': '未命名任务',
       'progress.roster.empty': '现在没人值班',
       'progress.guardian.title': 'Guardian 监控',

@@ -342,9 +342,9 @@
      * One member row: a link whenever its child session can be opened, text otherwise.
      *
      * The row prints what the call was *for* when that is known — a foreign child's own task
-     * title — and the recorded label otherwise. The label of a bridged row is a placeholder
-     * (`外部子代理`), so printing it over a known title would hide the one fact the row can
-     * honestly add.
+     * title — and the recorded label otherwise. A bridged row's label is the generic word
+     * (`子代理` / `Subagent`), so printing it over a known title would hide the one fact the
+     * row can honestly add.
      * @param member - projected member (`seq`, `label`, optional `title`, `childId`, `status`).
      * @param mode - navigation mode from {@link panelOpenableMap}, or `undefined`.
      * @param sessionId - the session that owns this run.
@@ -427,7 +427,7 @@
         const rows = phase.members.map((member) => PanelMemberRow(member, navigable.get(member.childId), props.sessionId, props.openSession, t))
         // A phase header that repeats the card's own title adds nothing over the header it
         // sits under: the foreign-child bridge names a standalone run after its one row's
-        // label, so both read `外部子代理`. The rows keep their group name for assistive
+        // label, so both read `子代理`. The rows keep their group name for assistive
         // technology and drop the bar. A run of this plugin's own calls never matches here —
         // its phases are named 规划 / 执行 / 检查 / 汇总 and its card after the workflow.
         if (title === data.name) {
@@ -525,11 +525,11 @@
     /**
      * The name the foreign-child bridge gives a row after the fact.
      *
-     * `agent-start` carries a placeholder label (`外部子代理`), because the task text it will
-     * describe is the child's own first message and the bridge may not have seen it yet. The
-     * title arrives later, on its own record, keyed by the same `seq`. Without this fold the
-     * chat task list could only ever repeat the placeholder, which is what a run whose card
-     * header, phase header and row all read `外部子代理` was showing.
+     * `agent-start` carries the generic label (`子代理` / `Subagent`), because the task text it
+     * will describe is the child's own first message and the bridge may not have seen it yet.
+     * The title arrives later, on its own record, keyed by the same `seq`. Without this fold the
+     * chat task list could only ever repeat that one word, which is what a run whose card
+     * header, phase header and row all read `子代理` was showing.
      */
     const PANEL_AGENT_TITLE_EVENT = 'plugin:dsh-workflow/progress/agent-title'
     /** Longest title the row prints; the recorder caps its own write here too. */
@@ -804,4 +804,3 @@
         if (typeof stopRenderer === 'function') stopRenderer()
       }
     }
-

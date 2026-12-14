@@ -344,7 +344,7 @@ export interface ProgressViolation {
     runId: string;
     /** Child session that did the work. */
     childId: string;
-    /** Row label the page drew for it (`外部子代理` / `External subagent`). */
+    /** Row label the page drew for it (`子代理` / `Subagent`). */
     label: string;
 }
 /**

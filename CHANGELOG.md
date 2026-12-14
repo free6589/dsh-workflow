@@ -7,7 +7,8 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ### Changed / 变更
 
-- **聊天里那张「外部子代理」卡片，现在写它到底在干什么 / The external-subagent card in the chat now says what the work was** — 子代理自己的任务标题早就在记录里（`agent-title`），但聊天那张卡只认标签，于是卡头、阶段头、成员行三行全写着「外部子代理」。现在成员行显示子代理自己的任务标题（`查天气`），没有标题时仍回落到「外部子代理」；与卡名相同的阶段头不再单独画一行。卡头保持「外部子代理」——它说的是这张卡装了什么，而名字是事后才到的，追加记录改不了它。 / The child's own task title was already recorded (`agent-title`), but the chat card only read labels, so the header, the phase header and the member row all said `外部子代理`. The member row now carries the task title and falls back to the placeholder when there is none, and a phase header that merely repeats the card title is no longer drawn. The card header keeps the placeholder: it names what the block holds, and the title arrives after that record is written.
+- **那一行的名字从「外部子代理」改成「子代理」 / That row is now called `子代理`, not `外部子代理`** — 它装的就是子代理，多出来的两个字只是让人多读一遍；英文同步改成 `Subagent`，家规那句提示跟着改（「{count} 个子代理绕开工作流干了活」）。旧会话里已经写下的记录不改写，仍显示当时的标签。 / It is a subagent; the extra word only made the line longer. English follows with `Subagent`, and the house-rule notice now reads "…subagent(s) did multi-step work without going through the workflow". Records already in old sessions are not rewritten and keep the label they were written with.
+- **聊天里那张卡，现在写它到底在干什么 / The card in the chat now says what the work was** — 子代理自己的任务标题早就在记录里（`agent-title`），但聊天那张卡只认标签，于是卡头、阶段头、成员行三行是同一个词。现在成员行显示子代理自己的任务标题（例如 `查天气`），没有标题时回落到标签；与卡名相同的阶段头不再单独画一行。卡头保持标签——它说的是这张卡装了什么，而标题是事后才到的，追加记录改不了它。 / The child's own task title was already recorded (`agent-title`), but the chat card only read labels, so the header, the phase header and the member row carried the same word. The member row now carries the task title and falls back to the label when there is none, and a phase header that merely repeats the card title is no longer drawn. The card header keeps the label: it names what the block holds, and the title arrives after that record is written.
 
 ## [1.3.28] - 2026-12-14
 
@@ -311,13 +312,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ### Fixed / 修复
 
-- **外部子代理的标题、图片与真实结局重新写进进度页 / Foreign children get their title, pictures and real outcome again** — 1.2.3 的标题修复在真机上不生效：桥把自己的 `agent-start` 写进父会话后，宿主又把它当作事件回灌，于是桥把该子代理标成「已认领」；之后这个子代理的每一条事件（标题来源的 `subagent/catalog`、任务消息、图片、`turn/end`）都被这道检查挡掉，标题永远写不进去，行还经常被「会话销毁」路径收尾成失败。现在认领只用来挡住「别人家的孩子」：已经有自己行的子代理继续被翻译，catalog 也不再受认领状态影响。测试夹具改成和真机一样回灌插件自己写的记录，并新增一条按真机事件顺序（先把行建好、再收到 catalog 与任务消息）跑的回归测试——撤掉修复它立刻变红。 / The 1.2.3 title fix never fired on a real machine: after the bridge appended its own `agent-start` row, the host published that record back on the feed, which marked the child as claimed; every later event of that child (the parent's `subagent/catalog` that carries the label, its task message, its pictures, its `turn/end`) was then dropped by that check, so no title was written and rows were often settled as failed by the disposal path. Claiming now only skips someone else's child: a child that has a row of ours keeps being translated, and the catalog no longer consults the claim set. The test fixture now publishes the plugin's own records the way a real host does, and a regression test replays the real event order (row first, then catalog and task message) — it fails as soon as the fix is reverted.
+- **子代理的标题、图片与真实结局重新写进进度页 / Foreign children get their title, pictures and real outcome again** — 1.2.3 的标题修复在真机上不生效：桥把自己的 `agent-start` 写进父会话后，宿主又把它当作事件回灌，于是桥把该子代理标成「已认领」；之后这个子代理的每一条事件（标题来源的 `subagent/catalog`、任务消息、图片、`turn/end`）都被这道检查挡掉，标题永远写不进去，行还经常被「会话销毁」路径收尾成失败。现在认领只用来挡住「别人家的孩子」：已经有自己行的子代理继续被翻译，catalog 也不再受认领状态影响。测试夹具改成和真机一样回灌插件自己写的记录，并新增一条按真机事件顺序（先把行建好、再收到 catalog 与任务消息）跑的回归测试——撤掉修复它立刻变红。 / The 1.2.3 title fix never fired on a real machine: after the bridge appended its own `agent-start` row, the host published that record back on the feed, which marked the child as claimed; every later event of that child (the parent's `subagent/catalog` that carries the label, its task message, its pictures, its `turn/end`) was then dropped by that check, so no title was written and rows were often settled as failed by the disposal path. Claiming now only skips someone else's child: a child that has a row of ours keeps being translated, and the catalog no longer consults the claim set. The test fixture now publishes the plugin's own records the way a real host does, and a regression test replays the real event order (row first, then catalog and task message) — it fails as soon as the fix is reverted.
 
 ## [1.2.3] - 2026-12-13
 
 ### Fixed / 修复
 
-- **外部子代理在进度页显示真实任务标题 / Standalone subagent rows now show their real task titles** — 没跑工作流的会话，进度页的值班表以前全是「未命名任务」：子代理行建起来了，但标题记录一条都没写进去。两个原因：子会话的任务消息是三块拼起来的（`Agent lead sent a message: ` 前缀 + 真任务 + `Your final answer…` 后缀），旧抓取取到的是前缀；父会话自己记的 `subagent/catalog` 里明明有真短标题，桥却没读。现在主路读父会话的 `subagent/catalog`，任务消息只做兜底且先剔掉前后缀再取第一行；标题早到（行还没建）会先收下、行建好再补。旧会话当时就没写标题记录，升级后仍是旧样子，新起的子代理才会显示真标题。 / On sessions that never ran a workflow, the duty roster showed every foreign child as “Untitled task”: the rows were recorded but no title record ever landed. Two causes: a `subagent` child's incoming task message is wrapped in three blocks (an `Agent lead sent a message: ` lead-in, the real task, a `Your final answer…` trailer) and the old extractor returned the lead-in; and the parent session's own `subagent/catalog` already carries the child's short label, which the bridge never read. The bridge now reads the parent-side catalog first, falls back to the task message with the envelope stripped, and buffers an early title until its row exists. Sessions recorded before the upgrade keep their old rows; newly spawned children show real titles.
+- **子代理在进度页显示真实任务标题 / Standalone subagent rows now show their real task titles** — 没跑工作流的会话，进度页的值班表以前全是「未命名任务」：子代理行建起来了，但标题记录一条都没写进去。两个原因：子会话的任务消息是三块拼起来的（`Agent lead sent a message: ` 前缀 + 真任务 + `Your final answer…` 后缀），旧抓取取到的是前缀；父会话自己记的 `subagent/catalog` 里明明有真短标题，桥却没读。现在主路读父会话的 `subagent/catalog`，任务消息只做兜底且先剔掉前后缀再取第一行；标题早到（行还没建）会先收下、行建好再补。旧会话当时就没写标题记录，升级后仍是旧样子，新起的子代理才会显示真标题。 / On sessions that never ran a workflow, the duty roster showed every foreign child as “Untitled task”: the rows were recorded but no title record ever landed. Two causes: a `subagent` child's incoming task message is wrapped in three blocks (an `Agent lead sent a message: ` lead-in, the real task, a `Your final answer…` trailer) and the old extractor returned the lead-in; and the parent session's own `subagent/catalog` already carries the child's short label, which the bridge never read. The bridge now reads the parent-side catalog first, falls back to the task message with the envelope stripped, and buffers an early title until its row exists. Sessions recorded before the upgrade keep their old rows; newly spawned children show real titles.
 
 ### Changed / 变更
 
@@ -603,7 +604,7 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
   The canonicalizer now follows JSON semantics and omits undefined fields, matching the taskboard canonicalizer and
   the stored form.
 - **引擎登记窗口里完成的外来子代理不再从进度里消失 / A foreign child finishing inside the engine-claim window no longer vanishes** —
-  外部子代理桥以前在父运行有引擎登记进行中时，把未知子代理的每个事件都丢弃，以免和引擎自己的认领撞车；
+  子代理桥以前在父运行有引擎登记进行中时，把未知子代理的每个事件都丢弃，以免和引擎自己的认领撞车；
   可要是某个真正外来的子代理整个生命周期（开始→图片/工具结果→结束）都落在这个窗口里，它就从父进度视图里彻底消失。
   现在窗口开着时只缓冲必要的生命周期和图片事件，窗口一关：被引擎认领的照常丢弃，真正外来的按正常桥路径回放，
   已销毁的缓冲子代理退役不再冒成幽灵行；缓冲区按单个子代理和总数量都有上限，不是转写缓存。
@@ -633,8 +634,8 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ### Fixed / 修复
 
-- **外部子代理满员时，正在跑的那行不再被挤掉 / A full roster no longer evicts a child that is still running** —
-  以前「外部子代理」的行数一到上限，就把最早的那行顶掉，哪怕它还在跑，它的图、它的收尾也跟着断了。
+- **子代理满员时，正在跑的那行不再被挤掉 / A full roster no longer evicts a child that is still running** —
+  以前「子代理」的行数一到上限，就把最早的那行顶掉，哪怕它还在跑，它的图、它的收尾也跟着断了。
   现在只有已经收工或已经结束的行才让位；正在跑的保住位置，新来的等有空位再由它后来的事件补进来。
   / The roster used to push out its oldest row at the cap even when that child was still working, which cut off
   its pictures and its ending. Only a settled or finished row is retired now; running children keep their
@@ -653,7 +654,7 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
   passing; the refusal says to reassign it back to pending before another attempt.
 - **缓存吃紧时，正在跑的那场运行不会从记录里掉出去 / A live run no longer falls out of the record cache** —
   翻译层按最近使用记住每个会话的运行状态，缓存满了就按最旧淘汰，被淘汰的可能正是你正在看的那场。
-  现在只有已经收工的会话才当牺牲品；还有活跑着的会话被钉住，晚到的外部子代理仍然归到那场父运行下面，
+  现在只有已经收工的会话才当牺牲品；还有活跑着的会话被钉住，晚到的子代理仍然归到那场父运行下面，
   不会另起一条孤零零的行。
   / The translation layer caches recent conversation state by recency and used to evict the oldest even when
   a run was still live there. Finished conversations are the only ones sacrificed now; a conversation with
@@ -686,7 +687,7 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
   full replay agree on every event.
 - **没跑插件的会话不套插件骨架 / Sessions that never ran the plugin no longer get its skeleton** —
   起点/规划/汇总/验收/终点、步数、验收三格、"未通过"裁定只在插件真跑过时画；没跑过就只画值班表——
-  每个外部子代理一行，在干/干完/没过三种状态，图与调用点开可看。
+  每个子代理一行，在干/干完/没过三种状态，图与调用点开可看。
   / The workflow skeleton, step counters, acceptance grid and verdicts render only for plugin runs;
   other sessions show a plain duty roster of external children with running / done / failed.
 
@@ -703,7 +704,7 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
   to opt-in usage.
 
 - **同一个子代理只显示一行：修掉引擎和外部翻译层的双记竞态 / One row per subagent: fixed the double-record race between the engine and the external bridge** —
-  子代理抢在引擎登记之前说出第一句话时，过去会同时出现一条自己的工作行和一条「外部子代理」失败行。现在引擎开口期间翻译层会等登记落地，真正外来的子代理照常显示。
+  子代理抢在引擎登记之前说出第一句话时，过去会同时出现一条自己的工作行和一条「子代理」失败行。现在引擎开口期间翻译层会等登记落地，真正外来的子代理照常显示。
   / When a subagent's first event beat the engine's own claim, the panel used to show both the engine's row and a
   failed "external subagent" row. The bridge now holds unknown children while an engine spawn is in flight; genuinely
   foreign subagents still get their row.
@@ -728,7 +729,7 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 - **汇总不再提前亮 / The summary no longer lights before it ran** —
   还没有任何汇总/收工记录时，汇总、验收、终点都停在「未开始」；读者站位留在真正在跑的那张任务卡上。
-  别的入口开的子代理那一行（`外部子代理`）照画，但不再替任何格子着色、不再抢站位、不再触发卡住句。
+  别的入口开的子代理那一行（`子代理`）照画，但不再替任何格子着色、不再抢站位、不再触发卡住句。
   / With no summary or close record yet, 汇总 / 验收 / 终点 stay 「未开始」 and the reader's place stays on the
   task that is actually running. A foreign child's row is still drawn, but no longer colours a box, takes the
   reader's place, or raises the stuck line.
@@ -769,14 +770,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 - **进度页也能看到别的入口开的子代理，以及它出的图 / The progress page now shows subagents opened by other entrances, with the pictures they made** —
   A child started by the `subagent` tool, an agent team, or a skill's headless run used to live only in
   its own session, so the page stayed empty while work was running. A translation layer now listens to
-  the global session feed and turns that child's start, pictures and end into one "外部子代理" row in
+  the global session feed and turns that child's start, pictures and end into one "子代理" row in
   the parent conversation: joined into the workflow run the reader is already watching when there is
   one, otherwise its own small run. The pictures it rendered are drawn as thumbnails under that call
   row. Children this plugin's own engine opened are skipped, so one call never shows twice, and a
   conversation with no such child keeps exactly the page it had.
   / 别的入口（`subagent` 工具、Agent Teams、技能里的无头 agent）开的子代理，以前只活在它自己的会话里，
   页面看着空、其实活儿在跑。现在加了一层翻译：监听全局会话事件，把这个子代理的开工、出图、收工，译成父会话
-  进度页里的一行「外部子代理」——父会话有正在跑的工作流就并进去当一行，没有就给它自己开一小段；它出的图以
+  进度页里的一行「子代理」——父会话有正在跑的工作流就并进去当一行，没有就给它自己开一小段；它出的图以
   缩略图挂在那条调用行下面。本插件引擎自己开的子代理会被跳过，不会重复成两行；没有这类子代理的旧会话，页面
   跟原来一模一样。
 

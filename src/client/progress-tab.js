@@ -2042,7 +2042,7 @@
       const rejected = run.summaryFinalDraft === undefined ? run.summaryRejected : undefined
       // A box's colour is decided by this run's own calls. A foreign child's row may be drawn
       // in the box its arrival points at, but it never colours it: 汇总 once read red because
-      // four `外部子代理` rows sat in it carrying a failure no stage of this run had earned.
+      // four `子代理` rows sat in it carrying a failure no stage of this run had earned.
       const planOwn = boxes.plan.filter((row) => !progressRowIsForeign(row))
       const planState = planOwn.length > 0
         ? progressNodeState(planOwn, ended, cancelled)
