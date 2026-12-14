@@ -19,7 +19,7 @@
  *   be two rows. A claim lands after the engine's row, though, and a child's first event
  *   can beat that row: while the engine's spawn seam has an activation in flight for the
  *   parent (`hasPendingEngineSpawn`), this layer holds an unknown child's row instead of
- *   racing the claim — the race that wrote one 外部子代理 row beside every engine row in
+ *   racing the claim — the race that wrote one 子代理 row beside every engine row in
  *   the panel-fixes-37 sample.
  * - **Join the run the reader is looking at, or open one.** When the parent has a workflow
  *   run still open, the child becomes one more row inside it (its own phase, so the page
@@ -72,7 +72,7 @@ export interface ExternalBridgeInput {
     logger: {
         warn(message: string): void;
     };
-    /** The row label this composition's copy uses (`外部子代理` / `External subagent`). */
+    /** The row label this composition's copy uses (`子代理` / `Subagent`). */
     label: () => string;
 }
 /**

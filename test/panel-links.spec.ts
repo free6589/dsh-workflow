@@ -26,7 +26,7 @@ interface PanelBundle {
   component: (props: Record<string, unknown>) => Element
   nodeKind: string
   definitionKind: string
-  eventNames: { runStart: string, agentStart: string, agentEnd: string, runEnd: string }
+  eventNames: { runStart: string, agentStart: string, agentTitle: string, agentEnd: string, runEnd: string }
   definition: {
     kind: string
     target?: string
@@ -43,6 +43,7 @@ interface PanelBundle {
     i18n: unknown,
     conversation?: unknown,
   ) => (() => void) | undefined
+  agentTitle: (data: Record<string, unknown>) => string | undefined
   translate: (locale: string, key: string, params?: Record<string, unknown>) => string
   translator: (locale: string) => (key: string, params?: Record<string, unknown>) => string
   memberMode: (child: unknown, identity: unknown, parentSessionId: unknown) => string | undefined
@@ -291,6 +292,71 @@ describe('chat task list: a finished subtask stays clickable', () => {
     }
     const planner = rows[0]!
     expect(planner.props['aria-label']).toBe('打开 规划助手')
+  })
+
+  /**
+   * A bridged row's label is a placeholder: the bridge writes `外部子代理` when it opens the
+   * row and the child's own task title later, on its own record. The card header keeps the
+   * placeholder (it says what the card holds), the row takes the title (it says what the
+   * work was), and the phase header — named after the same placeholder — is not drawn.
+   */
+  function bridgedRun(title?: string): Record<string, unknown> {
+    return {
+      name: '外部子代理',
+      status: 'running',
+      phases: [{
+        key: 'value:5:外部子代理',
+        phase: '外部子代理',
+        members: [{
+          seq: 1_000_000,
+          label: '外部子代理',
+          childId: WORKER,
+          ...title === undefined ? {} : { title },
+          status: 'running',
+        }],
+      }],
+    }
+  }
+
+  it('prints the bridged row\'s own task title instead of the placeholder label', () => {
+    const { rows } = render(bridgedRun('查天气'))
+    expect(rows).toHaveLength(1)
+    const label = walk(rows[0]!).find(node => node.props['data-member-label'] === true)
+    expect(label?.children.join('')).toBe('查天气')
+    // The full text survives the ellipsis, and the link's accessible name follows it.
+    expect(label?.props['title']).toBe('查天气')
+    expect(rows[0]!.props['aria-label']).toBe('打开 查天气')
+  })
+
+  it('falls back to the recorded label when no title arrived', () => {
+    for (const data of [bridgedRun(), bridgedRun('')]) {
+      const { rows } = render(data)
+      expect(rows).toHaveLength(1)
+      const label = walk(rows[0]!).find(node => node.props['data-member-label'] === true)
+      expect(label?.children.join('')).toBe('外部子代理')
+      expect(rows[0]!.props['aria-label']).toBe('打开 外部子代理')
+    }
+  })
+
+  it('drops a phase header that repeats the run title, and keeps the group name', () => {
+    const { element } = render(bridgedRun('查天气'))
+    const nodes = walk(element)
+    expect(nodes.some(node => node.props['data-phase-toggle'] === true)).toBe(false)
+    expect(nodes.some(node => node.props['data-phase-title'] === true)).toBe(false)
+    const group = nodes.find(node => node.props['data-phase-suppressed'] === true)
+    expect(group).toBeDefined()
+    // The rows did not lose their group: assistive technology still reads the phase name.
+    expect(group?.props['role']).toBe('group')
+    expect(group?.props['aria-label']).toBe('外部子代理')
+    expect(nodes.some(node => node.props['data-member-status'] !== undefined)).toBe(true)
+    // The run's own disclosure still points at a container that exists.
+    const runToggle = nodes.find(node => node.props['data-run-toggle'] === true)
+    expect(nodes.find(node => node.props['id'] === runToggle?.props['aria-controls'])).toBeDefined()
+  })
+
+  it('keeps both phase headers when the run and its phases are named differently', () => {
+    const { element } = render(runData('running', 'running'))
+    expect(walk(element).filter(node => node.props['data-phase-toggle'] === true)).toHaveLength(2)
   })
 
   it('keeps the link on a failed, cancelled or interrupted subtask', () => {
@@ -571,9 +637,10 @@ describe('chat task list: the node producer folds this plugin\'s records', () =>
     return definition.buildViewNode(context)
   }
 
-  it('claims exactly the four record names the recorder writes', () => {
+  it('claims exactly the five record names the recorder writes', () => {
     const definition = panel.definition as { match: (event: unknown) => Match | null }
-    for (const name of [panel.eventNames.runStart, panel.eventNames.agentStart, panel.eventNames.agentEnd, panel.eventNames.runEnd]) {
+    for (const name of [panel.eventNames.runStart, panel.eventNames.agentStart, panel.eventNames.agentTitle,
+      panel.eventNames.agentEnd, panel.eventNames.runEnd]) {
       expect(definition.match(record(name, { runId: 'run-1' })), name).not.toBeNull()
     }
     // Nothing else: the stock names belong to the stock Definition, and claiming one here
@@ -606,6 +673,46 @@ describe('chat task list: the node producer folds this plugin\'s records', () =>
     expect(data['phases']).toEqual([
       { key: 'value:4:任务 1', phase: '任务 1', members: [{ seq: 1, label: '执行', childId: PLANNER, status: 'completed' }] },
     ])
+  })
+
+  it('names a bridged row with the title its own record carries', () => {
+    const node = foldThroughDefinition([
+      record(panel.eventNames.runStart, { runId: 'external:c-1', name: '外部子代理' }),
+      record(panel.eventNames.agentStart, { runId: 'external:c-1', seq: 1_000_000, label: '外部子代理', phase: '外部子代理', childId: WORKER }),
+      record(panel.eventNames.agentTitle, { runId: 'external:c-1', seq: 1_000_000, title: '查天气' }),
+    ])
+    const data = node!['data'] as Record<string, unknown>
+    // The header keeps the bridge's own word for what the card holds; the row carries the
+    // task. Both fields travel: the renderer picks, the producer does not rewrite.
+    expect(data['name']).toBe('外部子代理')
+    expect(data['phases']).toEqual([
+      {
+        key: 'value:5:外部子代理',
+        phase: '外部子代理',
+        members: [{ seq: 1_000_000, label: '外部子代理', childId: WORKER, title: '查天气', status: 'running' }],
+      },
+    ])
+  })
+
+  it('leaves a row alone when its title names a seq nobody opened', () => {
+    const node = foldThroughDefinition([
+      record(panel.eventNames.runStart, { runId: 'run-1', name: '任务团队 · 1 个任务' }),
+      record(panel.eventNames.agentStart, { runId: 'run-1', seq: 1, label: '执行', childId: PLANNER }),
+      record(panel.eventNames.agentTitle, { runId: 'run-1', seq: 99, title: '查天气' }),
+    ])
+    const phases = (node!['data'] as Record<string, unknown>)['phases'] as Array<Record<string, unknown>>
+    // No invented row, and the existing one gains no title.
+    expect(phases).toEqual([
+      { key: 'missing', phase: null, members: [{ seq: 1, label: '执行', childId: PLANNER, status: 'running' }] },
+    ])
+  })
+
+  it('normalizes a title the way the progress page does: one line, capped', () => {
+    expect(panel.agentTitle({ title: '  查\n\t天气  ' })).toBe('查 天气')
+    expect(panel.agentTitle({ title: '   ' })).toBeUndefined()
+    expect(panel.agentTitle({ title: 7 })).toBeUndefined()
+    expect(panel.agentTitle({})).toBeUndefined()
+    expect(Array.from(panel.agentTitle({ title: '字'.repeat(200) })!)).toHaveLength(96)
   })
 
   it('renders the emitted node through the panel without inventing a status', () => {

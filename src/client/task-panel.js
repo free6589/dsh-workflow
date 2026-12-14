@@ -340,7 +340,12 @@
 
     /**
      * One member row: a link whenever its child session can be opened, text otherwise.
-     * @param member - projected member (`seq`, `label`, `childId`, `status`).
+     *
+     * The row prints what the call was *for* when that is known — a foreign child's own task
+     * title — and the recorded label otherwise. A bridged row's label is the generic word
+     * (`子代理` / `Subagent`), so printing it over a known title would hide the one fact the
+     * row can honestly add.
+     * @param member - projected member (`seq`, `label`, optional `title`, `childId`, `status`).
      * @param mode - navigation mode from {@link panelOpenableMap}, or `undefined`.
      * @param sessionId - the session that owns this run.
      * @param openSession - the slot's navigation face.
@@ -348,7 +353,9 @@
      * @returns the row element.
      */
     function PanelMemberRow(member, mode, sessionId, openSession, t) {
-      const name = member.label === '' || member.label === undefined ? t('member.empty') : member.label
+      const label = member.label === '' || member.label === undefined ? '' : member.label
+      const title = member.title === '' || member.title === undefined ? '' : member.title
+      const name = title !== '' ? title : (label !== '' ? label : t('member.empty'))
       const statusText = panelStatusText(member.status, t)
       const statusId = 'gw-workflow-member-status-' + String(member.childId || member.seq).replace(/[^A-Za-z0-9_-]/g, '-')
       const content = [
@@ -416,8 +423,24 @@
       })
       const phaseSection = (phase, phaseIndex) => {
         const phasePanelId = runPanelId + '-phase-' + phaseIndex
-        const phaseOpen = !collapsed.has(phase.key)
         const title = phase.phase === null ? t('phase.unassigned') : (phase.phase === '' ? t('phase.empty') : phase.phase)
+        const rows = phase.members.map((member) => PanelMemberRow(member, navigable.get(member.childId), props.sessionId, props.openSession, t))
+        // A phase header that repeats the card's own title adds nothing over the header it
+        // sits under: the foreign-child bridge names a standalone run after its one row's
+        // label, so both read `子代理`. The rows keep their group name for assistive
+        // technology and drop the bar. A run of this plugin's own calls never matches here —
+        // its phases are named 规划 / 执行 / 检查 / 汇总 and its card after the workflow.
+        if (title === data.name) {
+          return h('div', { key: phase.key, style: panelStyles.phase },
+            h('div', {
+              role: 'group',
+              'aria-label': title,
+              'data-phase-suppressed': true,
+              style: panelStyles.members,
+              id: phasePanelId,
+            }, rows))
+        }
+        const phaseOpen = !collapsed.has(phase.key)
         return h('div', { key: phase.key, style: panelStyles.phase },
           h('button', {
             type: 'button',
@@ -435,7 +458,7 @@
             t(phase.members.length === 1 ? 'run.members.one' : 'run.members.other', { count: phase.members.length })),
           h('span', { style: panelStyles.phaseStatus, 'data-phase-status-text': true, title: panelPhaseSummary(phase.members, t) }, panelPhaseSummary(phase.members, t))),
           h('div', { style: panelStyles.members, id: phasePanelId, hidden: !phaseOpen },
-            phase.members.map((member) => PanelMemberRow(member, navigable.get(member.childId), props.sessionId, props.openSession, t))))
+            rows))
       }
       return h('section', {
         style: panelStyles.root,
@@ -494,11 +517,23 @@
     const PANEL_RUN_DEFINITION = 'dsh-workflow-run'
     /** Chat node kind drawn by {@link WorkflowRunPanel} — the stock key, deliberately reused. */
     const PANEL_NODE_KIND = 'workflow-run'
-    /** The four record types this Definition folds, in the spelling the recorder writes. */
+    /** The five record types this Definition folds, in the spelling the recorder writes. */
     const PANEL_RUN_START_EVENT = 'plugin:dsh-workflow/progress/run-start'
     const PANEL_AGENT_START_EVENT = 'plugin:dsh-workflow/progress/agent-start'
     const PANEL_AGENT_END_EVENT = 'plugin:dsh-workflow/progress/agent-end'
     const PANEL_RUN_END_EVENT = 'plugin:dsh-workflow/progress/run-end'
+    /**
+     * The name the foreign-child bridge gives a row after the fact.
+     *
+     * `agent-start` carries the generic label (`子代理` / `Subagent`), because the task text it
+     * will describe is the child's own first message and the bridge may not have seen it yet.
+     * The title arrives later, on its own record, keyed by the same `seq`. Without this fold the
+     * chat task list could only ever repeat that one word, which is what a run whose card
+     * header, phase header and row all read `子代理` was showing.
+     */
+    const PANEL_AGENT_TITLE_EVENT = 'plugin:dsh-workflow/progress/agent-title'
+    /** Longest title the row prints; the recorder caps its own write here too. */
+    const PANEL_TITLE_CHARS = 96
 
     /**
      * The renderer key of one phase, preserving absent versus empty identity.
@@ -511,6 +546,21 @@
      */
     function panelPhaseKey(phase) {
       return phase === null ? 'missing' : `value:${phase.length}:${phase}`
+    }
+
+    /**
+     * The title one `agent-title` record carries, normalized the way the page normalizes it.
+     *
+     * The same words are folded twice — by the progress page (`src/client/index.js`, the
+     * `agent-title` branch of its record fold) and here — so both must flatten whitespace and
+     * cap the length identically, or one screen would truncate where the other does not.
+     * @param data - the record payload.
+     * @returns the title, or `undefined` when the record carries none.
+     */
+    function panelAgentTitleOf(data) {
+      const raw = typeof data.title === 'string' ? data.title.replace(/\s+/g, ' ').trim() : ''
+      if (raw === '') return undefined
+      return Array.from(raw).slice(0, PANEL_TITLE_CHARS).join('')
     }
 
     /** `run-end`'s stop reason as the panel words it (the stock mapping, verbatim). */
@@ -587,6 +637,9 @@
           seq: member.seq,
           label: member.label,
           childId: member.childId,
+          // Only a row the bridge named carries a title, so a run of this plugin's own calls
+          // projects byte for byte what it projected before titles existed.
+          ...member.title === undefined ? {} : { title: member.title },
           status: member.outcome === undefined
             ? (ended ? unfinishedMember : 'running')
             : panelStatusFromOutcome(member.outcome),
@@ -602,10 +655,10 @@
     /**
      * The chat-node producer for this plugin's own progress records.
      *
-     * One `run-start` opens the node; `agent-start` adds one member row and `agent-end`
-     * settles it by `seq`; `run-end` fixes the terminal status. The emitted node carries
-     * `kind: 'workflow-run'` so the renderer registered under that key draws it — the fold
-     * is the stock one, the event names are ours.
+     * One `run-start` opens the node; `agent-start` adds one member row, `agent-title` names
+     * it and `agent-end` settles it, all by `seq`; `run-end` fixes the terminal status. The
+     * emitted node carries `kind: 'workflow-run'` so the renderer registered under that key
+     * draws it — the fold is the stock one, the event names are ours.
      *
      * A record whose `runId` is not a string is not claimed: without a run id there is no
      * Context to key the node by, and inventing one would open a node per record.
@@ -616,7 +669,8 @@
       match: (event) => {
         const type = event.type
         if (type !== PANEL_RUN_START_EVENT && type !== PANEL_AGENT_START_EVENT
-          && type !== PANEL_AGENT_END_EVENT && type !== PANEL_RUN_END_EVENT) return null
+          && type !== PANEL_AGENT_END_EVENT && type !== PANEL_RUN_END_EVENT
+          && type !== PANEL_AGENT_TITLE_EVENT) return null
         const data = event.data
         if (data === null || typeof data !== 'object' || typeof data.runId !== 'string') return null
         return { id: data.runId, role: type === PANEL_RUN_START_EVENT ? 'start' : 'update' }
@@ -640,6 +694,18 @@
           return {
             ...state,
             members: state.members.map((member) => (member.seq === data.seq ? { ...member, outcome: data.outcome } : member)),
+          }
+        }
+        // A title for a `seq` nobody opened names no row: the record is appended after its
+        // `agent-start` on the same log, so an unknown one is a replay of work already gone
+        // rather than a row this fold could still place.
+        if (type === PANEL_AGENT_TITLE_EVENT) {
+          const title = panelAgentTitleOf(data)
+          if (title === undefined) return state
+          if (!state.members.some((member) => member.seq === data.seq)) return state
+          return {
+            ...state,
+            members: state.members.map((member) => (member.seq === data.seq ? { ...member, title } : member)),
           }
         }
         // `ended` is recorded apart from `stopReason` because an end record may carry
@@ -738,4 +804,3 @@
         if (typeof stopRenderer === 'function') stopRenderer()
       }
     }
-

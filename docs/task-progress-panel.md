@@ -81,6 +81,38 @@ when the child call starts, and the stock panel renders those strings verbatim. 
 language therefore affects the next run, not the run already on screen; that run cannot be
 retranslated in place without a renderer of our own.
 
+### A row says what the work was; the card says what it holds
+
+A child another entrance opened — the `subagent` tool, an agent team, a skill's headless run —
+has no name this plugin authored: the foreign-child bridge opens its row with the generic word
+`子代理` / `Subagent` (`externalSubagentLabel`), because the only name it could use is the
+child's own first message and it may not have seen that yet. The name lands later, on its own
+`agent-title` record, keyed by the same `seq` (`src/external.ts`, `recordTaskTitle`). Measured on
+a live session (`.rsi/evidence/2026-12-13-subagent-title-live.md`): `agent-start` line 1562
+carries the generic word (there spelled `外部子代理`, which this plugin has since shortened), and
+`agent-title` line 1564 carries `查天气`.
+
+So the chat task list reads them as two different facts, which is also how the duty roster on
+the progress page already reads them (`ProgressDutyRow`: title on the primary line, kind below):
+
+- **The card header keeps the generic word.** It names what the block holds — work that did not
+  go through this engine — and it is written once, in `run-start`, which records cannot
+  rewrite. Renaming it when a title arrives would take a new record type and a writer change for
+  a display detail, and it would erase the one fact the header can honestly state.
+- **The row prints the title when there is one**, the recorded label otherwise. A row with a
+  known title and a generic word printed over it would hide the only thing that row can add.
+- **A phase header that repeats the card's title is not drawn.** A standalone bridged run is
+  named after its single row's label, so both read `子代理` / `Subagent`; the rows keep their group name
+  through `role="group"` and `aria-label`, and the redundant bar goes. A run of this plugin's own
+  calls never matches: its phases are `规划` / `执行` / `检查` / `汇总` and its card is named
+  after the workflow.
+
+The title is normalized the same way in both folds (whitespace collapsed, 96 characters,
+`PANEL_TITLE_CHARS` matching `EXTERNAL_TASK_TITLE_CHARS`), so the page and the chat card
+truncate at the same place. A title whose `seq` has no row is dropped: records are appended after
+their `agent-start` on the same log, so an unknown one is a replay, not a row this fold could
+still place.
+
 ## P1-4: only facts the Host actually holds
 
 The panel shows: the task's group header, the role of the child call, the attempt number when it

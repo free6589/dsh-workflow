@@ -500,7 +500,7 @@ export interface ProgressViolation {
   runId: string
   /** Child session that did the work. */
   childId: string
-  /** Row label the page drew for it (`外部子代理` / `External subagent`). */
+  /** Row label the page drew for it (`子代理` / `Subagent`). */
   label: string
 }
 
@@ -850,7 +850,7 @@ export function isOwnedChild(childId: string): boolean {
  * Parent sessions with a workflow-engine child spawn in flight, counted per parent.
  *
  * The registry above answers only after the engine's row lands, and a child's first
- * event can beat that row — the race that wrote one 外部子代理 row beside every engine
+ * event can beat that row — the race that wrote one 子代理 row beside every engine
  * row in the panel-fixes-37 sample. The spawn seam (`labeledSubagents` in
  * `src/team-engine.ts`) marks the parent here before it starts a child and releases
  * after the receipt names the child, so the foreign-child bridge can hold an unknown
