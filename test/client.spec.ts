@@ -2419,6 +2419,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
       'progress.panel.durationSec',
       'progress.panel.eta',
       'progress.panel.etaBasis',
+      'progress.panel.etaBasisOne',
       'progress.panel.graph',
       // the result pictures a foreign child's row carries (the opened sheet draws them).
       'progress.panel.image',
@@ -2437,6 +2438,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
       'progress.panel.stuck.failed',
       'progress.panel.stuck.rejected',
       'progress.panel.tasks',
+      'progress.panel.tasksOne',
       'progress.panel.trace',
       'progress.panel.viewport',
     ])
@@ -2794,7 +2796,9 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(nodesOf(page).map((node) => node.props['data-state']))
       // 验收 stays unearned: no 真机验 and no 用户视角验 row was reported either.
       .toEqual(['done', 'done', 'done', 'done', 'done', 'failed', 'pending', 'done'])
-    expect(texts(hookOf(page, 'data-gw-progress-line')).join(' ')).toBe('第 5 步，共 7 步（7 层流程） · 还剩约 1 分 20 秒')
+    // No estimate here: this run is held at a failed attempt, so it has no time left to
+    // promise. The old line said "· 还剩约 1 分 20 秒" directly above the stuck sentence.
+    expect(texts(hookOf(page, 'data-gw-progress-line')).join(' ')).toBe('第 5 步，共 7 步（7 层流程）')
     // The card has no calls, so the verdict is the only thing its control opens.
     const body = bodyOf(page, 'sum')
     expect(body.type, 'a verdict is something to open, even with no call').toBe('button')

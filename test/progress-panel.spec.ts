@@ -602,7 +602,7 @@ describe('the page, top to bottom', () => {
     expect(classesOf(running)).toEqual(['gw-progress-line'])
     expect(textOf(running).startsWith(zh('progress.panel.step', { at: 4, total: 7 }))).toBe(true)
     expect(textOf(running)).toContain(zh('progress.panel.eta', { time: '' }).replace('', ''))
-    expect(attr(running, 'title')).toBe(zh('progress.panel.etaBasis', { n: 1 }))
+    expect(attr(running, 'title')).toBe(zh('progress.panel.etaBasisOne'))
     // 等你点头: nothing walked yet, so the reader's place is the start and no level is left
     // over to estimate — the clause, and its tooltip, are simply absent.
     const waiting = hookOf(pageOf(waitingRun()), 'data-gw-progress-line')

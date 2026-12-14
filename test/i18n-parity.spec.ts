@@ -116,6 +116,8 @@ const REDESIGN_COPY: ReadonlyArray<readonly [key: string, zh: string, en: string
   ['progress.panel.tasks', '图上 {count} 个任务', '{count} tasks in the figure'],
   ['progress.panel.eta', '还剩约 {time}', 'about {time} left'],
   ['progress.panel.etaBasis', '按 {n} 个已完成层的实测耗时推算', 'from the {n} finished levels actually measured'],
+  ['progress.panel.etaBasisOne', '只按 1 个已完成层的实测耗时推算', 'from the one finished level actually measured'],
+  ['progress.panel.tasksOne', '图上 1 个任务', 'one task in the figure'],
   ['progress.panel.stuck.failed', '卡在 {at}：{role} 第 {n} 遍没过', 'Stuck at {at}: attempt {n} of {role} did not pass'],
   ['progress.panel.stuck.blocked', '卡在 {at}：这一步没有回报', 'Stuck at {at}: this step never reported back'],
   ['progress.panel.stuck.rejected', '卡在 {at}：{n} 稿全被退回', 'Stuck at {at}: every draft was rejected ({n})'],
