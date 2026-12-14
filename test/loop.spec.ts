@@ -778,3 +778,70 @@ describe('the repeat-run configuration surface', () => {
       .toThrow(/loopIntervalMin must be an integer between 0 and 10080/)
   })
 })
+
+describe('an edited template reaches an armed heartbeat only at the next open', () => {
+  /** A service whose identity prompt is whatever `template()` returns right now. */
+  function iterateHarness(template: () => string) {
+    const schedule = new FakeSchedule()
+    return createLoopService({
+      schedule: () => schedule,
+      logger: { warn: vi.fn(), info: vi.fn() },
+      now: () => NOW,
+      identity: { title: 'RSI heartbeat', defaultPrompt: () => template() },
+      policy: () => DEFAULT_POLICY,
+    })
+  }
+
+  it('says when the stored prompt has drifted, and stops saying it after a re-open', async () => {
+    let template = 'first template'
+    const service = iterateHarness(() => template)
+    const opened = await service.open({ sessionId: 'sess-template' })
+    expect(opened.open).toBe(true)
+    expect((await service.status({ sessionId: 'sess-template' })).promptCurrent).toBe(true)
+    template = 'edited template'
+    // The row Schedule holds still carries the old text: the heartbeat keeps running it.
+    expect((await service.status({ sessionId: 'sess-template' })).promptCurrent).toBe(false)
+    // Turning the switch off and on rewrites the row, which is the moment the edit lands.
+    await service.open({ sessionId: 'sess-template' })
+    expect((await service.status({ sessionId: 'sess-template' })).promptCurrent).toBe(true)
+  })
+
+  it('does not call a whitespace-only difference an edit', async () => {
+    let template = 'do the work\n'
+    const service = iterateHarness(() => template)
+    await service.open({ sessionId: 'sess-space' })
+    // A settings editor round-trip re-indents or adds a trailing newline routinely.
+    template = 'do the work   \n\n'
+    expect((await service.status({ sessionId: 'sess-space' })).promptCurrent).toBe(true)
+  })
+
+  it('still answers when the template cannot be read', async () => {
+    // Seed the row a previous healthy open would have left: `open` itself must refuse an
+    // unreadable template, so the setup cannot go through it.
+    const schedule = new FakeSchedule()
+    await schedule.create({
+      title: 'RSI heartbeat',
+      prompt: 'earlier template',
+      timing: { kind: 'rrule', rrule: loopRrule(60, 10, NOW) },
+      target: { kind: 'session', sessionId: 'sess-throw' },
+    })
+    const service = createLoopService({
+      schedule: () => schedule,
+      logger: { warn: vi.fn(), info: vi.fn() },
+      now: () => NOW,
+      identity: { title: 'RSI heartbeat', defaultPrompt: () => { throw new Error('config is invalid') } },
+      policy: () => DEFAULT_POLICY,
+    })
+    // `status` is how the switch paints itself: an unreadable template must not take the
+    // answer down with it, and it must not claim a staleness it could not verify.
+    const answer = await service.status({ sessionId: 'sess-throw' })
+    expect(answer.open).toBe(true)
+    expect(answer.promptCurrent).toBeUndefined()
+  })
+
+  it('claims nothing about the auto-continue loop, which has no editable prompt', async () => {
+    const { service } = harness({ policy: DEFAULT_POLICY })
+    await service.open({ sessionId: 'sess-loop' })
+    expect((await service.status({ sessionId: 'sess-loop' })).promptCurrent).toBeUndefined()
+  })
+})

@@ -233,6 +233,14 @@ export interface LoopSnapshot {
   readonly createdAt?: string
   /** Most recent acknowledged delivery, when the Host saved one. */
   readonly lastDeliveredAt?: string
+  /**
+   * False when the stored row still carries an older prompt than the switch would arm
+   * today — an edited template reaches an armed heartbeat only at the next open.
+   *
+   * Absent when the service has no prompt of its own to compare against (the auto-continue
+   * loop, whose text is built from the policy and carries no editable template).
+   */
+  readonly promptCurrent?: boolean
 }
 
 /** Open request. `sessionId` is the session that receives every heartbeat. */
@@ -498,6 +506,25 @@ export function createLoopService(deps: LoopServiceDeps): LoopService {
     }
   }
 
+  /**
+   * The prompt the switch would arm right now, or `undefined` when it cannot be read.
+   *
+   * Compared trimmed on both sides: a settings editor round-trip routinely re-indents or
+   * adds a trailing newline, and a byte-exact comparison would announce "template edited"
+   * for text that says exactly the same thing. The read is guarded because `status` is how
+   * the switch paints itself: a template the live configuration cannot produce is a reason
+   * to say nothing about staleness, not a reason for the whole answer to fail.
+   * @returns the expected prompt, or `undefined` when this instance has none.
+   */
+  const expectedPromptOf = (): string | undefined => {
+    if (identity.defaultPrompt === undefined) return undefined
+    try {
+      return identity.defaultPrompt(policy())
+    } catch {
+      return undefined
+    }
+  }
+
   const open = async (request: LoopOpenRequest, actorSessionId?: string): Promise<LoopSnapshot> => {
     if (actorSessionId !== undefined) {
       throw new LoopError(
@@ -627,7 +654,13 @@ export function createLoopService(deps: LoopServiceDeps): LoopService {
     const service = schedule()
     const tasks = (await callSchedule('the task catalog', () => service.catalog())).filter(task => slotOf(task, sessionId))
     const chosen = tasks.find(task => task.status === 'active') ?? tasks[0]
-    return snapshotOf(chosen, sessionId)
+    // Read the prompt the switch would arm right now, the same way `open` builds it, so a
+    // stored row that has drifted from an edited template is visible in the answer. The
+    // read is guarded: `status` is how the switch paints itself, and a template the live
+    // configuration cannot produce is a reason to say nothing about staleness, not a reason
+    // for the whole answer to fail.
+    const expected = expectedPromptOf()
+    return snapshotOf(chosen, sessionId, expected)
   }
 
   const stopAll = async (reason: string): Promise<number> => {
@@ -687,7 +720,11 @@ export function scheduleServiceOf(ctx: { readonly get?: (name: string) => unknow
 }
 
 /** Snapshot one stored row; `undefined` means "this session has no loop". */
-function snapshotOf(task: LoopScheduleTask | undefined, sessionId: string): LoopSnapshot {
+function snapshotOf(
+  task: LoopScheduleTask | undefined,
+  sessionId: string,
+  expectedPrompt?: string,
+): LoopSnapshot {
   if (task === undefined) return { open: false, sessionId }
   const intervalMinutes = intervalMinutesOf(task.rrule ?? '')
   const rounds = roundsOf(task.rrule ?? '')
@@ -702,6 +739,10 @@ function snapshotOf(task: LoopScheduleTask | undefined, sessionId: string): Loop
     ...task.status === 'active' ? { nextAt: task.scheduledAt } : {},
     ...task.createdAt === undefined ? {} : { createdAt: task.createdAt },
     ...deliveredAt === undefined ? {} : { lastDeliveredAt: deliveredAt },
+    // A template edit cannot reach a row Schedule already holds, so the switch says when
+    // the text it would arm differs from the text the heartbeat is running. The comparison
+    // is the same one `open` uses to decide whether to rewrite the row.
+    ...expectedPrompt === undefined ? {} : { promptCurrent: task.prompt.trim() === expectedPrompt.trim() },
   }
 }
 
