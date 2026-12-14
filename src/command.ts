@@ -41,6 +41,7 @@ import { homedir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { readModeRecord, setMode } from './mode.js'
+import { redactError } from './redact.js'
 import type { ModeRecord } from './mode.js'
 import { isPromptShapedArgument, refuseDiscardedCommandPrompt } from './intake.js'
 import { readLatestCheckpointSync, resumeDecision } from './checkpoint/wiring.js'
@@ -71,7 +72,12 @@ export interface WorkflowCommandDefinition {
   name: string
   description: string
   input: { hint: string }
-  handler: (invocation: WorkflowCommandInvocation) => WorkflowCommandResult
+  /**
+   * The answer. A promise is allowed: the Host runs `await withAbort(Promise.resolve(output),
+   * signal)` on the result (`dsh-commands` line ~380), so the one branch that needs the
+   * scheduler can read it inside the same turn rather than caching a stale copy.
+   */
+  handler: (invocation: WorkflowCommandInvocation) => WorkflowCommandResult | Promise<WorkflowCommandResult>
 }
 
 /** The `commands` service surface this plugin registers against (structural). */
@@ -307,6 +313,7 @@ export function workflowStatusText(
   session: Session | undefined,
   checkpointDirOverride?: string,
   deploymentDefault?: () => string,
+  heartbeats?: string[],
 ): string {
   // The landing page has no session yet, and a status answer is the one place a
   // reader checks a claim they cannot otherwise see: scanning the global checkpoint
@@ -330,6 +337,9 @@ export function workflowStatusText(
   lines.push(`- Toggle: ${toggle === undefined
     ? `never set in this session, so runs follow this deployment's default (${deploymentWord(deploymentDefault)})`
     : toggle.enabled ? 'on' : 'off (runs are refused here until it is turned back on)'}`)
+  // Printed before the run history: a heartbeat is the thing a reader is most likely to
+  // have forgotten, and it starts runs without anyone typing a word.
+  if (heartbeats !== undefined) for (const line of heartbeats) lines.push(`- Heartbeat: ${line}`)
   if (facts.runId === undefined && latest === undefined) {
     lines.push('- Last run: none recorded in this session')
     return lines.join('\n')
@@ -395,6 +405,16 @@ export function workflowStatusText(
  */
 export interface WorkflowCommandOptions {
   /**
+   * Reads the heartbeats this session has armed, as ready-to-print lines.
+   *
+   * `/workflow status` is where a reader goes to ask "what is this thing doing", and the
+   * one thing it never said was that a background heartbeat may be firing rounds — which is
+   * the only way a run starts without the user typing anything. The caller supplies it
+   * because the Schedule lives in `src/index.ts`; a failure answers with a stated line
+   * rather than taking the whole answer down.
+   */
+  heartbeats?: (session: Session | undefined) => Promise<string[]>
+  /**
    * Reads the deployment's `workflowDefault`, so a status answer can say what an unset
    * toggle means. The plugin's own config reader is a closure in `src/index.ts`; passing
    * it keeps this module free of a second reader and lets a test pin either answer.
@@ -402,11 +422,48 @@ export interface WorkflowCommandOptions {
   deploymentDefault?: () => string
 }
 
+
+/**
+ * `/workflow status`, once the heartbeats are known.
+ *
+ * Split out so the rest of the grammar stays synchronous: a status answer is the only one
+ * that has to ask another service, and everything else must keep answering in the same turn.
+ * @param session - the calling session, when the invocation carries one.
+ * @param options - the deployment default and the heartbeat reader.
+ * @returns the answer; a promise only when there is a heartbeat reader to await.
+ */
+function statusAnswer(
+  session: Session | undefined,
+  options: WorkflowCommandOptions,
+): WorkflowCommandResult | Promise<WorkflowCommandResult> {
+  const plain = (): WorkflowCommandResult => ({ kind: 'success', text: workflowStatusText(session, undefined, options.deploymentDefault) })
+  // No session means no slot to ask about: the answer below already says so, and asking the
+  // scheduler with an empty id would only produce a refusal dressed up as a gap.
+  if (options.heartbeats === undefined || session === undefined) return plain()
+  return options.heartbeats(session).then(
+    heartbeats => ({
+      kind: 'success',
+      text: workflowStatusText(session, undefined, options.deploymentDefault, heartbeats),
+    }),
+    // The schedule is a different service; a status answer must still be readable when it
+    // is missing, so the gap is stated rather than thrown away.
+    error => ({
+      kind: 'success',
+      text: workflowStatusText(session, undefined, options.deploymentDefault, [
+        `unknown (the scheduler did not answer: ${redactError(error)})`,
+      ]),
+    }),
+  )
+}
+
 export function workflowCommand(logger?: CommandLogger, options: WorkflowCommandOptions = {}): WorkflowCommandDefinition {
   return {
     name: 'workflow',
     description: 'Turn the DSH Workflow on or off, or report the last run',
     input: { hint: '[on|off|status]' },
+    // Only the `status` branch needs to wait for the scheduler; every other word answers
+    // synchronously, so the handler stays a plain function and returns a promise from the
+    // one branch that has something to wait for.
     handler: ({ agent, rawInput }) => {
       // A malformed invocation is an error, not an enable: an invocation object
       // without a string argument must never fall through to "no argument means
@@ -421,7 +478,7 @@ export function workflowCommand(logger?: CommandLogger, options: WorkflowCommand
       // writes, so a reader can ask "what happened to my run" without changing the
       // session's mode. It is matched before the toggle grammar because `status`
       // would otherwise be refused as a malformed switch word.
-      if (word === 'status') return { kind: 'success', text: workflowStatusText(agent.session, undefined, options.deploymentDefault) }
+      if (word === 'status') return statusAnswer(agent.session, options)
       const enable = arg === '' || word === 'on'
       if (!enable && word !== 'off') {
         // A pasted prompt that opens with `/workflow` reaches this line with the whole

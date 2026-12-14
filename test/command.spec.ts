@@ -71,7 +71,9 @@ class FakeAgent {
 
 /** Runs one invocation of the real command handler. */
 function invoke(rawInput: string, agent: FakeAgent): WorkflowCommandResult {
-  return workflowCommand().handler({ agent, rawInput })
+  // Only `status` can return a promise, and only when a heartbeat reader was supplied; every
+  // call site below drives a toggle word against the default options, so this is synchronous.
+  return workflowCommand().handler({ agent, rawInput }) as WorkflowCommandResult
 }
 
 /* ------------------------------------------------- handler: arg parsing -- */
@@ -530,3 +532,38 @@ describe('/workflow registration (lazy commands mount)', () => {
 // invocation surface the commands service passes in.
 const _agentTypeAnchor: WorkflowCommandAgent = new FakeAgent(realSession('sess-cmd-anchor'))
 void _agentTypeAnchor
+
+describe('the status answer names the heartbeat that starts runs by itself', () => {
+  it('says which beats are armed, at what cadence, and where the stop marker goes', async () => {
+    const session = Session.create('sess-heartbeat' as never)
+    const text = await workflowCommand(undefined, {
+      heartbeats: async () => ['auto-continue on, every 60 min, at most 10 rounds · stop it by creating this file: /work/.rsi/STOP'],
+    }).handler({ agent: { session }, rawInput: 'status' })
+    expect(text.kind).toBe('success')
+    expect(text.text).toContain('- Heartbeat: auto-continue on, every 60 min, at most 10 rounds · stop it by creating this file: /work/.rsi/STOP')
+  })
+
+  it('does not ask the scheduler when there is no session to ask about', async () => {
+    let asked = 0
+    const text = await workflowCommand(undefined, { heartbeats: async () => { asked += 1; return [] } })
+      .handler({ agent: {} as never, rawInput: 'status' })
+    expect(asked).toBe(0)
+    expect(text.kind).toBe('success')
+    expect(text.text).toContain('no session yet')
+  })
+
+  it('says none is armed rather than saying nothing', async () => {
+    const session = Session.create('sess-no-heartbeat' as never)
+    const text = await workflowCommand(undefined, { heartbeats: async () => ['none armed for this session'] })
+      .handler({ agent: { session }, rawInput: 'status' })
+    expect(text.text).toContain('- Heartbeat: none armed for this session')
+  })
+
+  it('still answers when the scheduler does not', async () => {
+    const session = Session.create('sess-heartbeat-broken' as never)
+    const text = await workflowCommand(undefined, { heartbeats: async () => { throw new Error('schedule gone') } })
+      .handler({ agent: { session }, rawInput: 'status' })
+    expect(text.kind).toBe('success')
+    expect(text.text).toContain('- Heartbeat: unknown (the scheduler did not answer: schedule gone)')
+  })
+})

@@ -62,7 +62,12 @@ export interface WorkflowCommandDefinition {
     input: {
         hint: string;
     };
-    handler: (invocation: WorkflowCommandInvocation) => WorkflowCommandResult;
+    /**
+     * The answer. A promise is allowed: the Host runs `await withAbort(Promise.resolve(output),
+     * signal)` on the result (`dsh-commands` line ~380), so the one branch that needs the
+     * scheduler can read it inside the same turn rather than caching a stale copy.
+     */
+    handler: (invocation: WorkflowCommandInvocation) => WorkflowCommandResult | Promise<WorkflowCommandResult>;
 }
 /** Warnings from the write path; the settle text, not the logger, reports failure. */
 export interface CommandLogger {
@@ -128,7 +133,7 @@ export declare function displayCheckpointPath(path: string): string;
  * @param checkpointDirOverride - explicit checkpoint directory (tests, e2e lanes).
  * @returns The settled text (never empty).
  */
-export declare function workflowStatusText(session: Session | undefined, checkpointDirOverride?: string, deploymentDefault?: () => string): string;
+export declare function workflowStatusText(session: Session | undefined, checkpointDirOverride?: string, deploymentDefault?: () => string, heartbeats?: string[]): string;
 /**
  * The `/workflow` command definition: arg grammar owned by the handler.
  *
@@ -140,6 +145,16 @@ export declare function workflowStatusText(session: Session | undefined, checkpo
  * never touches the toggle.
  */
 export interface WorkflowCommandOptions {
+    /**
+     * Reads the heartbeats this session has armed, as ready-to-print lines.
+     *
+     * `/workflow status` is where a reader goes to ask "what is this thing doing", and the
+     * one thing it never said was that a background heartbeat may be firing rounds — which is
+     * the only way a run starts without the user typing anything. The caller supplies it
+     * because the Schedule lives in `src/index.ts`; a failure answers with a stated line
+     * rather than taking the whole answer down.
+     */
+    heartbeats?: (session: Session | undefined) => Promise<string[]>;
     /**
      * Reads the deployment's `workflowDefault`, so a status answer can say what an unset
      * toggle means. The plugin's own config reader is a closure in `src/index.ts`; passing
