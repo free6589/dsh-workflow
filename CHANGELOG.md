@@ -7,6 +7,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.14] - 2026-12-14
+
+### Fixed / 修复
+
+- **改了自迭代模板，跑着的循环其实不会换 / An edited template lands only at the next open** — 模板是在**打开开关那一刻**写进定时任务里的。开关已经打开时改模板，什么都不会变，而界面上一个字都不说，看起来就像已经生效了。现在开关会多一句「模板已改——关掉再打开才会生效」，模板那一栏的说明也写清了这一点。 / The template is armed into the Schedule row at open time; editing it while a heartbeat runs changes nothing until the switch is turned off and on. The switch now says so, and so does the field's hint.
+- **两条由这次改动自己带出来的问题，同一轮修掉 / Two hardenings of that new read** — 一是模板读不出来时（配置坏了）不再把开关整条答案带崩；二是比较改成忽略首尾空白，编辑器补一个换行不会一直提示「模板已改」。 / The read is guarded so a broken configuration cannot take the switch's answer down, and the comparison is trimmed so an editor's trailing newline is not announced as an edit.
+
 ## [1.3.13] - 2026-12-14
 
 ### Fixed / 修复
