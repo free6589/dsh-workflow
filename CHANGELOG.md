@@ -7,6 +7,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.22] - 2026-12-14
+
+### Fixed / 修复
+
+- **架构文档里四句话描述的设置已经不存在了 / Four sentences in the architecture doc described settings that no longer exist** — `maxRetries` 被写成「默认 1，上限 3」，读起来像可以自己调；实际上它固定为 1，存了 2 或 3 会被忽略。另有 `enforceGate`、`switchOn`、`answerStrategy` 三个已退休的键仍被当作可用的开关写在那里。现在四句都改成代码的真实行为，并新增一个测试盯住这一类。 / `maxRetries` was described as a range up to 3 while the resolver fixes it at 1, and three retired keys (`enforceGate`, `switchOn`, `answerStrategy`) were still named as live settings.
+
 ## [1.3.21] - 2026-12-14
 
 ### Fixed / 修复
