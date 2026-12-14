@@ -927,3 +927,22 @@ describe('a failed row states a reason, or says it has none', () => {
     expect(text).toContain('  incomplete: the worker timed out')
   })
 })
+
+describe('the last lines of a report state only what is there', () => {
+  it('says a blank summary is blank instead of heading an empty line', () => {
+    const candidate = report()
+    candidate.synthesis = { mode: 'model', summary: '   ' }
+    const text = renderReport(assertWorkflowReport(candidate, OBJECTIVE, config), { lang: 'en' })
+    expect(text).toContain('Final answer:\n(the synthesizer returned no text)')
+  })
+
+  it('quotes a real agent ceiling in a failure report', () => {
+    // The audit trail said `maxTotalAgents=0`: a ceiling nobody set, on a run that never
+    // planned. It comes from the same rule every other report uses now.
+    const failed = failureReport(OBJECTIVE, config, 'planning', 'no usable plan')
+    expect(failed.limits.maxTotalAgents).toBe(maxTotalAgentsFor(0, config.maxRetries))
+    expect(failed.limits.maxTotalAgents).toBeGreaterThan(0)
+    const text = renderReport(failed, { lang: 'en' })
+    expect(text).not.toContain('Wave reason')
+  })
+})

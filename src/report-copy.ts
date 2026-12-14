@@ -76,6 +76,8 @@ export interface ReportCopy {
   incompleteRow(category: FailureCategory | undefined, reason: string): string
   /** `(no failure reason recorded)` — a failed row with an empty error. */
   failureReasonMissing: string
+  /** `(the synthesizer returned no text)` — a blank summary under `Final answer:`. */
+  summaryEmpty: string
   /** `Confirmed evidence:` */
   confirmedHeading: string
   /** `- a: criterion → evidence` */
@@ -315,6 +317,7 @@ const EN: ReportCopy = {
   taskRow: (id, status, attempts, title) => `- ${id}: ${status} (${attempts} attempt${attempts === 1 ? '' : 's'}) — ${title}`,
   incompleteRow: (category, reason) => `  incomplete${category === undefined ? '' : ` (${category})`}: ${reason}`,
   failureReasonMissing: '(no failure reason recorded)',
+  summaryEmpty: '(the synthesizer returned no text)',
   confirmedHeading: 'Confirmed evidence:',
   confirmedRow: (taskId, criterion, evidence) => `- ${taskId}: ${criterion} → ${evidence}`,
   incompleteHeading: 'Incomplete:',
@@ -454,6 +457,7 @@ const ZH: ReportCopy = {
   taskRow: (id, status, attempts, title) => `- ${id}：${ZH_TASK_STATUS[status]}（第 ${attempts} 遍）— ${title}`,
   incompleteRow: (category, reason) => `  未完成${category === undefined ? '' : `（${ZH_CATEGORY[category]}）`}：${reason}`,
   failureReasonMissing: '（没有记录失败原因）',
+  summaryEmpty: '（合成没有给出任何文字）',
   confirmedHeading: '已确认的证据：',
   confirmedRow: (taskId, criterion, evidence) => `- ${taskId}：${criterion} → ${evidence}`,
   incompleteHeading: '未完成：',

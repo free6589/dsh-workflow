@@ -600,3 +600,16 @@ describe('the wave sentence names who made the plan', () => {
     expect(planWaveReason(independent, 1, 'en')).toBe('Single wave because the planner found no honest independent split for this objective.')
   })
 })
+
+describe('a plan that does not exist has no wave to explain', () => {
+  it('says nothing about waves when there are no tasks', () => {
+    // A failed run printed "Plan: no plan; 0 task(s)" and, right under it, "Single wave
+    // because the objective is one indivisible unit" — a split decision nobody made.
+    expect(singleWaveCause([], undefined)).toBeUndefined()
+    expect(planWaveReason([], undefined, 'en')).toBeUndefined()
+    expect(planWaveReason([], undefined, 'zh')).toBeUndefined()
+    // One task still gets its sentence: that is a decision a reader may see.
+    expect(planWaveReason([{ writesPaths: ['src/a.ts'], dependsOn: [] }], undefined, 'en'))
+      .toContain('one indivisible unit')
+  })
+})
