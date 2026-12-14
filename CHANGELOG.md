@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.3] - 2026-12-14
+
+### Fixed / 修复
+
+- **进度视图不再把已归档/隐藏的卡算成待接 / Cards the board does not show are no longer counted as waiting** — 导入侧早就写明了「归档或隐藏的卡不在板上」，进度视图却照样把它们算进「待接」。实测：板上只有一张已归档的 todo 卡时，视图报「待接 1 张」。现在单独计数并说一句「另有 N 张已归档或隐藏（不在板上）」，不静默丢弃。 / The import side already stated that an archived or hidden card is not on the board; the overview counted it anyway, so a board with one archived todo card reported `待接 1 张`. Such cards are now counted apart and named in the text.
+- **被取消的运行不再和失败长得一样 / A cancelled run no longer reads like a failed one** — 注册表分得清「插件被卸载」和「这次工作失败」，视图却把 `cancelled`、`error`、`warnings` 三个字段丢掉了，于是两种情况的文字和 JSON 都只说「未通过」。现在这三项都保留，文字行会写「已取消」或失败原因。 / The registry separates a plugin unload from a failure, but the projection dropped `cancelled`, `error` and `warnings`, so both cases read `未通过` in the text and the JSON. All three are kept now, and the row says `已取消` or the reason.
+- **运行这一栏也按八行截断 / The run column is bounded too** — 卡片那一栏早就只列八张并写明还剩多少，运行栏没有上限：实测 50 路运行会打印 52 行，而这个工具存在的意义就是「一眼看完」。两栏现在都按八行截断并说出剩余数量。 / The card column already stopped at eight rows and said how many were left; the run column had no bound, so 50 retained runs made a 52-line answer to a question about brevity. Both stop at eight now and both state the remainder.
+
 ## [1.3.2] - 2026-12-14
 
 ### Fixed / 修复
