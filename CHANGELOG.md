@@ -7,6 +7,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.25] - 2026-12-14
+
+### Fixed / 修复
+
+- **聊天里那块运行记录，结束后仍在说「运行中」/ The chat run block described finished work as still running** — 一个根因，两种表现：结束记录里没写原因时，跑完的运行仍显示「运行中」；没等到自己结束记录的成员，也会在已经结束的运行里显示「运行中」。现在运行是否结束单独记录，结束但没写原因的读作「已中断」，取消/中断的运行让未完成的成员跟着读同一个词，其余情况读「状态未知」（不敢替没见过结束的成员断言成功或失败）。 / A run whose end record carried no reason kept saying Running, and a member that never reported its end said Running inside a run that had already ended.
+- **同一个阶段里已完成的成员被吞掉了 / A phase hid its finished members** — 2 个已完成 + 1 个运行中的阶段，摘要只写「运行中 1」，而旁边那块牌子写着「3 个成员」。现在已完成的排在前面一起写出来。 / A phase of three summarised itself as "Running 1" beside its own "3 members" chip.
+
 ## [1.3.24] - 2026-12-14
 
 ### Fixed / 修复
