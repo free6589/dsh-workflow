@@ -346,3 +346,27 @@ describe('a card that could not carry every criterion', () => {
     expect(plan.cards[0]?.notes.join(' ')).not.toContain('only in the run report')
   })
 })
+
+describe('a prompt that only mentions the words', () => {
+  it('does not take the list after a sentence as acceptance criteria', () => {
+    const card = {
+      id: 't-prose', title: 'Prose card', status: 'todo', description: 'Do the work',
+      prompt: ['Objective: Do the work', 'The acceptance criteria are described in the run report.', '- not a criterion', '', 'Write only these paths: src/'].join('\n'),
+      freeze: { goal: 'Do the work', progress: 'p', next: '' },
+    }
+    const plan = planCardRun([card])
+    expect(plan.cards).toHaveLength(0)
+    expect(plan.skipped[0]?.why).toContain('no parseable acceptance criteria')
+  })
+
+  it('still takes a real header, in either language', () => {
+    for (const prompt of [
+      'Objective: x\n\nAcceptance criteria:\n- a\n- b\n\nWrite only these paths: src/',
+      '目标：x\n\n验收标准：\n- 甲\n- 乙\n\nWrite only these paths: src/',
+    ]) {
+      const card = { id: 't-h', title: 'H', status: 'todo', description: 'Do it', prompt, freeze: { goal: 'g', progress: 'p', next: '' } }
+      const plan = planCardRun([card])
+      expect(plan.cards[0]?.task.acceptanceCriteria).toHaveLength(2)
+    }
+  })
+})

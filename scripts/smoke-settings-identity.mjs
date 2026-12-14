@@ -12,11 +12,9 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const require_ = createRequire(import.meta.url)
 
 function resolveProjection() {
   if (process.argv[2] !== undefined) return process.argv[2]
