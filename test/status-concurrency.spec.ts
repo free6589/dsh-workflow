@@ -75,11 +75,63 @@ describe('/workflow status never prints this machine\'s layout', () => {
     const path = await checkpoint(dir, 'run-redact', 'task-a', session.id)
 
     const text = workflowStatusText(session, dir)
-    expect(text).toContain('Resumable checkpoint:')
+    expect(text).toContain('Checkpoint:')
     expect(text).toContain(basename(path))
     // Under home the answer says `~/…`, elsewhere `…/name`; either way the
     // directory the reader resolved is not in the text.
     expect(text).toMatch(/\((?:~|…)\//)
     expect(text).not.toContain(dir)
+  })
+})
+
+describe('the status line follows the same resume decision the next run makes', () => {
+  async function report(
+    run: { runId: string, objective: string, status: string, sessionId: string, cause?: string },
+    tasks: { id: string, title: string, status: string, attempts: number }[],
+    updatedAtMs = 1,
+  ): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'workflow-status-resume-'))
+    scratch.push(dir)
+    const session = Session.create('sess-status-resume' as never)
+    appendPluginRecord(session, PROGRESS_RUN_START, { runId: run.runId, name: run.runId } as never)
+    await writeCheckpoint(checkpointFile(run.runId, { dir }), {
+      run: run as never,
+      plan: { source: 'planner', tasks: [] } as never,
+      tasks: tasks as never,
+      time: { startedAtMs: 1, updatedAtMs },
+      minContext: { objective: run.objective, digest: run.runId + '-digest' },
+    })
+    return workflowStatusText(session, dir)
+  }
+
+  it('does not call a completed run a resume point', async () => {
+    const text = await report(
+      { runId: 'run-done', objective: 'done', status: 'completed', sessionId: 'sess-status-resume' },
+      [{ id: 't1', title: 't1', status: 'verified', attempts: 1 }],
+    )
+    expect(text).toContain('— not a resume point')
+    expect(text).toContain('already completed')
+    expect(text).not.toContain('send the same request again')
+  })
+
+  it('does not call a fresh checkpoint resumable while its writer may be alive', async () => {
+    const text = await report(
+      { runId: 'run-live', objective: 'live', status: 'running', sessionId: 'sess-status-resume' },
+      [{ id: 't1', title: 't1', status: 'pending', attempts: 1 }],
+      Date.now(),
+    )
+    expect(text).toContain('— not resumable yet')
+    expect(text).toContain('may still be alive')
+    expect(text).not.toContain('send the same request again')
+  })
+
+  it('says what a resume really does: re-plan around verified work, not continue it', async () => {
+    const text = await report(
+      { runId: 'run-open', objective: 'open', status: 'failed', sessionId: 'sess-status-resume' },
+      [{ id: 't1', title: 't1', status: 'verified', attempts: 1 }, { id: 't2', title: 't2', status: 'pending', attempts: 1 }],
+    )
+    expect(text).toContain('— resumable')
+    expect(text).toContain('re-planned around what is already verified, not continued mid-task')
+    expect(text).toContain('- Unfinished (1): t2')
   })
 })
