@@ -27,6 +27,7 @@ import {
   startBlock,
   type BlockEntryInput,
   type BlockPreview,
+  type NormalizedBlock,
   type PreviewInput,
   type StartInput,
 } from '../src/block/index.js'
@@ -733,4 +734,47 @@ describe('isApproveAnswer', () => {
       expect(isApproveAnswer(text)).toBe(false)
     })
   }
+})
+
+describe('plan health: what only appears once there is more than one block', () => {
+  const block = (title: string, writesPaths: string[], dependsOn: string[] = []): NormalizedBlock => ({
+    title, objective: '做 ' + title, deliverable: '产物 ' + title, acceptance: ['一条验收'], writesPaths, dependsOn, execution: 'foreman',
+  })
+  const preview = (blocks: NormalizedBlock[]): BlockPreview =>
+    previewBlocks({ sessionId: 'sess-1', objective: 'o', blocks, now: T0 })
+
+  it('warns when two blocks declare the same file', () => {
+    const warnings = preview([block('甲', ['src/report.ts']), block('乙', ['src/report.ts'])]).warnings
+    expect(warnings.join('\n')).toContain('都声明写 src/report.ts')
+  })
+
+  it('warns when one block writes inside another block\u2019s directory', () => {
+    const warnings = preview([block('甲', ['src/']), block('乙', ['src/report.ts'])]).warnings
+    expect(warnings.join('\n')).toContain('都声明写 src')
+  })
+
+  it('says nothing about a split whose paths do not overlap', () => {
+    const warnings = preview([block('甲', ['src/a.ts']), block('乙', ['src/b.ts'])]).warnings
+    expect(warnings.join('\n')).not.toContain('互相覆盖')
+  })
+
+  it('warns about two blocks with the same title, because dependencies match by title', () => {
+    const warnings = preview([block('甲', ['src/a.ts']), block('甲', ['src/b.ts'])]).warnings
+    expect(warnings.join('\n')).toContain('有两块都叫「甲」')
+  })
+
+  it('warns about a dependency cycle, which would stop every member closing', () => {
+    const warnings = preview([
+      block('甲', ['src/a.ts'], ['乙']),
+      block('乙', ['src/b.ts'], ['甲']),
+    ]).warnings
+    const text = warnings.join('\n')
+    expect(text).toContain('依赖成环')
+    expect(text).toContain('甲 → 乙 → 甲')
+  })
+
+  it('warns about a block that depends on itself', () => {
+    const warnings = preview([block('甲', ['src/a.ts'], ['甲'])]).warnings
+    expect(warnings.join('\n')).toContain('甲 → 甲')
+  })
 })
