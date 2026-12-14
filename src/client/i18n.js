@@ -133,7 +133,8 @@
       'action.increase': 'Increase',
 
       'status.saved': 'Saved — takes effect on the next message.',
-      'status.refused': 'Not saved: fix the highlighted rows, then save again.',
+      'status.refused': 'Not saved. If a row is highlighted, fix it; if nothing is highlighted, the settings changed elsewhere — the values above are the new ones, so check them and save again.',
+      'status.readOnly': 'Read-only: the Host refuses writes to this plugin settings, so these values are what runs but cannot be changed from this page.',
       'status.writeFailed': 'Not saved — tap save once more ({message})',
       'status.loading': 'Loading…',
       'status.loadError': 'Could not read the settings from the Host: {message}',
@@ -467,7 +468,8 @@
       'action.increase': '增加',
 
       'status.saved': '已保存，下一条消息生效。',
-      'status.refused': '没存上：有标红的地方，改完再点保存。',
+      'status.refused': '没存上。有标红的就先改；没有标红的，说明设置别处改过了——上面显示的是新值，核对后再存一次。',
+      'status.readOnly': '只读：宿主不接受这个插件的写入，下面的值就是正在生效的值，但这一页改不了。',
       'status.writeFailed': '没存上，再点一次保存（{message}）',
       'status.loading': '读取中…',
       'status.loadError': '读不到 Host 的设置：{message}',
