@@ -64,6 +64,8 @@ export interface ReportCopy {
     taskRow(id: string, status: TaskStatus, attempts: number, title: string): string;
     /** `  incomplete (quality): reason` */
     incompleteRow(category: FailureCategory | undefined, reason: string): string;
+    /** `(no failure reason recorded)` — a failed row with an empty error. */
+    failureReasonMissing: string;
     /** `Confirmed evidence:` */
     confirmedHeading: string;
     /** `- a: criterion → evidence` */

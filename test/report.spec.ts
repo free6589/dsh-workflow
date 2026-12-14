@@ -866,3 +866,64 @@ describe('t47: a route switch is visible in the report', () => {
     }
   })
 })
+
+describe('a failed row states a reason, or says it has none', () => {
+  const failedTask = (error: unknown) => ({
+    id: 'b', title: 'Task b', objective: 'Do b', expectedOutput: 'Output b',
+    acceptanceCriteria: ['b works'], context: '', constraints: [],
+    status: 'failed',
+    attempts: [{
+      attempt: 1,
+      execution: executionResult(),
+      verification: verificationResult(['b works'], {
+        verdict: 'fail',
+        criteria: [{ criterion: 'b works', met: false, evidence: 'nothing produced' }],
+        checkedEvidence: [],
+      }),
+      passed: false,
+      error,
+    }],
+    error,
+  })
+
+  function partialWith(error: unknown, incompleteReason: string) {
+    const candidate = report({ status: 'partial', tasks: [{ id: 'a', criteria: ['a works'] }, { id: 'b', criteria: ['b works'], status: 'failed' }] })
+    const tasks = candidate.tasks as Record<string, unknown>[]
+    tasks[1] = { ...failedTask(error), status: 'failed' }
+    candidate.incomplete = [{ taskId: 'b', reason: incompleteReason }]
+    return assertWorkflowReport(candidate, OBJECTIVE, config)
+  }
+
+  it('never quotes the plan expectation as the failure', () => {
+    // `expectedOutput` is what the task was supposed to produce. Printing it under
+    // `incomplete:` described a failure by quoting the thing it failed to do. The validator
+    // refuses an empty incomplete reason, so the reachable shape is "no row error, a ledger
+    // reason" — and the row must carry that reason, not the expectation.
+    const text = renderReport(partialWith('', 'verification failed'), { lang: 'en' })
+    expect(text).not.toContain('incomplete: Output b')
+    expect(text).toContain('  incomplete: verification failed')
+  })
+
+  it('says it has no reason rather than borrowing one, when nothing recorded any', () => {
+    // Not reachable through the validator (a failed task needs a non-empty incomplete
+    // reason), but `renderReport` is callable on a hand-built report and must not print a
+    // plan claim in that case either.
+    const candidate = partialWith('', 'verification failed')
+    const text = renderReport({ ...candidate, incomplete: [] }, { lang: 'en' })
+    expect(text).toContain('  incomplete: (no failure reason recorded)')
+    expect(text).not.toContain('incomplete: Output b')
+  })
+
+  it('shows the ledger reason when the row itself carries none', () => {
+    // One question, one answer: the row must not say "nothing recorded" while the
+    // Incomplete list below states the reason.
+    const text = renderReport(partialWith('', 'the verifier found no evidence'), { lang: 'en' })
+    expect(text).toContain('  incomplete: the verifier found no evidence')
+    expect(text).not.toContain('no failure reason recorded')
+  })
+
+  it('prefers the row’s own error when it has one', () => {
+    const text = renderReport(partialWith('the worker timed out', 'verification failed'), { lang: 'en' })
+    expect(text).toContain('  incomplete: the worker timed out')
+  })
+})

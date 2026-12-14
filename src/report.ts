@@ -1332,7 +1332,7 @@ export function renderReport(report: WorkflowReport, opts?: RenderReportOptions)
   // cannot tell a one-line job from a plan that could not run in parallel, and the
   // difference is the whole question "did the team actually work together?".
   const waveCount = report.plan.waves === undefined ? undefined : report.plan.waves.length
-  const waveReason = planWaveReason(report.plan.tasks, waveCount, lang)
+  const waveReason = planWaveReason(report.plan.tasks, waveCount, lang, report.plan.source)
   if (waveReason !== undefined) lines.push(copy.waveReason(waveReason))
   const failures = failureSummary(report)
   if (failures.length > 0) {
@@ -1361,7 +1361,17 @@ export function renderReport(report: WorkflowReport, opts?: RenderReportOptions)
     // is not a pass, and its reason names the upstream task that stopped it.
     if (task.status === 'failed' || task.status === 'blocked') {
       const category = categoryOfTask(task)
-      lines.push(copy.incompleteRow(category, oneLine(task.error || task.expectedOutput, 500)))
+      // `expectedOutput` is the plan's claim about what the task should have produced, not
+      // the reason it failed: printing it as the reason (which an empty `error` used to fall
+      // back to) described a failure by quoting the thing it failed to do. A task with no
+      // recorded reason says exactly that.
+      const recorded = (task.error ?? '').trim()
+      // The ledger's own `incomplete` entry is the reason a reader is shown under
+      // `Incomplete:`; a row that said "nothing recorded" while that list stated the reason
+      // would be two answers to one question, and the worse one on top.
+      const listed = report.incomplete.find(item => item.taskId === task.id)?.reason.trim() ?? ''
+      const reason = recorded === '' ? listed : recorded
+      lines.push(copy.incompleteRow(category, reason === '' ? copy.failureReasonMissing : oneLine(reason, 500)))
     }
   }
   if (report.confirmed.length > 0) {
