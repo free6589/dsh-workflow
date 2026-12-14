@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -19,6 +19,7 @@ import {
   evaluateLoopBrakes,
   loopBrakeFacts,
   loopStopFile,
+  loopStopFiles,
   loopTimeCapMs,
   readLoopRounds,
 } from '../src/loop-brakes.js'
@@ -200,6 +201,53 @@ describe('the caps are derived, so they cannot disagree with the rule', () => {
   it('gives a loop one interval per round as its envelope', () => {
     expect(loopTimeCapMs(10, 60)).toBe(10 * 60 * 60_000)
     expect(loopTimeCapMs(0, 0)).toBe(60_000)
+  })
+
+  it('checks the directory the session was opened in, not only the process one', () => {
+    // Measured on the development machine: the Host ran with cwd=/home/fish while the
+    // workspace was a mounted project, so a marker created where the operator works was
+    // never read and the loop kept charging rounds.
+    expect(loopStopFiles('/work/project', '/home/fish', {})).toEqual([
+      join('/work/project', '.rsi', 'STOP'),
+      join('/home/fish', '.rsi', 'STOP'),
+    ])
+    expect(loopStopFiles(undefined, '/srv', {})).toEqual([join('/srv', '.rsi', 'STOP')])
+    // The same directory twice is one candidate, not two.
+    expect(loopStopFiles('/srv', '/srv', {})).toEqual([join('/srv', '.rsi', 'STOP')])
+    // An override names one path and keeps meaning it.
+    expect(loopStopFiles('/work', '/srv', { DSH_WORKFLOW_STOP_FILE: '/ctl/STOP' })).toEqual(['/ctl/STOP'])
+  })
+
+  it('stops on a marker in the session directory while the process directory is clean', () => {
+    const project = mkdtempSync(join(tmpdir(), 'loop-stop-'))
+    mkdirSync(join(project, '.rsi'), { recursive: true })
+    writeFileSync(join(project, '.rsi', 'STOP'), 'stop')
+    const session = Session.create('sess-stop-marker' as never)
+    // A process directory that holds no marker: without the session's own directory this
+    // review can only answer `continue`.
+    const clean = mkdtempSync(join(tmpdir(), 'loop-clean-'))
+    const brakes = createLoopBrakes({ schedule: () => undefined, logger: { warn: () => undefined }, root: clean, env: {} })
+    const verdict = brakes.review({
+      sessionId: 'sess-stop-marker' as never,
+      // The session was opened in the project; the process directory is this repo, which
+      // has no marker at test time.
+      session: { header: { ...session.header, cwd: project } } as never,
+      config: resolveConfig({}),
+    })
+    expect(verdict).toMatchObject({ code: 'loop/stop-file' })
+    // The explanation names the path that fired, not the process one it never read.
+    expect(verdict).toMatchObject({ detail: `the operator stop marker exists (${join(project, '.rsi', 'STOP')})` })
+  })
+
+  it('says the number it has: the rule\'s cap, never a remaining count', () => {
+    // The catalog row carries `COUNT` as written; nothing in it says how many beats are
+    // left. The switch used to print "N rounds left", which went stale after the first
+    // beat. This pins the copy to the word the number can support.
+    const copy = readFileSync(join(process.cwd(), 'src/client/i18n.js'), 'utf8')
+    expect(copy).toContain('at most {rounds} rounds')
+    expect(copy).toContain('最多 {rounds} 轮')
+    expect(copy).not.toContain('{rounds} rounds left')
+    expect(copy).not.toContain('还剩 {rounds} 轮')
   })
 
   it('moves the stop marker by environment, and defaults to this repository switch', () => {
