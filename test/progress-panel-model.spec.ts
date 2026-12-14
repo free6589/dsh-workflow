@@ -303,6 +303,18 @@ function plannedRun(): ProgressRun {
   return run
 }
 
+/** 提前结束: the run ended after the plan, so most of the walk never happened. */
+function endedEarlyRun(): ProgressRun {
+  return {
+    runId: 'r-panel-ended-early',
+    name: '任务团队 · 1 个任务',
+    anchorSeq: 1,
+    members: [member(1, '规划助手', '规划', 'completed', 0)],
+    details: [],
+    stopReason: 'cancelled',
+  }
+}
+
 /** 已完成: one task through both of its gates, and the first summary draft shipped. */
 function finishedRun(): ProgressRun {
   return {
@@ -947,8 +959,9 @@ describe('the remaining time is measured by level, never invented', () => {
   it('averages the measured level spans and multiplies by the levels still ahead', () => {
     // The plan level took 20 s, and three levels are still ahead of the reader.
     expect(graphOf(twoTaskRun()).headline.eta).toEqual({ ms: 60_000, basis: 1 })
-    // Three levels measured at 20 s each, two levels left: the mean is per level, not per row.
-    expect(graphOf(rejectedRun()).headline.eta).toEqual({ ms: 40_000, basis: 3 })
+    // Three levels measured at 20 s each: the mean is per level, not per row. This run was
+    // held at a rejected summary, so it has no estimate at all any more (see below).
+    expect(graphOf(rejectedRun()).headline.eta).toBeUndefined()
   })
 
   it('counts the basis in levels, matching the tooltip copy', () => {
@@ -959,9 +972,12 @@ describe('the remaining time is measured by level, never invented', () => {
     expect(running.nodes.filter((node) => node.state === 'done' && node.calls.length > 0).length)
       .toBeGreaterThanOrEqual(running.headline.eta?.basis ?? 0)
     expect(running.headline.eta?.basis).toBe(1)
-    expect(graphOf(rejectedRun()).headline.eta?.basis).toBe(3)
+    // A held run has no estimate, so its basis is gone too — that is the point of the gate.
+    expect(graphOf(rejectedRun()).headline.eta?.basis).toBeUndefined()
     expect(zh('progress.panel.etaBasis', { n: 2 })).toBe('按 2 个已完成层的实测耗时推算')
+    expect(zh('progress.panel.etaBasisOne')).toBe('只按 1 个已完成层的实测耗时推算')
     expect(en('progress.panel.etaBasis', { n: 2 })).toBe('from the 2 finished levels actually measured')
+    expect(en('progress.panel.etaBasisOne')).toBe('from the one finished level actually measured')
   })
 
   it('says nothing when there is nothing left to walk', () => {
@@ -1111,5 +1127,21 @@ describe('the dock keeps one button', () => {
     expect(hooksOf(pageOf(twoTaskRun(), { fillDraft: fill })(), 'data-gw-progress-dock-fill')).toHaveLength(0)
     // The one button stops at the input box, and a shell that cannot write it offers none.
     expect(hooksOf(pageOf(waitingRun())(), 'data-gw-progress-dock-fill')).toHaveLength(0)
+  })
+})
+
+describe('a run that stopped promises no time left', () => {
+  it('never showed one for an ended run in the first place', () => {
+    // Falsified the suspicion that an ended run keeps promising time: the place it reports
+    // for a stopped run is the end, so `remaining` is already 0 and no estimate is built.
+    const ended = graphOf(endedEarlyRun())
+    expect(ended.remaining).toBe(0)
+    expect(ended.headline.eta).toBeUndefined()
+  })
+
+  it('drops the estimate for a held run, so the line cannot contradict the sentence', () => {
+    const held = graphOf(rejectedRun())
+    expect(held.stuck).toBeDefined()
+    expect(held.headline.eta).toBeUndefined()
   })
 })

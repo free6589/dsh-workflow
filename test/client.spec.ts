@@ -2419,6 +2419,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
       'progress.panel.durationSec',
       'progress.panel.eta',
       'progress.panel.etaBasis',
+      'progress.panel.etaBasisOne',
       'progress.panel.graph',
       // the result pictures a foreign child's row carries (the opened sheet draws them).
       'progress.panel.image',
@@ -2518,7 +2519,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(pageTexts(page)).toEqual([
       '任务团队 · 3 个任务',
       '等你点头',
-      '第 1 步，共 7 步（7 层流程）',
+      '第 1 步，共 7 步',
       '图上 0 个任务',
       // the seven levels are drawn before anything was recorded: the four places the run has
       // not reached are dark, and the fork is still the picture
@@ -2551,7 +2552,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(texts(hookOf(page, 'data-gw-progress-chip'))).toEqual(['进行中'])
     expect(hookOf(page, 'data-gw-progress-chip').props['data-state']).toBe('running')
     // The step sentence replaces the count line, and the measured remainder rides behind it.
-    expect(texts(hookOf(page, 'data-gw-progress-line'))).toEqual(['第 4 步，共 7 步（7 层流程） · 还剩约 1 分 0 秒'])
+    expect(texts(hookOf(page, 'data-gw-progress-line'))).toEqual(['第 4 步，共 7 步 · 还剩约 1 分 0 秒'])
     expect(texts(hookOf(page, 'data-gw-progress-count'))).toEqual(['图上 3 个任务'])
 
     // Seven levels, left to right: the plan, one card per plan task, one branch per recorded
@@ -2631,7 +2632,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(pageTexts(page)).toEqual([
       '任务团队 · 3 个任务',
       '已完成',
-      '第 7 步，共 7 步（7 层流程）',
+      '第 7 步，共 7 步',
       '图上 1 个任务',
       '起点',
       '规划',
@@ -2658,7 +2659,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(badgeOf(pageOf(running.run), 't2_s3')).toBe('')
     // No finished step was measured here — the one that finished is amber — so the page
     // prints the step and no estimate at all (`progress-panel-model` owns the measured case).
-    expect(texts(hookOf(pageOf(running.run), 'data-gw-progress-line'))).toEqual(['第 4 步，共 7 步（7 层流程）'])
+    expect(texts(hookOf(pageOf(running.run), 'data-gw-progress-line'))).toEqual(['第 4 步，共 7 步'])
     expect(texts(hookOf(pageOf(running.run), 'data-gw-progress-count'))).toEqual(['图上 3 个任务'])
     // And the page no longer claims the run is stuck while the retry is in flight: the
     // stuck line reads unrecovered failures, and a failure a running re-drive has taken
@@ -2794,7 +2795,9 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(nodesOf(page).map((node) => node.props['data-state']))
       // 验收 stays unearned: no 真机验 and no 用户视角验 row was reported either.
       .toEqual(['done', 'done', 'done', 'done', 'done', 'failed', 'pending', 'done'])
-    expect(texts(hookOf(page, 'data-gw-progress-line')).join(' ')).toBe('第 5 步，共 7 步（7 层流程） · 还剩约 1 分 20 秒')
+    // No estimate here: this run is held at a failed attempt, so it has no time left to
+    // promise. The old line said "· 还剩约 1 分 20 秒" directly above the stuck sentence.
+    expect(texts(hookOf(page, 'data-gw-progress-line')).join(' ')).toBe('第 5 步，共 7 步')
     // The card has no calls, so the verdict is the only thing its control opens.
     const body = bodyOf(page, 'sum')
     expect(body.type, 'a verdict is something to open, even with no call').toBe('button')
@@ -3339,7 +3342,7 @@ describe('client progress tab: the flowchart (three screens)', () => {
         [3, '检查', '检查', 'completed'],
         [4, '复核', '复核', undefined],
       ], { spanMs: 20_000 })
-      expect(texts(hookOf(pageOf(open.run), 'data-gw-progress-line')).join(' ')).toBe('第 4 步，共 7 步（7 层流程） · 还剩约 1 分 0 秒')
+      expect(texts(hookOf(pageOf(open.run), 'data-gw-progress-line')).join(' ')).toBe('第 4 步，共 7 步 · 还剩约 1 分 0 秒')
     })
 
     it('keeps the planner and the synthesizer as legs of their own, never as steps', () => {
@@ -3775,7 +3778,7 @@ describe('client progress tab: the Guardian status indicator in the header', () 
     expect(lines).toHaveLength(2)
     expect(lines[0]!.props['className']).toBe('gw-progress-line')
     expect(lines[1]!.props['className']).toBe('gw-progress-count')
-    expect(texts(lines[0]!).join('')).toMatch(/^第 \d+ 步，共 \d+ 步（\d+ 层流程）$/)
+    expect(texts(lines[0]!).join('')).toMatch(/^第 \d+ 步，共 \d+ 步$/)
     expect(texts(lines[1]!).join('')).toBe('图上 1 个任务')
   })
 

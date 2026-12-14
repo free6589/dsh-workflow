@@ -412,10 +412,11 @@ window.__ModuleLoader__.load({
       // The task panel: the one sentence under the title, the stuck line, the three duration
       // shapes, the two labels the graph itself carries (its reader name, and the name of the
       // control that opens a node's wires), and the sheet a narrow screen draws those calls in.
-      'progress.panel.step': 'Step {at} of {total} ({total} levels)',
+      'progress.panel.step': 'Step {at} of {total}',
       'progress.panel.tasks': '{count} tasks in the figure',
       'progress.panel.eta': 'about {time} left',
       'progress.panel.etaBasis': 'from the {n} finished levels actually measured',
+      'progress.panel.etaBasisOne': 'from the one finished level actually measured',
       'progress.panel.stuck.failed': 'Stuck at {at}: attempt {n} of {role} did not pass',
       'progress.panel.stuck.blocked': 'Stuck at {at}: this step never reported back',
       'progress.panel.stuck.rejected': 'Stuck at {at}: every draft was rejected ({n})',
@@ -738,10 +739,11 @@ window.__ModuleLoader__.load({
       'progress.verify.ledger': '账面验',
       // 任务面板：标题下那一句、卡住那一句、三种时长写法、图自己的读屏名与节点控件的名字，
       // 以及窄屏把调用摊开时那张抽屉的两个词。
-      'progress.panel.step': '第 {at} 步，共 {total} 步（{total} 层流程）',
+      'progress.panel.step': '第 {at} 步，共 {total} 步',
       'progress.panel.tasks': '图上 {count} 个任务',
       'progress.panel.eta': '还剩约 {time}',
       'progress.panel.etaBasis': '按 {n} 个已完成层的实测耗时推算',
+      'progress.panel.etaBasisOne': '只按 1 个已完成层的实测耗时推算',
       'progress.panel.stuck.failed': '卡在 {at}：{role} 第 {n} 遍没过',
       'progress.panel.stuck.blocked': '卡在 {at}：这一步没有回报',
       'progress.panel.stuck.rejected': '卡在 {at}：{n} 稿全被退回',
@@ -5350,7 +5352,14 @@ window.__ModuleLoader__.load({
       const at = place.level + 1
       const total = PANEL_LEVELS
       const remaining = total - at
-      const eta = progressPanelEta(nodes, remaining)
+      // The stuck verdict is computed before the estimate now, because the estimate depends
+      // on it: a run that already stopped, or one held at a failed attempt, cannot have time
+      // left. It used to print "about 2m left" directly above "Stuck at step 3".
+      const stuckRaw = progressPanelStuck(run, nodes
+        .filter((node) => node.kind !== 'sub')
+        .map((node) => ({ node, at: node.level + 1 })))
+      const stuck = stuckRaw === undefined ? undefined : { ...stuckRaw, at }
+      const eta = ended || stuck !== undefined ? undefined : progressPanelEta(nodes, remaining)
       const shipped = run.summaryFinalDraft === undefined ? undefined : progressShippedRow(run.members, run.summaryFinalDraft)
       const graph = {
         state,
@@ -5372,10 +5381,6 @@ window.__ModuleLoader__.load({
       // WHY 顶上句与卡住句同一口径：顶上句的 at 是读者站位（含分支层），卡住句
       // 若只从任务卡读数，同一屏会出现两个步号。失败态仍从整卡读（要看到被替代的重试），
       // 但报数用读者站位那一层的 at；blocked / rejected 直接用分支优先的站位。
-      const stuckRaw = progressPanelStuck(run, nodes
-        .filter((node) => node.kind !== 'sub')
-        .map((node) => ({ node, at: node.level + 1 })))
-      const stuck = stuckRaw === undefined ? undefined : { ...stuckRaw, at }
       if (stuck !== undefined) graph.stuck = stuck
       // Filled from the model it was built from, so the text and the picture cannot disagree:
       // the page lays out the parsed text, not this object.
@@ -7180,7 +7185,12 @@ window.__ModuleLoader__.load({
      */
     function progressPanelEtaTitle(graph, t) {
       const eta = graph.headline.eta
-      return eta === undefined ? undefined : t('progress.panel.etaBasis', { n: eta.basis })
+      if (eta === undefined) return undefined
+      // The first estimate of a run rests on one level, and "from the 1 finished levels"
+      // is the shape it printed then. One basis unit has its own sentence.
+      return eta.basis === 1
+        ? t('progress.panel.etaBasisOne')
+        : t('progress.panel.etaBasis', { n: eta.basis })
     }
 
     /** The stuck line's one sentence, in the shape its verdict calls for. */

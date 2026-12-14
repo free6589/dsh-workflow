@@ -2176,7 +2176,14 @@
       const at = place.level + 1
       const total = PANEL_LEVELS
       const remaining = total - at
-      const eta = progressPanelEta(nodes, remaining)
+      // The stuck verdict is computed before the estimate now, because the estimate depends
+      // on it: a run that already stopped, or one held at a failed attempt, cannot have time
+      // left. It used to print "about 2m left" directly above "Stuck at step 3".
+      const stuckRaw = progressPanelStuck(run, nodes
+        .filter((node) => node.kind !== 'sub')
+        .map((node) => ({ node, at: node.level + 1 })))
+      const stuck = stuckRaw === undefined ? undefined : { ...stuckRaw, at }
+      const eta = ended || stuck !== undefined ? undefined : progressPanelEta(nodes, remaining)
       const shipped = run.summaryFinalDraft === undefined ? undefined : progressShippedRow(run.members, run.summaryFinalDraft)
       const graph = {
         state,
@@ -2198,10 +2205,6 @@
       // WHY 顶上句与卡住句同一口径：顶上句的 at 是读者站位（含分支层），卡住句
       // 若只从任务卡读数，同一屏会出现两个步号。失败态仍从整卡读（要看到被替代的重试），
       // 但报数用读者站位那一层的 at；blocked / rejected 直接用分支优先的站位。
-      const stuckRaw = progressPanelStuck(run, nodes
-        .filter((node) => node.kind !== 'sub')
-        .map((node) => ({ node, at: node.level + 1 })))
-      const stuck = stuckRaw === undefined ? undefined : { ...stuckRaw, at }
       if (stuck !== undefined) graph.stuck = stuck
       // Filled from the model it was built from, so the text and the picture cannot disagree:
       // the page lays out the parsed text, not this object.
@@ -4006,7 +4009,12 @@
      */
     function progressPanelEtaTitle(graph, t) {
       const eta = graph.headline.eta
-      return eta === undefined ? undefined : t('progress.panel.etaBasis', { n: eta.basis })
+      if (eta === undefined) return undefined
+      // The first estimate of a run rests on one level, and "from the 1 finished levels"
+      // is the shape it printed then. One basis unit has its own sentence.
+      return eta.basis === 1
+        ? t('progress.panel.etaBasisOne')
+        : t('progress.panel.etaBasis', { n: eta.basis })
     }
 
     /** The stuck line's one sentence, in the shape its verdict calls for. */
