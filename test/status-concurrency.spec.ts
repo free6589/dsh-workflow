@@ -125,6 +125,24 @@ describe('the status line follows the same resume decision the next run makes', 
     expect(text).not.toContain('send the same request again')
   })
 
+  it('says the wait in units a reader can picture, not raw milliseconds', async () => {
+    const text = await report(
+      { runId: 'run-live', objective: 'live', status: 'running', sessionId: 'sess-status-resume' },
+      [{ id: 't1', title: 't1', status: 'pending', attempts: 1 }],
+      Date.now(),
+    )
+    expect(text).not.toMatch(/\d+ ms\b/)
+    expect(text).toMatch(/\d+ seconds?/)
+  })
+
+  it('speaks the checkpoint cause in words instead of the run\'s own token', async () => {
+    const text = await report(
+      { runId: 'run-stop', objective: 'stop', status: 'failed', sessionId: 'sess-status-resume', cause: 'unloaded' },
+      [{ id: 't1', title: 't1', status: 'pending', attempts: 1 }],
+    )
+    expect(text).toContain('- Why it stopped (checkpoint): the plugin was unloaded while it was running')
+  })
+
   it('says what a resume really does: re-plan around verified work, not continue it', async () => {
     const text = await report(
       { runId: 'run-open', objective: 'open', status: 'failed', sessionId: 'sess-status-resume' },

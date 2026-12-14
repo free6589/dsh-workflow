@@ -286,6 +286,10 @@ window.__ModuleLoader__.load({
       'field.guardianModel': 'Guardian (stall judge)',
       'field.guardianModel.hint': 'Judges a stalled child before it is killed: wait extends by 5 minutes at most twice, never past the run deadline. Empty = off, a timed-out call fails straight to retry.',
       'field.loopEnabled': 'Repeat by default',
+      // The value is stored and validated but no automatic driver reads it yet (see the
+      // comment at src/index.ts:1047). Saying so is the difference between a switch and a
+      // promise: the composer toggle is what opens a loop today.
+      'field.loopEnabled.hint': 'Stored as this deployment\'s default and validated on every load, but nothing opens a loop automatically yet: the repeat switch in the composer is what actually starts one. Turn this on to record the intent for the driver, not to start anything.',
       'field.replan': 'Join a running plan (mid-run)',
       'field.replan.hint': 'On by default. A message sent while a run is working is answered at once and joins that run at the next wave boundary; settled work is never redone. Turn it off to give every message its own round.',
       'field.switchOnRateLimit': 'Switch model on 429',
@@ -611,6 +615,7 @@ window.__ModuleLoader__.load({
       'field.guardianModel': '守卫（判停模型）',
       'field.guardianModel.hint': '子代理卡死先取证再判：判 wait 最多延长 5 分钟×2，且不越过运行死线；留空 = 不判停，超时直接按失败重试。',
       'field.loopEnabled': '默认自动续跑',
+      'field.loopEnabled.hint': '这个值会被保存、每次加载都会校验，但目前没有任何东西会自动开续跑：真正开始续跑的是输入框里的那个开关。打开它只是把这个意图记下来，不会启动任何东西。',
       'field.replan': '跑中并入活计划',
       'field.replan.hint': '默认打开。跑中发来的消息立刻得到回执，并在下个波边界并入正在跑的计划；已验证的成果不会重做。关掉后，每条消息另起一轮。',
       'field.switchOnRateLimit': '限流（429）时换模型',
@@ -2348,6 +2353,7 @@ window.__ModuleLoader__.load({
               label: t(draft.loopEnabled === true ? 'option.loopEnabled.on' : 'option.loopEnabled.off'),
             }),
           }),
+          h('p', { style: styles.hint, 'data-gw-loop-default-hint': true }, t('field.loopEnabled.hint')),
           h(FieldRow, {
             key: 'replan', fieldKey: 'replan',
             title: t('field.replan'),

@@ -202,6 +202,54 @@ function stopWords(stopReason: string | undefined): string {
   return `stopped with ${stopReason}`
 }
 
+
+
+/**
+ * The checkpoint's own cause in plain words.
+ *
+ * The run's cause is an internal token (`cancelled` / `unloaded` / `timeout`, see
+ * `src/run.ts`). Printing it raw was the only line in the answer that spoke the code's
+ * vocabulary instead of the reader's, and `stopWords` cannot be reused here: for
+ * `cancelled` it points at the checkpoint cause, which is circular on the checkpoint line.
+ * @param cause - the recorded cause.
+ * @returns one sentence a reader can act on.
+ */
+function checkpointCauseWords(cause: string): string {
+  if (cause === 'cancelled') return 'someone stopped it on purpose'
+  if (cause === 'unloaded') return 'the plugin was unloaded while it was running'
+  if (cause === 'timeout') return 'it ran out of time'
+  return `stopped with ${cause}`
+}
+
+/**
+ * The "not resumable yet" reason in units a reader can picture.
+ *
+ * `resumeDecision`'s reason is written to be quoted by a log line and carries raw
+ * milliseconds ("written 3000 ms ago (below 7200000 ms)"), which is the wrong shape for
+ * the one answer a user reads after a crash. The decision is unchanged; only the numbers
+ * are said the way a person says them.
+ * @param checkpoint - the checkpoint the decision was made about.
+ * @param reason - the decision's own reason.
+ * @returns the reason with its spans in seconds, minutes or hours.
+ */
+function resumeWaitReason(checkpoint: { time: { updatedAtMs: number } }, reason: string): string {
+  const age = Math.max(0, Date.now() - checkpoint.time.updatedAtMs)
+  return reason.replace(/\b(\d+) ms\b/g, (_all, raw: string) => humanSpan(Number(raw)))
+    + ` (age was ${humanSpan(age)})`.replace(/ \(age was \)$/, '')
+}
+
+/** Milliseconds as one short phrase: "3 seconds", "4 minutes", "2 hours". */
+function humanSpan(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0
+  if (safe < 60_000) return `${Math.max(1, Math.round(safe / 1_000))} second${Math.round(safe / 1_000) === 1 ? '' : 's'}`
+  if (safe < 3_600_000) {
+    const minutes = Math.round(safe / 60_000)
+    return `${minutes} minute${minutes === 1 ? '' : 's'}`
+  }
+  const hours = Math.round(safe / 3_600_000)
+  return `${hours} hour${hours === 1 ? '' : 's'}`
+}
+
 /**
  * A checkpoint file as the status answer may print it: never this machine's layout.
  *
@@ -258,7 +306,7 @@ export function workflowStatusText(session: Session | undefined, checkpointDirOv
   lines.push(`- Last run: ${facts.name ?? latest?.checkpoint.run.name ?? 'unnamed'} (${facts.runId ?? latest?.checkpoint.run.runId ?? 'unknown id'})`)
   lines.push(`- State: ${stopWords(facts.stopReason)}`)
   const stopCause = latest?.checkpoint.run.cause
-  if (stopCause !== undefined) lines.push(`- Why it stopped: ${stopCause}`)
+  if (stopCause !== undefined) lines.push(`- Why it stopped (checkpoint): ${checkpointCauseWords(stopCause)}`)
   const guard = facts.guard
   lines.push(guard === undefined
     ? '- Guard: no guardian settlement recorded for this run'
@@ -287,7 +335,7 @@ export function workflowStatusText(session: Session | undefined, checkpointDirOv
       + 'verified, not continued mid-task.')
   } else if (decision.action === 'wait') {
     lines.push(`- Checkpoint: ${checkpoint.run.status} at ${writtenAt} (${where}) — not resumable yet`)
-    lines.push(`- Why not: ${decision.reason}`)
+    lines.push(`- Why not: ${resumeWaitReason(checkpoint, decision.reason)}`)
     lines.push('- To continue: wait until that process is gone, then run /workflow status again.')
   } else {
     lines.push(`- Checkpoint: ${checkpoint.run.status} at ${writtenAt} (${where}) — not a resume point`)
