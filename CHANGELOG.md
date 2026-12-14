@@ -7,6 +7,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.20] - 2026-12-14
+
+### Fixed / 修复
+
+- **数量为 1 时不再写成复数 / A count of one stops reading as a plural** — 英文文案里三处：角色卡写 `1/3 backups`、循环开关写 `at most 1 rounds`、停下说明写 `All 1 item(s) were finished`。最后这句错了两遍：用 `(s)` 代替语法，**动词也跟着复数走了**。现在单数各有一句，动词跟着数走（`was`/`were`）。 / Three English strings read as plurals at one: the role row's `1/3 backups`, the loop switch's `at most 1 rounds`, and the stop message's `All 1 item(s) were finished` — the last wrong twice, since the verb agreed with the plural too.
+
 ## [1.3.19] - 2026-12-14
 
 ### Fixed / 修复
