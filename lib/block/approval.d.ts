@@ -28,4 +28,19 @@
  *   an empty message is false.
  */
 export declare function isApproveAnswer(text: string): boolean;
+/**
+ * Whether the message actually says the quoted words, rather than merely containing them.
+ *
+ * `carriesQuote` answers "does this text appear", which is the right question for
+ * pointing at what a user wrote and the wrong one for reading a nod: 「先别确认」,
+ * 「不确认」 and 「我不会确认」 all contain the characters of 「确认」, and so does the
+ * question 「你确认过了吗？」. Reading any of those as approval starts work the user
+ * refused — the one failure this module's own doc calls out as the one to avoid.
+ *
+ * So the quote has to be the message's own assertion: no negation in the clause that
+ * leads into it, and no question after it. A hedge that survives both is still an
+ * approval word, which is the trade this desk already makes — but a negation or a
+ * question is a refusal, and neither is forgiven.
+ */
+export declare function quoteIsAssertion(message: string, quote: string): boolean;
 //# sourceMappingURL=approval.d.ts.map

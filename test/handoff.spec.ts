@@ -8,6 +8,7 @@ import {
   renderHandoff,
   renderHandoffSection,
 } from '../src/handoff/index.js'
+import { quoteIsAssertion } from '../src/block/approval.js'
 import type { HandoffContract } from '../src/handoff/index.js'
 import { assertWorkflowReport, renderReport } from '../src/report.js'
 import { maxTotalAgentsFor } from '../src/script.js'
@@ -290,5 +291,32 @@ describe('an over-limit field is not called missing', () => {
     const carried = (first as { unverified: { reason: { zh: string, en: string } } }).unverified
     expect(carried.reason.zh.length).toBeLessThanOrEqual(601)
     expect(carried.reason.en.length).toBeLessThanOrEqual(601)
+  })
+})
+
+describe('a quote has to be said, not merely contained', () => {
+  it('refuses a negation that merely contains the approval word', () => {
+    for (const [message, quote] of [
+      ['先别确认', '确认'],
+      ['不确认', '确认'],
+      ['我不确认', '确认'],
+      ['不要开工', '开工'],
+      ['我不会确认', '确认'],
+      ["don't proceed", 'proceed'],
+    ] as const) {
+      expect(quoteIsAssertion(message, quote), message).toBe(false)
+    }
+  })
+
+  it('refuses a question that contains it', () => {
+    expect(quoteIsAssertion('你确认过了吗？', '确认')).toBe(false)
+    expect(quoteIsAssertion('确认？', '确认')).toBe(false)
+  })
+
+  it('still reads a real nod, including one with a question after it', () => {
+    expect(quoteIsAssertion('确认', '确认')).toBe(true)
+    expect(quoteIsAssertion('没问题，确认', '确认')).toBe(true)
+    expect(quoteIsAssertion('确认。还要我做别的吗？', '确认')).toBe(true)
+    expect(quoteIsAssertion('好的，开工', '好的，开工')).toBe(true)
   })
 })

@@ -390,6 +390,34 @@ describe('startBlock 的四道校验', () => {
     expect(existsSync(blocksFile({ dir }))).toBe(false)
   })
 
+  it('带问号的答案不算点头（问句不是承诺）', () => {
+    for (const asked of ['确认？', '确认?', 'ok?', 'yes?', '可以吗？']) {
+      expect(isApproveAnswer(asked), asked).toBe(false)
+    }
+    for (const nod of ['确认', '确认。', 'ok', '没问题', '我确认']) {
+      expect(isApproveAnswer(nod), nod).toBe(true)
+    }
+  })
+
+  it('消息里把 quote 否掉了 → 不算点头，也不写账本', async () => {
+    const dir = freshDir()
+    const preview = previewBlocks(previewInput())
+    for (const message of ['先别确认', '不确认', '你确认过了吗？']) {
+      const error = await intakeError(
+        startBlock(startInput(preview, { messagesAfterPreview: [message] }), { dir }),
+      )
+      expect(error.code, message).toBe('approval-required')
+      expect(existsSync(blocksFile({ dir })), message).toBe(false)
+    }
+  })
+
+  it('消息里真的点头了 → 照旧开工', async () => {
+    const dir = freshDir()
+    const preview = previewBlocks(previewInput())
+    const started = await startBlock(startInput(preview, { messagesAfterPreview: ['没问题，确认'] }), { dir })
+    expect(started.blockId).not.toBe('')
+  })
+
   it('quote 有了但 approved 不是 true → not-approval', async () => {
     const dir = freshDir()
     const preview = previewBlocks(previewInput())
