@@ -249,3 +249,46 @@ describe('report: handoff block is appended without changing the main flow', () 
     expect(text).not.toContain('Handoff:')
   })
 })
+
+describe('an over-limit field is not called missing', () => {
+  it('says the evidence list is too long, not that it is absent', () => {
+    let caught: unknown
+    try {
+      assertHandoffContract({
+        ...validContract(),
+        evidence: Array.from({ length: 33 }, (_, index) => 'src/a' + String(index) + '.ts:1'),
+      })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(HandoffContractError)
+    const failure = caught as HandoffContractError
+    expect(failure.zh).toContain(HANDOFF_ERRORS.TOO_MANY_ITEMS.zh)
+    expect(failure.zh).not.toContain(HANDOFF_ERRORS.MISSING_EVIDENCE.zh)
+    expect(failure.field).toBe('handoff.evidence')
+  })
+
+  it('says a conclusion is too long, not that it is absent', () => {
+    let caught: unknown
+    try {
+      assertHandoffContract({ ...validContract(), conclusion: 'x'.repeat(4001) })
+    } catch (error) {
+      caught = error
+    }
+    const failure = caught as HandoffContractError
+    expect(failure.zh).toContain(HANDOFF_ERRORS.TOO_LONG_TEXT.zh)
+    expect(failure.zh).not.toContain(HANDOFF_ERRORS.MISSING_CONCLUSION.zh)
+  })
+
+  it('bounds a reason a caller wrote, the way it bounds every other string', () => {
+    const contract = assertHandoffContract({
+      ...validContract(),
+      evidence: [{ unverified: { raw: 'whatever', reason: { zh: '很'.repeat(5000), en: 'x'.repeat(5000) } } }],
+    })
+    const first = contract.evidence[0]
+    expect(first).toBeDefined()
+    const carried = (first as { unverified: { reason: { zh: string, en: string } } }).unverified
+    expect(carried.reason.zh.length).toBeLessThanOrEqual(601)
+    expect(carried.reason.en.length).toBeLessThanOrEqual(601)
+  })
+})

@@ -960,7 +960,11 @@ instead of correctly: every acceptance item is claimed by a task or a handoff li
 evidence line is real text that points back at a file, a command or a checkpoint — an empty row is a veto, a prose row is downgraded and annotated (see the handoff section); declared artifacts exist and their pointers parse;
 every written path is inside the approved scope; `dependsOn` names a sibling that is really
 accepted; and the handoff carries its four non-empty lines (做了什么 / 证据 / 没做 / 下一步 —
-four lines, not four labels on one line). A failure here writes a `veto` with
+four lines, not four labels on one line). That last one is a count, not an assumption: the
+evidence check reads the second row by position, so a handoff with three or five rows used to
+have its evidence judged against whatever sat second — a three-row handoff could drop the
+evidence row and still pass, because the row that moved up looked like a pointer. The count
+is now a failure of its own (`交接行数`). A failure here writes a `veto` with
 `route: "deterministic"` and spends **zero** model calls.
 
 The supervisor records one of three outcomes. `pass` and `veto` are judgements, with

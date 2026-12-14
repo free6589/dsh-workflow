@@ -139,6 +139,14 @@ export declare const HANDOFF_ERRORS: {
         readonly zh: "这条证据是空的：既没有路径、命令，也没有 checkpoint 标识。";
         readonly en: "This pointer is empty: it names no path, no command, and no checkpoint.";
     };
+    readonly TOO_MANY_ITEMS: {
+        readonly zh: "这一项超过条数上限：请合并或删减，不是补更多。";
+        readonly en: "This field is over its item limit: merge or drop items, do not add more.";
+    };
+    readonly TOO_LONG_TEXT: {
+        readonly zh: "这一项超过长度上限：请写短，不是补长。";
+        readonly en: "This field is over its length limit: write it shorter, not longer.";
+    };
 };
 /** Why a handoff operation failed. `field` drives test and caller branching. */
 export declare class HandoffContractError extends Error {
