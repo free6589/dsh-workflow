@@ -3,7 +3,11 @@
  *
  * A "block intake" is one user-approved split of an objective into 1..3 blocks.
  * The ledger is append-only and lives next to the task board
- * (`$DSH_HOME/taskboards/dsh-workflow`), in three files:
+ * (`$DSH_HOME/taskboards/dsh-workflow`), in the three files below. The same
+ * directory also holds a fourth file, `heartbeats-listen.jsonl`, which is *not*
+ * part of this ledger: the narrow heartbeat listener (`src/heartbeat-listen.ts`)
+ * owns it, and its rows answer what a beat did, not what an intake holds. Only
+ * these three belong to the intake desk's ledger:
  *
  * - `blocks.jsonl` — one line per *version* of one intake row. Re-reading the
  *   same row id later appends a higher `version`; nothing is ever rewritten in
@@ -81,8 +85,15 @@ export interface BlockApproval {
   sourceMessageId?: string
 }
 
-/** Lifecycle of one block inside an intake row. */
-export type BlockStatus = 'open' | 'vetoed' | 'accepted'
+/**
+ * Lifecycle of one block inside an intake row.
+ *
+ * `vetoed` is retired: no code writes it and the writer refuses it. A row on disk may
+ * still carry it, so the reader admits it (`LEGACY_BLOCK_STATUSES` in `./store.ts`) and
+ * the tools count such a block under `progress.legacy` instead of dropping it. It is not
+ * in this union: nothing can hand a caller a new `vetoed` block.
+ */
+export type BlockStatus = 'open' | 'accepted'
 
 /** How one block runs: a dispatcher owns it, or a workflow script does. */
 export type BlockExecution = 'foreman' | 'workflow'

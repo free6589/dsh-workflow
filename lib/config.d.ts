@@ -1,5 +1,5 @@
 import z from '@deepseek-ai/schemastery';
-import type { WorkflowConfig, ModelRoute, ResolvedConfig } from './types.js';
+import type { WorkflowConfig, ModelRoute, ResolvedConfig, VerificationLevel } from './types.js';
 /** Hard limits; user configuration can only tighten these. */
 export declare const HARD_LIMITS: {
     readonly historyTurns: 1000000;
@@ -166,6 +166,21 @@ export declare const DEFAULT_MAX_TASKS = 10;
  */
 export declare const DEFAULT_REPLAN = true;
 /**
+ * Cross-run write-overlap warning (P1-8), off by default.
+ *
+ * The plugin serializes tasks whose declared write paths overlap **inside one run**
+ * (`mapLimitIsolated` in the generated script). Two runs admitted at the same time
+ * share one working directory and nothing looked at the other run's plan at all,
+ * so two runs could write one file without either knowing. This switch is the
+ * cheap half of that fix: on, an admission compares its caller plan's declared
+ * write paths with every run still in progress and names an overlap in the run
+ * view and the plugin log. It does not block, queue or delay anything, because a
+ * queue would change who gets to work and would look like "stuck" to the person
+ * waiting. Off is the whole default, so with the switch unset nothing is recorded,
+ * nothing is compared and no field appears in a run view.
+ */
+export declare const DEFAULT_WARN_ON_CROSS_RUN_WRITE_OVERLAP = false;
+/**
  * Whether a rate-limited (HTTP 429) route advances to the next model in the chain.
  *
  * The built-in switching policy has always advanced on every transport class,
@@ -182,6 +197,16 @@ export declare const DEFAULT_REPLAN = true;
  * when the next model costs much more than waiting.
  */
 export declare const DEFAULT_SWITCH_ON_RATE_LIMIT = true;
+/**
+ * The verification tier a run declares when the configuration says nothing.
+ *
+ * `evidence` on purpose: it is the rule every run has always been held to, so an
+ * unset key, an older profile and a caller that predates the tier keep today's
+ * behaviour byte for byte (`src/script-parts/schemas.ts` treats any other value
+ * as this one). The tier never disables verification — see `VerificationLevel` in
+ * `src/types.ts` — so the choice is only about what may count as evidence.
+ */
+export declare const DEFAULT_VERIFICATION_LEVEL: VerificationLevel;
 /**
  * The built-in switching classes minus `rate-limit`.
  *
@@ -227,6 +252,17 @@ export declare const DEFAULT_BLOCK_INTAKE = true;
  * switch that ships off would ship the behaviour it was built to stop.
  */
 export declare const DEFAULT_FORCE_TEAM_ROUTING = true;
+/**
+ * Scheduler-triggered verified work switch (`src/schedule-verified.ts`), off by default.
+ *
+ * A load-time switch like `forceTeamRouting`: off registers no `agent/pre-step` listener
+ * at all, so a profile that leaves it off keeps the pre-feature chain. Off is the default
+ * for the opposite reason `forceTeamRouting` ships on: turning this on changes what a
+ * beat *costs*. A delivery told to run a verified workflow spends several child calls
+ * where it used to spend one, so the operator opts in instead of finding the change in
+ * their quota.
+ */
+export declare const DEFAULT_SCHEDULE_VERIFIED_WORK = false;
 export declare const DEFAULT_LOOP_MAX_ROUNDS = 10;
 export declare const DEFAULT_LOOP_FAIL_STREAK = 3;
 /**
@@ -316,15 +352,15 @@ export declare const DEFAULT_MAX_ACTIVE_RUNS_TOTAL = 8;
 export declare const CONFIG_VERSION = 2;
 /**
  * Every top-level key the configuration accepts, in schema order.
- * Twenty-one keys in the accepted surface; seventeen of them reach the settings
- * page (`toolName`, `blockIntake`, `forceTeamRouting` and `configVersion` are
- * plain, not volatile, so the runtime projection drops them — pinned in
- * `test/settings-projection.spec.ts`).
+ * Twenty-four keys in the accepted surface; nineteen of them reach the settings
+ * page (`toolName`, `blockIntake`, `forceTeamRouting`, `scheduleVerifiedWork` and
+ * `configVersion` are plain, not volatile, so the runtime projection drops them —
+ * pinned in `test/settings-projection.spec.ts`).
  * Kept explicit so an unknown key can be rejected instead of silently dropped:
  * a typo that is silently ignored looks exactly like a setting that "does not
  * work", which is the failure mode the settings surface must not have.
  */
-export declare const CONFIG_KEYS: readonly ["toolName", "workflowDefault", "taskTitleLanguage", "roles", "guardianModel", "synthesis", "maxConcurrency", "maxTasks", "timeoutMs", "childTimeoutMs", "replan", "switchOnRateLimit", "loopEnabled", "loopMaxRounds", "loopFailStreak", "loopIntervalMin", "iterateIntervalMin", "iterateTemplate", "blockIntake", "forceTeamRouting", "configVersion"];
+export declare const CONFIG_KEYS: readonly ["toolName", "workflowDefault", "taskTitleLanguage", "roles", "guardianModel", "synthesis", "maxConcurrency", "maxTasks", "timeoutMs", "childTimeoutMs", "replan", "warnOnCrossRunWriteOverlap", "switchOnRateLimit", "verificationLevel", "loopEnabled", "loopMaxRounds", "loopFailStreak", "loopIntervalMin", "iterateIntervalMin", "iterateTemplate", "blockIntake", "forceTeamRouting", "scheduleVerifiedWork", "configVersion"];
 /**
  * The role names a configuration may route, in the order `resolveConfig` builds them.
  *
@@ -410,7 +446,9 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     timeoutMs: z<number, number, "volatile-defined">;
     childTimeoutMs: z<number, number, "volatile-defined">;
     replan: z<boolean, boolean, "volatile-defined">;
+    warnOnCrossRunWriteOverlap: z<boolean, boolean, "volatile-defined">;
     switchOnRateLimit: z<boolean, boolean, "volatile-defined">;
+    verificationLevel: z<"evidence" | "structural", "evidence" | "structural", "volatile-defined">;
     loopEnabled: z<boolean, boolean, "volatile-defined">;
     loopMaxRounds: z<number, number, "volatile-defined">;
     loopFailStreak: z<number, number, "volatile-defined">;
@@ -419,6 +457,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     iterateTemplate: z<string, string, "volatile-defined">;
     blockIntake: z<boolean, boolean, "defined">;
     forceTeamRouting: z<boolean, boolean, "defined">;
+    scheduleVerifiedWork: z<boolean, boolean, "defined">;
     roles: z<NoInfer<Schemastery.ObjectS<NoInfer<{
         planner: z<({
             provider?: string | null;
@@ -530,7 +569,9 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     timeoutMs: z<number, number, "volatile-defined">;
     childTimeoutMs: z<number, number, "volatile-defined">;
     replan: z<boolean, boolean, "volatile-defined">;
+    warnOnCrossRunWriteOverlap: z<boolean, boolean, "volatile-defined">;
     switchOnRateLimit: z<boolean, boolean, "volatile-defined">;
+    verificationLevel: z<"evidence" | "structural", "evidence" | "structural", "volatile-defined">;
     loopEnabled: z<boolean, boolean, "volatile-defined">;
     loopMaxRounds: z<number, number, "volatile-defined">;
     loopFailStreak: z<number, number, "volatile-defined">;
@@ -539,6 +580,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     iterateTemplate: z<string, string, "volatile-defined">;
     blockIntake: z<boolean, boolean, "defined">;
     forceTeamRouting: z<boolean, boolean, "defined">;
+    scheduleVerifiedWork: z<boolean, boolean, "defined">;
     roles: z<NoInfer<Schemastery.ObjectS<NoInfer<{
         planner: z<({
             provider?: string | null;
@@ -777,5 +819,28 @@ export interface ConfigReader {
  * changes, and the deadline travels into the run's report as well.
  */
 export declare function describeResolvedConfig(config: ResolvedConfig): string;
+/**
+ * The sentence naming a verifier that is not independent of the worker, or
+ * `undefined` when the two roles are routed apart (D).
+ *
+ * The invariant — execution and verification must remain independent — is a
+ * property of the routing table, and until this check nothing looked at it: the
+ * settings page accepts `roles.verifier` equal to `roles.worker`, and every run
+ * then has one model write the work and confirm its own work. No run can observe
+ * that as a failure, which is exactly why it has to be said at load.
+ *
+ * An empty chain is **not** "no route": `resolveChain()` keeps it empty and the
+ * script calls that child with no provider/model, so the child rides the run's own
+ * route. So both chains empty is provably one model twice, and one side pinned
+ * beside one side unpinned cannot be shown different — the unpinned role lands
+ * on the route the run itself was started with, which on a single-model profile
+ * is the very model the pinned side names. All three shapes are reported; the
+ * wording says which was found, because the fix differs.
+ *
+ * Nothing here refuses a load. See `validateRoutes()` for why.
+ * @param config - the resolved configuration with effective chains.
+ * @returns The warning line, or `undefined` when the chains differ.
+ */
+export declare function verifierSameRouteWarning(config: ResolvedConfig): string | undefined;
 export declare function createConfigReader(raw: WorkflowConfig | Record<string, unknown> | undefined): ConfigReader;
 //# sourceMappingURL=config.d.ts.map

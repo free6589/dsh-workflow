@@ -55,7 +55,9 @@ export declare const HOUSE_RULE_SECTION = "dsh-workflow:house-rules";
  * The three checks are the operator's own three questions, in the operator's order. The
  * routing sentence is deliberately asymmetric: a "yes" is a hard requirement, an "all no"
  * is a plain answer, and "unsure" goes to the workflow because a background run costs less
- * than a bypass. The forbidden list names the three ways a session used to leave the road.
+ * than a bypass. The forbidden line is a routing rule, not a blanket ban: it names what
+ * must not replace acceptance, and the one thing that is downstream of the work rather
+ * than a detour around it (a card the workflow exported, naming its run).
  * @param toolName - the live tool name (`config.toolName`), so a renamed tool stays named.
  * @returns the block, as one multi-line string.
  */

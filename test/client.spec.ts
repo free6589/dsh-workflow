@@ -425,19 +425,27 @@ describe('client settings page bundle', () => {
 
   // T5 slim page plus the four repeat-run keys, the two self-iteration keys,
   // the Q8 guardian model, childTimeoutMs, the mid-run replan switch and the
-  // 429 switch (Sec.3-2): 15 visible FIELDS
+  // 429 switch (Sec.3-2), the P1-7 evidence tier and the P1-8 cross-run write
+  // overlap switch: 17 visible FIELDS
   // (workflowDefault/maxConcurrency/maxTasks/timeoutMs/childTimeoutMs,
   // replan, the four loop keys, iterateIntervalMin, the iterateTemplate textarea,
-  // taskTitleLanguage, guardianModel and switchOnRateLimit are individual settings;
-  // the five role chains remain their own controls. Structural and load-time fields
-  // are deliberately not rendered here.
+  // taskTitleLanguage, guardianModel, switchOnRateLimit, verificationLevel and
+  // warnOnCrossRunWriteOverlap are individual settings; the five role chains remain
+  // their own controls. Structural and load-time fields are deliberately not rendered
+  // here: the Host form projection drops `scheduleVerifiedWork` with `blockIntake`,
+  // `forceTeamRouting`, `toolName` and `configVersion`, so a row would show the
+  // default and a save would write that default over whatever the profile stores.
   // Number bounds mirror HARD_LIMITS (100 / 20) and the defaults (10 / 3 / 0); the
   // suite pins all three so a quiet drift fails here instead of in the GUI.
-  it('renders the visible keys: 15 fields plus the 5 role chains', () => {
+  it('renders the visible keys: 17 fields plus the 5 role chains', () => {
     const visible = ['childTimeoutMs', 'workflowDefault', 'taskTitleLanguage', 'guardianModel', 'maxConcurrency', 'maxTasks', 'timeoutMs',
       'replan', 'switchOnRateLimit',
       'loopEnabled', 'loopMaxRounds', 'loopFailStreak', 'loopIntervalMin',
-      'iterateIntervalMin', 'iterateTemplate']
+      'iterateIntervalMin', 'iterateTemplate',
+      // The two knobs this change put on the page (P1-7 / P1-8).
+      // `scheduleVerifiedWork` is not here on purpose: it is a load-time switch the
+      // form projection drops.
+      'verificationLevel', 'warnOnCrossRunWriteOverlap']
     expect(bundle.DSH_WORKFLOW_FIELDS.map(field => field.key).sort()).toEqual(visible.slice().sort())
     expect(bundle.DSH_WORKFLOW_READ_ONLY).toEqual([])
     expect([...bundle.DSH_WORKFLOW_FIELDS.map(field => field.key), 'roles'].sort()).toEqual(
@@ -1355,7 +1363,7 @@ describe('client settings page: reading, failure and retry', () => {
     // its label, for every key in it — so the next field added without a control fails
     // here instead of shipping as dead copy.
     const keys = bundle.DSH_WORKFLOW_FIELDS.map(field => field.key)
-    expect(keys).toHaveLength(15)
+    expect(keys).toHaveLength(17)
     for (const [locale, dict] of [['zh', zhDict], ['en', bundle.DSH_WORKFLOW_DICT['en']!]] as const) {
       const { component, props } = mounted(faceFor(READY))
       const tree = renderPage(component, {
@@ -1876,6 +1884,10 @@ describe('client settings page: draft, validation and path ops', () => {
       timeoutMs: 0,
       childTimeoutMs: 7_200_000,
       replan: false,
+      // The renamed-row fixture carries every declared field: resolveNamespace
+      // identifies the row by all of them, so a new field belongs here too.
+      verificationLevel: 'evidence',
+      warnOnCrossRunWriteOverlap: false,
       switchOnRateLimit: true,
       loopEnabled: false,
       loopMaxRounds: 10,

@@ -16,16 +16,18 @@ describe('the settings fixture matches the runtime projection', () => {
   it('projects exactly the volatile fields, dropping structural ones', () => {
     const descriptor = realSettingsDescriptor()
     const projected = Object.keys(descriptor.value).sort()
-    // 20 keys exist in the config surface; the runtime's form only carries the
-    // 17 volatile ones. `toolName` and `configVersion` are plain, and `blockIntake`
-    // is read at load time only, so none of the three reaches the form.
-    expect(projected).toHaveLength(17)
+    // 24 keys exist in the config surface; the runtime's form only carries the
+    // 19 volatile ones. `toolName` and `configVersion` are plain, and `blockIntake`,
+    // `forceTeamRouting` and `scheduleVerifiedWork` are read at load time only, so none
+    // of the five reaches the form.
+    expect(projected).toHaveLength(19)
     expect(projected).toEqual([
       'childTimeoutMs', 'guardianModel', 'iterateIntervalMin', 'iterateTemplate', 'loopEnabled', 'loopFailStreak',
       'loopIntervalMin', 'loopMaxRounds', 'maxConcurrency', 'maxTasks', 'replan', 'roles',
-      'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'workflowDefault',
+      'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'verificationLevel',
+      'warnOnCrossRunWriteOverlap', 'workflowDefault',
     ])
-    for (const structural of ['toolName', 'configVersion', 'blockIntake']) {
+    for (const structural of ['toolName', 'configVersion', 'blockIntake', 'forceTeamRouting', 'scheduleVerifiedWork']) {
       expect(projected).not.toContain(structural)
     }
   })

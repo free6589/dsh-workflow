@@ -24,10 +24,10 @@ import {
 import { BackgroundRuns } from './background.js'
 import { buildWorkflowRequest } from './script.js'
 import { inheritanceForSession } from './carryover.js'
-import { childOutcomeCause, childOutcomeLog, teamWorkflowEngine, workflowEngineMaxTotalAgents } from './team-engine.js'
+import { childOutcomeCause, childOutcomeLog, subagentPoolCapacity, teamWorkflowEngine, workflowEngineMaxTotalAgents } from './team-engine.js'
 import { reclassifyNullCollapses } from './child-outcomes.js'
 import { createCheckpointRecorder, findResumableCheckpoint, unloadCheckpointRecorders, resumeCarryover } from './checkpoint/wiring.js'
-import { createRunGuardian, guardianChildBudgetMs, openRunGuardianChildren, unloadRunGuardians } from './guardian.js'
+import { createRunGuardian, guardianChildBudgetMs, guardianReportFindings, openRunGuardianChildren, unloadRunGuardians } from './guardian.js'
 import type { FileHeartbeat, GuardianSettlement, SessionHeartbeat } from './guardian.js'
 import { deliverReport } from './delivery/index.js'
 import type { DeliveryView } from './delivery/index.js'
@@ -51,7 +51,7 @@ import { createMemoryArchiver, memberFromEnd, memberFromStart, roundArchiveEvide
 import { RELAY_SOURCE_KIND } from './answer.js'
 import { redactDeep, redactError, redactSecrets } from './redact.js'
 import { closeSteering, mintSteeringToken, openSteering } from './steering.js'
-import type { FailureCategory, FinalStatus, IncompleteItem, NormalizedTask, ResolvedConfig, StopCause, WorkflowReport } from './types.js'
+import type { FailureCategory, FinalStatus, GuardianReportFinding, IncompleteItem, NormalizedTask, ResolvedConfig, StopCause, WorkflowReport } from './types.js'
 
 /**
  * Arm a run deadline without passing an overflowing delay to Node's timer API.
@@ -1112,6 +1112,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunOutco
     // Round-071: what the captain remembers about this user and this history.
     options.captainBrief,
     workflowEngineMaxTotalAgents(ctx),
+    // P1-5: the shared subagent pool's ceiling for this tree, when the host
+    // publishes one (undefined otherwise, which keeps the request byte-identical
+    // to what it was before this key existed). Read once, here, so the script can
+    // clamp its own width instead of meeting the ceiling as failed starts.
+    subagentPoolCapacity(ctx, agent),
   )
 
   const timeoutController = new AbortController()
@@ -1192,7 +1197,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunOutco
    * a report — including "the run never started" — reach this code first. `undefined`
    * means "no guard was watching yet", which is a fact and not an error.
    */
-  let guardSettlement: (() => { findings: number, terminated: number } | undefined) | undefined
+  let guardSettlement: (() => { findings: number, terminated: number, detail: GuardianReportFinding[] } | undefined) | undefined
   /**
    * Child calls still in flight, read from the checkpoint recorder once it exists.
    *
@@ -1247,10 +1252,19 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunOutco
     // exists — has nothing for a guard to have seen. So a report settled in that
     // window simply carries no guard record rather than reading an uninitialised one.
     const guard = guardSettlement?.()
+    const guardianFindings = guard?.detail ?? []
     return {
       ...report,
       ...stop === undefined ? {} : { stop: { cause: stop } },
-      ...guard === undefined ? {} : { guard },
+      // `guard` stays exactly the two numbers it has always been: the fixed tail
+      // line and `guardOf` read that shape, and a report written by an older build
+      // carries no more.
+      ...guard === undefined ? {} : { guard: { findings: guard.findings, terminated: guard.terminated } },
+      // Item 12: the findings themselves, as data. A run that only finished because
+      // the guardian steered a stalled child now says so in the report instead of
+      // only in the progress journal — while `status`, `errors` and every rendered
+      // default line stay exactly what they were. Absent when nothing fired.
+      ...guardianFindings.length === 0 ? {} : { guardian: { findings: guardianFindings } },
     }
   }
   const asReport = (phase: string, message: string, cause: string): RunOutcome => {
@@ -1677,11 +1691,30 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunOutco
       // From the moment a run exists, every exit can say what the guard saw. Bound
       // here rather than at guardian creation so a pre-start exit stays honest
       // ("nothing was watching yet") instead of reporting an empty watch.
-      guardSettlement = () => ({ findings: guardian.findings.length, terminated: guardian.cancelled ? 1 : 0 })
+      guardSettlement = () => {
+        // One read of the live journal, so the count and the rows it explains
+        // cannot disagree even if a sweep lands between two lines.
+        const findings = guardian.findings
+        return {
+          findings: findings.length,
+          terminated: guardian.cancelled ? 1 : 0,
+          detail: guardianReportFindings(findings),
+        }
+      }
       if (state.disposed) {
         run.cancel('dsh-workflow plugin unloaded')
         settledStop = 'cancelled'
-        throw new Error(`${workflowLabel(config)} cancelled: plugin unloaded`)
+        // An unload can land between `start()` returning and this registration. It
+        // used to throw here, which is the one exit that answered "the plugin was
+        // unloaded underneath the run" with an exception instead of a report: no
+        // `stop.cause`, nothing for a later reader to check, and the same shape a
+        // caller stop would have thrown. Every other stop above returns a report, so
+        // this one does too (throw mode still throws, through `failure`).
+        return failure(
+          'Unloaded',
+          `${workflowLabel(config)} was cancelled because the plugin was unloaded while the run was starting; the engine produced no report for it, and resending the same request continues from here`,
+          'unloaded',
+        )
       }
       state.runs.add(run)
       const owner = sessionOfAgent(agent)

@@ -151,7 +151,7 @@ async function promptFor(ctx: Context, session: Session): Promise<string> {
 
 /* ------------------------------------------------------------------- text -- */
 
-describe('the rule block carries the three checks and the named forbidden list', () => {
+describe('the rule block carries the three checks and routes the team surface', () => {
   it('asks the operator three questions, in order, in Chinese', () => {
     const text = houseRuleTextZh('dsh_workflow')
     expect(text).toContain('动不动东西')
@@ -177,6 +177,16 @@ describe('the rule block carries the three checks and the named forbidden list',
     expect(houseRuleTextEn('my_tool')).toContain('my_tool')
     expect(houseRuleText('my_tool', 'zh')).toBe(houseRuleTextZh('my_tool'))
     expect(houseRuleText('my_tool', 'en')).toBe(houseRuleTextEn('my_tool'))
+  })
+
+  it('routes the team surface instead of banning it, so an exported card stays pickable', () => {
+    const zh = houseRuleTextZh('dsh_workflow')
+    const en = houseRuleTextEn('dsh_workflow')
+    expect(zh).toContain('替掉验收')
+    expect(zh).toContain('收尾卡')
+    expect(en).toContain('replaces acceptance')
+    expect(en).toContain('One exception')
+    expect(en).toContain('downstream of the work')
   })
 
   it('carries the same three checks in English', () => {

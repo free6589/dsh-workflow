@@ -717,8 +717,9 @@ describe('resume decision', () => {
     status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled',
     tasks: { id: string, status: 'verified' | 'failed' | 'pending' | 'running' | 'cancelled' }[],
     updatedAtMs = 1_000_000,
+    cause?: string,
   ) => sealCheckpoint(buildCheckpoint({
-    run: { runId: 'run-r', objective: 'ship it', status },
+    run: { runId: 'run-r', objective: 'ship it', status, ...(cause === undefined ? {} : { cause }) },
     plan: { source: 'planner', tasks: [] },
     tasks: tasks.map(task => ({ id: task.id, title: task.id, status: task.status, attempts: 1 })),
     time: { startedAtMs: 1_000_000, updatedAtMs },
@@ -752,6 +753,41 @@ describe('resume decision', () => {
     const empty = resumeDecision(checkpointOf('cancelled', []))
     expect(empty.action).toBe('none')
     expect(empty.reason).toContain('no task rows')
+  })
+
+  it('does not re-drive a run the caller cancelled (P1-6b)', () => {
+    // `run.cause` is the one field that separates the caller's own stop from an
+    // accident: the status alone reads `cancelled` for an unload, a deadline and a
+    // person pressing stop alike. Before this rule a cancelled run came back on the
+    // next round as an outage to recover, against a decision already made.
+    const stopped = resumeDecision(checkpointOf('cancelled', [
+      { id: 'task-1', status: 'verified' },
+      { id: 'task-2', status: 'pending' },
+    ], 1_000_000, 'cancelled'))
+    expect(stopped.action).toBe('none')
+    expect(stopped.reason).toContain('caller cancelled')
+    // The unfinished ids stay in the answer: "do not re-drive" is not "nothing was
+    // left undone", and a host that logs the decision should see what it skipped.
+    expect(stopped.unfinished).toEqual(['task-2'])
+    // The other half of the rule: environment accidents keep their re-drive,
+    // because a later attempt after an unload or a deadline can succeed.
+    for (const cause of ['unloaded', 'timeout', 'engine-error']) {
+      const again = resumeDecision(checkpointOf('cancelled', [{ id: 'task-2', status: 'pending' }], 1_000_000, cause))
+      expect(again.action).toBe('resume')
+    }
+  })
+
+  it("keeps today's answer when the checkpoint records no cause (files written before it)", () => {
+    // Backward compatibility is a rule here, not a coincidence: the field is
+    // optional and every file written before it existed lacks it. Absence cannot be
+    // read as "the caller stopped this", so the pre-existing answer stands.
+    const legacy = checkpointOf('cancelled', [{ id: 'task-1', status: 'pending' }])
+    expect('cause' in legacy.run).toBe(false)
+    const decision = resumeDecision(legacy)
+    expect(decision.action).toBe('resume')
+    expect(decision.unfinished).toEqual(['task-1'])
+    // Same for a run that failed for a reason the recorder never captured.
+    expect(resumeDecision(checkpointOf('failed', [{ id: 'task-1', status: 'failed' }])).action).toBe('resume')
   })
 
   it('bounds staleness on its own range, 1 s to 24 h, not the write interval (B13)', () => {

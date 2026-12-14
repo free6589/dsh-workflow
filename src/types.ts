@@ -1,7 +1,14 @@
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** A validated workflow report relayed by the plugin's own relay turn. */
-    'dsh-workflow': { kind: 'dsh-workflow' }
+    /**
+     * A validated workflow report relayed by the plugin's own relay turn, and the
+     * settlement notice a finished background run leaves behind. The context form
+     * rides along because the harness keeps it on any source the plugin builds;
+     * declaring it here once keeps a second augmentation from contradicting this one.
+     */
+    'dsh-workflow': { kind: 'dsh-workflow' } & ContextFormed
   }
 }
 
@@ -157,6 +164,23 @@ export type SynthesisMode = 'deterministic' | 'model'
  * Only a key this build never knew — a misspelling — is rejected as an unknown key
  * (R-06), with a closest-key suggestion.
  */
+/**
+ * How strictly a run's acceptance criteria have to be evidenced (P1-7).
+ *
+ * `evidence` is the historical rule: every criterion carries its own narrative
+ * evidence from the verifier. `structural` lets a criterion the verifier could
+ * not inspect itself be backed instead by one distinct passing command from the
+ * verifier's own `commandsRun` (status `passed`, i.e. it ran and exited 0); the
+ * run writes that command in as the criterion's evidence, so the report still
+ * shows one record per criterion and says which tier produced it.
+ *
+ * The worker's self-reported `testsRun` is never a source at either tier, and
+ * there is deliberately no third value: no level turns verification off. A pass
+ * verdict, `met` per criterion, at least one `checkedEvidence` item and a
+ * completed execution are required at both levels.
+ */
+export type VerificationLevel = 'evidence' | 'structural'
+
 export interface WorkflowConfig {
   /** Model-facing tool name. */
   toolName?: string
@@ -205,10 +229,20 @@ export interface WorkflowConfig {
    */
   replan?: boolean
   /**
+   * Cross-run write-overlap warning (P1-8), off by default. On, an admission hands
+   * the registry its caller plan's declared write paths, and a run that overlaps a
+   * run still in progress is named in its view and in the plugin log. It warns and
+   * nothing more: no run is blocked, queued or delayed, and a run that declares no
+   * write paths is never compared.
+   */
+  warnOnCrossRunWriteOverlap?: boolean
+  /**
    * Whether a rate-limited (429) route advances to the next model in the chain.
    * Default on; off names the six other classes explicitly (manual item Sec.3-2).
    */
   switchOnRateLimit?: boolean
+  /** Verification tier for this run: `evidence` (default, the historical rule) or `structural`. */
+  verificationLevel?: VerificationLevel
   /**
    * Repeat-run switch. `false` (default) means one run per message; `true` lets a
    * repeat-run driver start another round when the previous one ended unfinished.
@@ -248,6 +282,14 @@ export interface WorkflowConfig {
    * registers no `agent/pre-step` listener, so it cannot be a `volatile()` field.
    */
   forceTeamRouting?: boolean
+  /**
+   * Scheduler-triggered verified work switch (`src/schedule-verified.ts`), off by
+   * default. The purchase is one fixed instruction appended to a Schedule delivery's
+   * message, and nothing more: an ignored instruction yields an ordinary chat turn. A
+   * load-time switch, not a live one: off registers no `agent/pre-step` listener, so it
+   * cannot be a `volatile()` field.
+   */
+  scheduleVerifiedWork?: boolean
 }
 
 /** Fully resolved configuration. Everything not listed here is a fixed internal value. */
@@ -284,11 +326,24 @@ export interface ResolvedConfig {
   /** Mid-run replan switch (default on, settings page has a visible switch): merge new demands at a wave boundary. */
   replan: boolean
   /**
+   * Cross-run write-overlap warning (P1-8), off by default. Read at admission: on,
+   * the tool hands the caller plan's declared write paths to the run registry so a
+   * second run sees the paths a live first run declared. Warning only — no run is
+   * blocked, queued or delayed by it.
+   */
+  warnOnCrossRunWriteOverlap: boolean
+  /**
    * Whether a rate-limited (429) route advances to the next model in the chain.
    * Default on (the built-in policy); off names the six other classes explicitly,
    * so the 429 keeps its route and the task's bounded retry decides.
    */
   switchOnRateLimit: boolean
+  /**
+   * The verification tier this run declared (default `evidence`). Travels into the
+   * script as `args.verificationLevel` and decides whether a criterion may be
+   * accepted on a passing command instead of its own narrative evidence.
+   */
+  verificationLevel: VerificationLevel
   /**
    * Repeat-run surface, resolved and validated. These are carried here so a
    * repeat-run driver reads them from exactly one shape; `resolveConfig` does not
@@ -315,6 +370,12 @@ export interface ResolvedConfig {
    * this load — hence a plain field, not a live holder.
    */
   forceTeamRouting: boolean
+  /**
+   * Scheduler-triggered verified work switch, off by default. It buys the instruction on
+   * a Schedule delivery, and nothing else. Off means the listener does not exist in this
+   * load — hence a plain field, not a live holder.
+   */
+  scheduleVerifiedWork: boolean
   configVersion: number
 }
 
@@ -549,6 +610,28 @@ export interface PlanReport {
   failure?: AttemptFailure | null
 }
 
+/**
+ * One guardian liveness finding, as the report carries it.
+ *
+ * The live shape is `GuardianFinding` in `src/guardian.ts`; this is the same six
+ * fields restated here because `types.ts` is the report contract and has to stay
+ * readable on its own. A field added to one is added to both.
+ */
+export interface GuardianReportFinding {
+  /** Engine `seq` of the child that stalled. */
+  seq: number
+  /** Child label as the engine reported it (bounded and redacted by the guardian). */
+  label: string
+  /** Which liveness signal fired. */
+  signal: 'timeout' | 'heartbeat-loss'
+  /** What the guardian did: steer the child, or only record the observation. */
+  action: 'observe' | 'rescue'
+  /** Human-readable reason, bounded and redacted. */
+  reason: string
+  /** Epoch milliseconds at which the signal fired. */
+  atMs: number
+}
+
 /** Final canonical tool result. */
 export interface WorkflowReport {
   schemaVersion: 'dsh-workflow/v1'
@@ -594,6 +677,20 @@ export interface WorkflowReport {
     timeoutMs?: number
     /** The per-call stall budget the run actually ran under. */
     childTimeoutMs?: number
+    /**
+     * P1-5: the shared subagent pool's ceiling for this run's tree, when the
+     * host published one. The pool is the host's (shared by every child in one
+     * subagent tree) and it rejects a start past its limit rather than queueing,
+     * so this is the real ceiling `maxConcurrency` has to fit under. Absent when
+     * the host publishes none, and on reports written before it existed.
+     */
+    poolCapacity?: number
+    /**
+     * P1-5: the width the run actually used — the smaller of `maxConcurrency` and
+     * `poolCapacity`. Present only together with `poolCapacity`; equal to
+     * `maxConcurrency` when the pool did not bind.
+     */
+    effectiveConcurrency?: number
   }
   /**
    * Why the run stopped, when it did not complete cleanly.
@@ -613,6 +710,22 @@ export interface WorkflowReport {
    * rather than assumed. Absent on reports produced before this field existed.
    */
   guard?: { findings: number; terminated: number }
+  /**
+   * The guardian's findings themselves, when it recorded any.
+   *
+   * `guard.findings` above is only the count, and the findings lived nowhere but
+   * the progress journal — so a run that finished only *because* the guardian
+   * steered a stalled child read exactly like a run that met no trouble. This is
+   * that evidence as data: same fields the guardian recorded, no new judgement.
+   *
+   * Three things it deliberately is not: it is not an entry in `errors` (a
+   * liveness observation is not a task failure), it does not affect `status`
+   * (a completed run stays completed), and it changes no rendered default view
+   * (`renderReport` does not read it; `src/report-audit.ts` prints it, and that
+   * trail is attached only when the run did not complete). Absent when nothing
+   * fired, so a clean run keeps the exact report shape it had before.
+   */
+  guardian?: { findings: GuardianReportFinding[] }
 }
 
 /**

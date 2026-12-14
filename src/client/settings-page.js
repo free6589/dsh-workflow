@@ -887,6 +887,17 @@
               }),
             }),
             h('p', { style: styles.hint, 'data-gw-ratelimit-hint': true }, t('field.switchOnRateLimit.hint')),
+            // Verification tier (P1-7): the standard every acceptance check is held to.
+            // It sits above the chains because it changes what the verifier must produce.
+            h(FieldRow, {
+              key: 'verificationLevel', fieldKey: 'verificationLevel',
+              title: t('field.verificationLevel'),
+              control: h(EnumField, {
+                field: fieldByKey('verificationLevel'), value: draft.verificationLevel, disabled, t,
+                onChange, id: 'gw-field-verificationLevel', ariaLabel: t('field.verificationLevel'),
+              }),
+            }),
+            h('p', { style: styles.hint, 'data-gw-verification-hint': true }, t('field.verificationLevel.hint')),
             ROLES.map((role) => h(RoleChain, {
               key: role, role, chain: draft.roles[role] || [], disabled, catalog, t, badRows,
               onChange: (next) => setChain(role, next),
@@ -927,6 +938,20 @@
             }),
           }),
           h('p', { style: styles.hint, 'data-gw-replan-hint': true }, t('field.replan.hint')),
+          // Cross-run write overlap (P1-8): a heads-up only. The Host compares declared
+          // write paths and names the overlap; it never blocks or queues either run.
+          h(FieldRow, {
+            key: 'warnOnCrossRunWriteOverlap', fieldKey: 'warnOnCrossRunWriteOverlap',
+            title: t('field.warnOnCrossRunWriteOverlap'),
+            control: h(Toggle, {
+              on: draft.warnOnCrossRunWriteOverlap === true, disabled,
+              id: 'gw-field-warnOnCrossRunWriteOverlap', ariaLabel: t('field.warnOnCrossRunWriteOverlap'),
+              onFlip: (next) => onChange('warnOnCrossRunWriteOverlap', next),
+              // Same On/Off pair as the 429 switch: one string per state, no new copy keys.
+              label: t(draft.warnOnCrossRunWriteOverlap === true ? 'option.replan.on' : 'option.replan.off'),
+            }),
+          }),
+          h('p', { style: styles.hint, 'data-gw-overlap-hint': true }, t('field.warnOnCrossRunWriteOverlap.hint')),
           numberRow('loopMaxRounds'),
           numberRow('loopFailStreak'),
           numberRow('loopIntervalMin')),

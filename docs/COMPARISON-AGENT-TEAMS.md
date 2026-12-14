@@ -130,31 +130,34 @@ run beyond `dsh_steer`, which acts only at a wave boundary.
 
 Three collisions are worth knowing before choosing.
 
-**1. The plugin's own house rules ban the team surface.** When a session's
-workflow switch is on, the injected rule block ends with a forbidden list:
-
-> 禁走名单：自带团队协作、共享任务板、裸子代理，一律不许走；
-> 多步活儿只有 `dsh_workflow` 一条路。
-> (`src/house-rules.ts:70-82`)
-
-That is a deliberate policy, but it means the two mechanisms are not
-alternatives the model may weigh — with the switch on, one of them is
-forbidden by instruction. Users who want the board and the workflow together
-should know this is a prompt-level ban, not a technical one: setting
-`workflowDefault: off`, or leaving the session mode alone, removes it.
+**1. The plugin's house rules used to ban the team surface outright.** The
+rule block ended with a forbidden list that named the built-in team
+collaboration, the shared task board and bare subagents as off-limits. That was
+a prompt-level ban, not a technical one, and it had a consequence nobody had
+thought through: a card the workflow exported could not be picked up by the very
+model the rule was talking to. It is now a routing rule instead — work that needs
+independent verification goes through `dsh_workflow`, and picking up a card the
+workflow itself exported is downstream of that work rather than a way around it
+(`src/house-rules.ts`, and the exception is pinned by `test/house-rules.spec.ts`).
 
 **2. They share one subagent pool.** Both `dsh_workflow` children and built-in
 `workflow`/`subagent` children are started through
 `ctx.subagents.startActivation`, and capacity is counted per root tree
 (`@deepseek-ai/dsh-subagent/lib/types/activation.js:20-28`). The plugin's
 `maxConcurrency` (10 default, 100 cap) is a *self-imposed* wave limit; the
-host's pool is the real ceiling (8 by default, 80 in this profile). A wide
-wave can therefore starve a teammate that is only trying to delegate one
-child.
+host's pool is the real ceiling (8 by default, 80 in this profile). Passing that
+ceiling does not slow a run down: the pool **refuses** the start
+(`ACTIVATION_LIMIT_REACHED`), so a wave wider than the pool returns failed
+`agent()` calls. A run now reads the ceiling once and takes the smaller width,
+and the report says which of the two decided it.
 
-**3. Two ledgers, no bridge.** A workflow run's evidence, incomplete items and
-errors never reach a board card, and a card's acceptance notes never reach a
-workflow. Today the only join is a human reading both.
+**3. Two ledgers — the bridge now exists in both directions.** A settled run
+puts its unfinished work on the board as cards (`dsh_workflow_export_cards`,
+`src/card-export/`), and cards can be read back into one verified run
+(`src/card-import/`). What is still missing is a shared identity: a card knows
+which run exported it, but neither ledger reads the other's state, so "this card
+was born from a run that has since been superseded" is not something either side
+can answer.
 
 ## Measured in this revision
 
@@ -226,11 +229,16 @@ missing, not a wish.
    The 13m34s run above was read by three polls. The host already delivers
    plugin records that the progress panel consumes (`src/records.ts`); a
    settle event the model can be woken by removes the polling loop.
-5. **Reserve capacity instead of racing for it.** `maxConcurrency` is a
-   self-limit; the shared pool is the real one. A wave of 10 in a profile
-   whose pool is 8 means the workflow and a teammate's single child compete
-   for the same slots. Either read the pool size at plan time and clamp, or
-   admit the run only when the pool has room.
+5. **Reserve capacity instead of racing for it — done, and the premise was
+   wrong.** `maxConcurrency` is a self-limit over a pool that belongs to the
+   host, and that pool meters live children **per subagent tree**: two runs under
+   one root share it, two separate sessions do not. Exceeding it does not slow a
+   run down — it returns failed `agent()` calls (`ACTIVATION_LIMIT_REACHED`), so a
+   wider fan-out bought errors, not patience. A run now reads the ceiling once,
+   takes the smaller width, and the report names which of the two decided it
+   (`subagentPoolCapacity` in `src/team-engine.ts`; `limits.poolCapacity` and
+   `limits.effectiveConcurrency`). Two runs under one root still share one pool:
+   the clamp removes wasted width, it does not reserve slots.
 6. **Say when a run was cancelled by unload versus by a caller.** After a
    cancellation the two are indistinguishable in the surviving report
    (`src/run.ts:1703-1707`), so "my run died when I reloaded" and "the caller
@@ -247,30 +255,60 @@ missing, not a wish.
 
 ### P2 — paper cuts that mislead a careful reader
 
-9. **`src/resume/*` has no production caller.** The wired path is
-   `findResumableCheckpoint` → `resumeCarryover` (`src/checkpoint/wiring.ts:358-370`);
-   the standalone validator/policy tree is imported only by tests. A reader who
-   finds "resume" in the tree will over-trust it. Delete it or wire it.
-10. **A block status that cannot happen.** `BlockStatus` includes `vetoed`
-    (`src/block/types.ts:85`) and no code writes it — a veto writes a verdict
-    row and leaves the block `open` (`src/block/tools.ts:799-810`).
-11. **Documentation says three ledger files, the code writes four.**
-    `heartbeats-listen.jsonl` is a fourth writer
-    (`src/heartbeat-listen.ts:36`) beside the three the docs name.
-12. **Guardian findings never reach the report's error list**
-    (`src/guardian.ts:83-90`), so a run that needed rescuing reads as clean.
+9. **`src/resume/*` had no production caller, and is gone.** The wired path is
+   `findResumableCheckpoint` → `resumeDecision` → `resumeCarryover`
+   (`src/checkpoint/wiring.ts:567`, `:699`); the standalone validator/policy tree was
+   imported only by tests and has been deleted, with its four specs and one fixture. The
+   deletion is recorded in `docs/ARCHITECTURE.md` under "Deleted: `src/resume/`" so the
+   knowledge does not vanish with the files.
+10. **A block status that cannot happen — retired.** `BlockStatus` used to carry
+    `vetoed` (`src/block/types.ts`) while no code ever wrote it: a veto writes a
+    verdict row and leaves the block `open` (`src/block/tools.ts:799-810`). The
+    value is now retired. The type and the write path accept only `open` and
+    `accepted`; the read path still parses a legacy `vetoed` line, and such a block
+    is counted under `progress.legacy` instead of being advertised as reachable.
+11. **Ledger file count — fixed.** The docs said three files while the code writes
+    four. `heartbeats-listen.jsonl` (`src/heartbeat-listen.ts:36`) is the narrow
+    listener's own file and the intake ledger is the other three, so the correction
+    is an ownership split, not a recount. The docs and the module comments now name
+    all four and say which three are the intake's.
+12. **Guardian findings now reach the record.** They used to live only in the
+    progress journal (`src/guardian.ts:83-90`), so a run that finished only because
+    the guardian steered a stalled child read exactly like a clean one. The report
+    now carries `guardian.findings`, and `src/report-audit.ts` prints them under
+    their own section. `status`, `errors` and the default rendered text are
+    unchanged: a liveness observation is evidence, not a verdict.
 
 ## Features worth adding
 
-**A. Squad-aware roles.** `roles.worker` takes `{provider, model}` routes
-only. Let a route name a squad member, so a team that already encodes shared
-working style becomes the workflow's worker pool instead of being re-declared.
+**A. Squad-aware roles — not possible, and now refused by name.** `roles.worker`
+takes `{provider, model}` routes only, so the obvious improvement was to let a
+route name a squad member and turn a team that already encodes a shared working
+style into the workflow's worker pool. It cannot be built: a squad in this build
+is not a service. `@linxin666/dsh-agents` declares no `ctx.provide`, its host
+class is a plain class over a private ledger (`$DSH_HOME/dsh-agents/ledger.json`),
+and the only two ways out are an HTTP route and a set of `squads_*` tools — so a
+plugin cannot read the member list without reading another plugin's private file.
+What is left is honesty about the mistake: `roles.worker[0].squad` and
+`roles.worker: { squad: … }` are now refused with a message that names the key
+and lists the route keys that are accepted. If squads ever publish a service,
+this becomes one line in `resolveChain`.
 
-**B. Scheduler-triggered verified work.** `loop` and `iterate` already ride
-the host schedule (`src/loop.ts:1-26`). The missing piece is a scheduled
-entry point that starts a *verified* run rather than an unverified chat turn —
-the natural home for "every morning, check these five things and tell me what
-broke".
+**B. Scheduler-triggered verified work — partly closed, and bounded.**
+`loop` and `iterate` already ride the host schedule (`src/loop.ts:1-26`), but a
+delivery reached no plugin-side admission: the only two `state.background.admit`
++ `runWorkflow` callers are model-invoked tools (`src/index.ts:510-535`,
+`:914-928`), so a scheduled turn ran as chat unless the model chose otherwise.
+`src/schedule-verified.ts` now appends one fixed instruction to a
+`source.kind === 'schedule'` delivery telling it to run its work through
+`dsh_workflow` and answer with that run's per-criterion evidence; the switch is
+off by default because it costs several child calls per beat. What it still is
+not: a guarantee. Nothing observes the turn after the step it rewrites, so a
+model that ignores the block answers as before — the same lever-not-gate
+boundary the forced-team route states. A scheduled entry point that *starts* a
+run on its own — preempting the delivery's turn instead of instructing it —
+remains unbuilt, and `docs/ARCHITECTURE.md` ("Scheduler-triggered work") records
+why.
 
 **C. One read-only progress view.** Workflow runs live in
 `plugin:dsh-workflow/progress/*` records; board cards live in a host ledger;
@@ -302,8 +340,9 @@ template would let a block's verdict read as a card a human can finish.
   overrides to 80 (`~/.dsh/profiles/web/cordis.patch.yml:565-569`); the
   source default is 8 (`@deepseek-ai/dsh-subagent/lib/types/index.js:79-82`).
   Both are stated above where used.
-- **Whether `src/resume/*` is dead by intent or by neglect.** The absence of
-  a caller is measured; the reason is not.
+- **Whether `src/resume/*` was dead by intent or by neglect.** The absence of
+  a caller was measured; the reason was not. It has since been deleted rather than wired,
+  and the deletion is recorded in `docs/ARCHITECTURE.md`.
 
 ## 简体中文摘要
 
@@ -325,7 +364,9 @@ template would let a block's verdict read as a card a human can finish.
 是硬闸门（实测认领被依赖的任务会被直接拒），revision 严格 CAS；有真定时器。
 
 **它们会打架，三处：** ① 插件的家规在会话开关打开时明文禁止走自带团队；② 两边的
-子代理共用同一个并发池，插件的 `maxConcurrency` 只是自我限制，池子才是天花板；
+插件的 `maxConcurrency` 与宿主的子代理池各算各的——池子按子代理树计活跃子代理，满了是
+拒绝（`ACTIVATION_LIMIT_REACHED`）而不是排队，所以开得比池子宽换来的只是判断失败的子调用
+（已改为每次运行读一次上限、取较小值，并在报告里写明是谁决定的）；
 ③ 两本账，没有任何桥。
 
 **最该先做的四件事：** ① 一次没跑完的 run 能自动把未完成任务落成卡片（它已经知道

@@ -18,6 +18,7 @@ import {
   GUARDIAN_LIMITS,
   createRunGuardian,
   guardianChildBudgetMs,
+  guardianReportFindings,
   registeredRunGuardians,
   unloadRunGuardians,
 } from '../src/guardian.js'
@@ -847,5 +848,113 @@ describe('guardian unload cleanup', () => {
     expect(registeredRunGuardians(state)).toBe(1)
     guardian.finish('completed')
     expect(registeredRunGuardians(state)).toBe(0)
+  })
+})
+
+describe('guardian findings reach the report (item 12)', () => {
+  it('projects exactly the six recorded fields, bounded like the journal', () => {
+    const clock = manualClock()
+    const guardian = createRunGuardian({
+      runId: 'run-1',
+      childBudgetMs: 10_000,
+      now: clock.now,
+      schedule: () => ({}) as unknown,
+      cancelSchedule: () => {},
+    })
+    guardian.adopt({ id: 'run-1', cancel: () => {} })
+    guardian.agentStart(info('run-1'), start(1, 'worker'))
+    clock.advance(11_000)
+    const findings = guardian.check()
+    expect(findings).toHaveLength(1)
+    const projected = guardianReportFindings(findings)
+    // Same values, plain objects: the report may not acquire the guardian's
+    // internals by accident, so the projection is an explicit list of fields.
+    expect(projected).toEqual([{
+      seq: 1,
+      label: 'worker',
+      // No run-level narration in this fixture, so the whole run looked silent:
+      // the sweep reports heartbeat-loss rather than a lone timeout (B1).
+      signal: 'heartbeat-loss',
+      action: 'observe',
+      reason: findings[0]!.reason,
+      atMs: findings[0]!.atMs,
+    }])
+    expect(Object.keys(projected[0]!).sort()).toEqual(['action', 'atMs', 'label', 'reason', 'seq', 'signal'])
+    // The report copy can never outgrow the guardian's own bound.
+    const journal = Array.from({ length: GUARDIAN_LIMITS.maxFindings + 5 }, (_, index) => ({ ...findings[0]!, seq: index }))
+    expect(guardianReportFindings(journal)).toHaveLength(GUARDIAN_LIMITS.maxFindings)
+    guardian.finish('completed')
+  })
+
+  it('a rescued run carries the finding on its report, never in its errors', async () => {
+    // Through the real run path, with no waiting: the rescue channel records the
+    // finding synchronously at adopt (the log line arrives before the run is
+    // bound), so the settled report can be read the moment the run returns.
+    const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
+    const on = (name: string, fn: (...args: unknown[]) => void): (() => void) => {
+      const rows = listeners.get(name) ?? []
+      rows.push(fn)
+      listeners.set(name, rows)
+      return () => {
+        listeners.set(name, (listeners.get(name) ?? []).filter(entry => entry !== fn))
+      }
+    }
+    const emit = (name: string, ...args: unknown[]): void => {
+      for (const fn of listeners.get(name) ?? []) fn(...args)
+    }
+    const subagents = {
+      interrupt: () => {},
+      sendMessage: async () => 'inbox-1',
+    }
+    const engine = {
+      async start(request: WorkflowStartRequest): Promise<{ id: string, meta: WorkflowStartRequest['meta'], result: Promise<{ value: unknown, stopReason: string, agentsStarted: number }>, cancel: (reason?: string) => void, dispose: () => Promise<void> }> {
+        let resolve!: (value: { value: unknown, stopReason: string, agentsStarted: number }) => void
+        const result = new Promise<{ value: unknown, stopReason: string, agentsStarted: number }>(accept => { resolve = accept })
+        queueMicrotask(() => {
+          emit('workflow/agent-start', { id: 'run-report-1' }, { seq: 1, label: 'lost worker', childId: 'child-9' })
+          emit('workflow/log', { id: 'run-report-1' }, 'guardian rescue seq=1 label=lost worker guidance=continue with what you have')
+          emit('workflow/agent-end', { id: 'run-report-1' }, { seq: 1, outcome: 'completed' })
+          // No script value: this case is about what the watchdog recorded, not
+          // about a task verdict, so the report settles as a validation failure
+          // with the guardian account still attached.
+          resolve({ value: null, stopReason: 'completed', agentsStarted: 1 })
+        })
+        return {
+          id: 'run-report-1',
+          meta: request.meta,
+          result,
+          cancel: () => {},
+          dispose: async () => {},
+        }
+      },
+    }
+    const ctx = { workflowEngine: engine, logger: () => ({ warn: () => {} }), on, subagents } as never
+    const state = createActiveState()
+    const agent = { session: Session.create('sess-guardian-report' as SessionId) } as never
+    const outcome = await runWorkflow({
+      ctx,
+      config: resolveConfig({ timeoutMs: 6_000 }),
+      state,
+      logger: { warn: () => {} },
+      agent,
+      objective: 'the guardian finding reaches the report',
+      failureMode: 'report',
+    })
+    const report = outcome.report
+    expect(report.guard?.findings).toBe(1)
+    expect(report.guard?.terminated).toBe(0)
+    expect(report.guardian?.findings).toHaveLength(1)
+    const finding = report.guardian!.findings[0]!
+    expect(finding.seq).toBe(1)
+    expect(finding.label).toBe('lost worker')
+    expect(finding.signal).toBe('timeout')
+    expect(finding.action).toBe('rescue')
+    expect(finding.reason).toContain('rescued child')
+    expect(finding.atMs).toBeGreaterThan(0)
+    // The count and the rows behind it come from one read, so they agree.
+    expect(report.guard!.findings).toBe(report.guardian!.findings.length)
+    // Evidence, not a failure: the task-failure lists are untouched.
+    expect(report.errors.every(entry => !entry.message.toLowerCase().includes('guardian'))).toBe(true)
+    expect(report.incomplete.every(entry => !entry.reason.toLowerCase().includes('guardian'))).toBe(true)
   })
 })

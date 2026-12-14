@@ -208,8 +208,13 @@ function validatedRich(): WorkflowReport {
   return assertWorkflowReport(richReport(), OBJECTIVE, config)
 }
 
-/** A validated completed report: one verified task, nothing open. */
-function completedReport(): WorkflowReport {
+/**
+ * A validated completed report: one verified task, nothing open.
+ *
+ * `extra` is merged into the raw record before validation, so a case can add a
+ * host-settled field (`guard`, `guardian`) without a second copy of this fixture.
+ */
+function completedReport(extra: Record<string, unknown> = {}): WorkflowReport {
   const task = {
     id: 'a',
     title: 'Task a',
@@ -270,6 +275,7 @@ function completedReport(): WorkflowReport {
     routing: { planner: [], worker: [], verifier: [], synthesizer: [] },
     synthesis: { mode: 'deterministic', summary: 'The work is done.' },
     limits: { maxConcurrency: 2, maxRetries: config.maxRetries, maxTasks: 6, maxTotalAgents: maxTotalAgentsFor(1, config.maxRetries) },
+    ...extra,
   }, OBJECTIVE, config)
 }
 
@@ -611,5 +617,127 @@ describe('audit trail: the entry — off by default, attached at the tail on dem
     const done = completedReport()
     expect(render(done)).toBe(renderReport(done, { lang: 'zh' }))
     expect(render(done)).not.toContain('技术审计记录')
+  })
+})
+
+/**
+ * Item 12: a run that needed rescuing must not read like a run that met no
+ * trouble — and it must do so without moving one byte a reader already parses.
+ *
+ * The findings used to live only in the progress journal, so a completed run
+ * whose completion depended on a rescue produced a report indistinguishable from
+ * a clean one. The change puts them in the *record* (`report.guardian`) and in
+ * the audit trail, and touches neither `status`, nor `errors`, nor the default
+ * view (`renderReport` never reads the field).
+ */
+describe('guardian findings: evidence in the record, nothing in the answer', () => {
+  const FINDINGS = [
+    {
+      seq: 3,
+      label: '执行 3',
+      signal: 'timeout',
+      action: 'rescue',
+      reason: 'workflow guardian: rescued child "执行 3" (seq 3) with guidance: continue',
+      atMs: 1_765_000_000_000,
+    },
+    {
+      seq: 4,
+      label: 'worker 4',
+      signal: 'heartbeat-loss',
+      action: 'observe',
+      reason: 'workflow guardian: child "worker 4" (seq 4) made no progress within 60000 ms (heartbeat-loss)',
+      atMs: 1_765_000_060_000,
+    },
+  ]
+
+  /** The completed record with what the guard saw. */
+  const withFindings = (): WorkflowReport => completedReport({
+    guard: { findings: FINDINGS.length, terminated: 0 },
+    guardian: { findings: FINDINGS },
+  })
+  /**
+   * The same settlement count with the rows left off — the exact report shape this
+   * build produced before item 12, and the baseline the answer half is measured
+   * against (the count itself already had a line in the default view).
+   */
+  const countOnly = (): WorkflowReport => completedReport({ guard: { findings: FINDINGS.length, terminated: 0 } })
+
+  it('the validated record carries the rows behind the settlement count', () => {
+    const report = withFindings()
+    expect(report.guardian?.findings).toEqual(FINDINGS)
+    expect(report.guard?.findings).toBe(FINDINGS.length)
+    // A completed run stays completed: a liveness observation is evidence, not a
+    // task verdict, and the status computation never reads it.
+    expect(report.status).toBe('completed')
+  })
+
+  it('a report with no finding keeps the exact shape it had: absent, never empty', () => {
+    expect(countOnly().guardian).toBeUndefined()
+    expect(Object.keys(countOnly())).not.toContain('guardian')
+    // Neither field is required: a report from an older build carries neither.
+    expect(completedReport().guardian).toBeUndefined()
+  })
+
+  it('the default rendered text is byte-for-byte what it is without findings', () => {
+    // `renderReport` is the text `src/carryover.ts` parses back, so it may not
+    // move at all: the finding belongs to the record and the audit trail, and the
+    // answer half of every view has to stay the bytes it already is.
+    // The two records differ in exactly one thing — the findings rows — and the
+    // settlement count is identical, so any byte that moves here came from the new
+    // field. Nothing may move.
+    expect(renderReport(withFindings())).toBe(renderReport(countOnly()))
+    expect(renderReport(withFindings(), { lang: 'zh' })).toBe(renderReport(countOnly(), { lang: 'zh' }))
+    expect(renderReport(withFindings(), { auditTrail: false })).toBe(renderReport(countOnly(), { auditTrail: false }))
+    // The one line that already reported this run is the count, and it is unchanged.
+    expect(renderReport(withFindings())).toContain('Guard: 2 finding(s), no subagent was terminated;')
+  })
+
+  it('the audit tail names every finding, under its own section', () => {
+    const trail = renderReport(withFindings(), { auditTrail: true })
+    expect(trail).toContain('Guardian findings (2):')
+    expect(trail).toContain('seq 3 "执行 3" — timeout — rescue — at 1765000000000 ms')
+    expect(trail).toContain('seq 4 "worker 4" — heartbeat-loss — observe — at 1765000060000 ms')
+    // The settlement line stays the summary; these rows are the evidence behind it.
+    expect(trail).toContain('Guard settlement: 2 finding(s), 0 subagent(s) terminated')
+    // Nothing to say means no section at all, not an empty one.
+    expect(renderReport(countOnly(), { auditTrail: true })).not.toContain('Guardian findings')
+  })
+
+  it('adds no carry-over signature, task row or section header of its own', () => {
+    const text = renderReport(withFindings(), { auditTrail: true })
+    const trail = text.slice(text.indexOf('Technical audit trail'))
+    // Nothing in the trail may re-open a line the digest reads.
+    expect(trail).not.toMatch(/^DSH Workflow: /m)
+    expect(trail).not.toMatch(/^Objective:/m)
+    expect(trail).not.toMatch(/^Final answer:$/m)
+    expect(trail).not.toMatch(/^Confirmed evidence:$/m)
+    expect(trail).not.toMatch(/^Incomplete:$/m)
+    expect(trail).not.toMatch(/^Uncertainties:$/m)
+    expect(trail).not.toMatch(/^- \S+: (?:verified|failed|blocked) \(\d+ attempts?\) — /m)
+    expect(trail).not.toMatch(/^\s*incomplete(?: \([a-z]+\))?: /m)
+    // And the answer keeps exactly one of each, as it always did.
+    expect((text.match(/^DSH Workflow: COMPLETED$/gm) ?? []).length).toBe(1)
+    expect((text.match(/^Final answer:$/gm) ?? []).length).toBe(1)
+    // The digest reads the same round with and without the trail attached.
+    const plain = parseReportRound(renderReport(withFindings()))
+    const audited = parseReportRound(text)
+    expect(audited?.status).toBe(plain?.status)
+    expect(audited?.objective).toBe(plain?.objective)
+    expect(audited?.summary).toBe(plain?.summary)
+    expect(audited?.tasks).toEqual(plain?.tasks)
+  })
+
+  it('rejects findings no guardian could have produced', () => {
+    // A signal outside the two the guardian emits did not come from this plugin.
+    expect(() => completedReport({
+      guard: { findings: 1, terminated: 0 },
+      guardian: { findings: [{ ...FINDINGS[0]!, signal: 'made-up' }] },
+    })).toThrow(/guardian\.findings\[0\]\.signal/)
+    // More rows than the count they belong to is a contradiction, not a bound:
+    // the host sets the count from the very list it projects.
+    expect(() => completedReport({
+      guard: { findings: 1, terminated: 0 },
+      guardian: { findings: FINDINGS },
+    })).toThrow(/more rows than guard\.findings/)
   })
 })

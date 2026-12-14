@@ -165,33 +165,37 @@ describe('handoff contract: missing rows are rejected', () => {
   })
 })
 
-describe('handoff contract: unverifiable evidence is rejected', () => {
-  it('rejects bare prose with no check bit', () => {
-    try {
-      assertHandoffContract({
-        ...validContract(),
-        evidence: [{ path: 'somebody said it works' }],
-      })
-      expect.unreachable('bare prose evidence must fail closed')
-    } catch (error) {
-      expect(error).toBeInstanceOf(HandoffContractError)
-      expect((error as Error).message).toContain(HANDOFF_ERRORS.EVIDENCE_NOT_VERIFIABLE.zh)
-      expect((error as Error).message).toContain(HANDOFF_ERRORS.EVIDENCE_NOT_VERIFIABLE.en)
-    }
+describe('handoff contract: unverifiable evidence is marked, not dropped', () => {
+  it('keeps bare prose and marks it unverified', () => {
+    const contract = assertHandoffContract({
+      ...validContract(),
+      evidence: [{ path: 'somebody said it works' }],
+    })
+    expect(contract.evidence).toHaveLength(1)
+    const pointer = contract.evidence[0]!
+    expect(pointer.path).toBeUndefined()
+    expect(pointer.unverified).toBeDefined()
+    expect(pointer.unverified!.raw).toBe('path=somebody said it works')
+    expect(pointer.unverified!.reason.zh).toBe(HANDOFF_ERRORS.EVIDENCE_NOT_VERIFIABLE.zh)
+    expect(pointer.unverified!.reason.en).toBe(HANDOFF_ERRORS.EVIDENCE_NOT_VERIFIABLE.en)
   })
 
-  it('rejects a file path without checksum or line', () => {
-    expect(isHandoffContract({
+  it('accepts a file path without checksum or line as a pointer', () => {
+    const contract = assertHandoffContract({
       ...validContract(),
       evidence: [{ path: 'src/report.ts' }],
-    })).toBe(false)
+    })
+    expect(contract.evidence[0]!.path).toBe('src/report.ts')
+    expect(contract.evidence[0]!.unverified).toBeUndefined()
   })
 
-  it('rejects a malformed checksum', () => {
-    expect(isHandoffContract({
+  it('marks a malformed checksum unverified instead of failing the contract', () => {
+    const contract = assertHandoffContract({
       ...validContract(),
       evidence: [{ path: 'src/report.ts', checksum: 'not-hex!!' }],
-    })).toBe(false)
+    })
+    expect(contract.evidence[0]!.unverified!.reason.zh).toBe(HANDOFF_ERRORS.EVIDENCE_CHECKSUM_MALFORMED.zh)
+    expect(isHandoffContract(contract)).toBe(true)
   })
 })
 

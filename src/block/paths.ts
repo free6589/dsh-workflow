@@ -12,15 +12,21 @@
  *    directory as `store.jsonl`, because the ledger and the board describe the
  *    same work and an operator should find both in one place.
  *
- * Inside that directory the ledger is three files, each one JSON object per line:
- * `blocks.jsonl` (one line per version of an intake row) and `verdicts.jsonl`
+ * Inside that directory the intake ledger is three files, each one JSON object per
+ * line: `blocks.jsonl` (one line per version of an intake row) and `verdicts.jsonl`
  * (one line per supervisor verdict) — the two paths this module resolves — plus
  * `heartbeats.jsonl` (one line per observed heartbeat delivery), which is named,
- * resolved and read by `./brakes.ts` because the observer owns it. That third
- * file is absent from this module on purpose, not by oversight: the two ledgers
- * here are written by `./store.ts`, and the observer deliberately writes no row
- * into either. No line of any of the three is ever edited or removed — see
- * `./store.ts` and `./brakes.ts`.
+ * resolved and read by `./brakes.ts` because the observer owns it. That third file
+ * is absent from this module on purpose, not by oversight: the two paths here are
+ * written by `./store.ts`, and the observer deliberately writes no row into either.
+ * No line of any of the three is ever edited or removed — see `./store.ts` and
+ * `./brakes.ts`.
+ *
+ * The directory holds one more file, and it is not this ledger's:
+ * `heartbeats-listen.jsonl`, named, resolved and read by the narrow heartbeat
+ * listener (`src/heartbeat-listen.ts`), which records what a beat did. This module
+ * never resolves it, so "the intake ledger is three files" and "the directory holds
+ * four" are both true, and neither is a miscount.
  */
 
 import { homedir } from 'node:os'

@@ -1,8 +1,9 @@
 import type {
   AttemptFailure,
-  DeadRouteEntry, RouteTrailEntry, ExecutionResult, FailureCategory, FinalStatus, StopCause, VerificationResult, WorkflowReport } from './types.js'
+  DeadRouteEntry, RouteTrailEntry, ExecutionResult, FailureCategory, GuardianReportFinding, FinalStatus, StopCause, VerificationResult, WorkflowReport } from './types.js'
 import type { ModelRoute, ResolvedConfig, RoleName } from './types.js'
 import { HARD_LIMITS } from './config.js'
+import { GUARDIAN_LIMITS } from './guardian.js'
 import { criterionKey, TASK_LIMITS } from './input.js'
 import { REPLAN_LIMITS } from './replan.js'
 import type { ReplanDecision } from './replan.js'
@@ -202,6 +203,16 @@ const FAILURE_CATEGORIES = ['infrastructure', 'quality', 'configuration', 'cance
 /** Stop causes a report may carry (mirrors `StopCause` in `src/types.ts`). */
 const STOP_CAUSES: readonly StopCause[] = ['unloaded', 'caller', 'deadline', 'engine']
 
+/**
+ * Signals and actions a guardian finding may carry.
+ *
+ * Two values each, mirroring `GuardianSignal`/`GuardianFinding.action` in
+ * `src/guardian.ts`. A row outside either pair did not come from this plugin's
+ * guardian, the same reason every other closed union here is re-checked.
+ */
+const GUARDIAN_SIGNALS = ['timeout', 'heartbeat-loss'] as const
+const GUARDIAN_ACTIONS = ['observe', 'rescue'] as const
+
 /** Parse an optional failure category; unknown values are rejected, not coerced. */
 function failureCategory(value: unknown, path: string): FailureCategory | undefined {
   if (value === undefined || value === null) return undefined
@@ -260,6 +271,27 @@ function deadRouteTrail(value: unknown, path: string, max: number): DeadRouteEnt
       route: string(entry.route, `${path}[${index}].route`),
       class: enumeration(entry.class, FAILURE_CLASSES, `${path}[${index}].class`),
       streak,
+    }
+  })
+}
+
+/**
+ * Guardian findings: the evidence behind `guard.findings`.
+ *
+ * The guardian already bounds and redacts every field when it records a finding,
+ * so this re-checks the shape only — the list is sliced to the guardian's own
+ * journal bound as a second line of defence, like the dead-route trail.
+ */
+function guardianFindingRows(value: unknown, path: string, max: number): GuardianReportFinding[] {
+  return array(value, path).slice(0, max).map((item, index) => {
+    const entry = record(item, `${path}[${index}]`)
+    return {
+      seq: number(entry.seq, `${path}[${index}].seq`),
+      label: string(entry.label, `${path}[${index}].label`),
+      signal: enumeration(entry.signal, GUARDIAN_SIGNALS, `${path}[${index}].signal`),
+      action: enumeration(entry.action, GUARDIAN_ACTIONS, `${path}[${index}].action`),
+      reason: string(entry.reason, `${path}[${index}].reason`),
+      atMs: number(entry.atMs, `${path}[${index}].atMs`),
     }
   })
 }
@@ -511,6 +543,29 @@ export function assertWorkflowReport(value: unknown, objective: string, config: 
   }
   if (maxConcurrency !== config.maxConcurrency || maxRetries !== config.maxRetries || maxTasks !== config.maxTasks) {
     throw new Error('workflow result limits do not match the configured limits')
+  }
+  // P1-5: the shared subagent pool's ceiling and the width the script actually
+  // used. Both are optional: a host that publishes no ceiling carries neither,
+  // and so does every report written before this field existed. When they are
+  // present they must be internally coherent — a report claiming a width wider
+  // than the configured limit, or wider than the pool, is a different run's
+  // report and must not be presented as this one's.
+  const poolCapacity = limits.poolCapacity === undefined
+    ? undefined
+    : number(limits.poolCapacity, 'limits.poolCapacity')
+  if (poolCapacity !== undefined && (!Number.isSafeInteger(poolCapacity) || poolCapacity < 1)) {
+    throw new Error(`workflow result limits.poolCapacity ${poolCapacity} is not a positive integer`)
+  }
+  const effectiveConcurrency = limits.effectiveConcurrency === undefined
+    ? undefined
+    : number(limits.effectiveConcurrency, 'limits.effectiveConcurrency')
+  if (effectiveConcurrency !== undefined) {
+    const ceiling = poolCapacity === undefined ? maxConcurrency : Math.min(maxConcurrency, poolCapacity)
+    if (!Number.isSafeInteger(effectiveConcurrency) || effectiveConcurrency < 1 || effectiveConcurrency > ceiling) {
+      throw new Error(
+        `workflow result limits.effectiveConcurrency ${effectiveConcurrency} is outside the 1-${ceiling} range this configuration allows`,
+      )
+    }
   }
   // A planner-failure fallback splits the objective into contiguous segments of at
   // most taskTextChars characters. The segment count follows from the splitter, not
@@ -816,6 +871,19 @@ export function assertWorkflowReport(value: unknown, objective: string, config: 
   if (guardTerminated !== undefined && guardTerminated < 0) {
     throw new Error('workflow result guard.terminated must not be negative')
   }
+  // The findings behind that count (item 12). Optional like `guard` itself, and
+  // additive: a report that carries none keeps the exact shape it always had, so
+  // every stored report and every clean run still validates byte for byte.
+  const guardianRoot = root.guardian === undefined ? undefined : record(root.guardian, 'guardian')
+  const guardianFindings = guardianRoot === undefined
+    ? undefined
+    : guardianFindingRows(guardianRoot.findings, 'guardian.findings', GUARDIAN_LIMITS.maxFindings)
+  if (guardianFindings !== undefined && guardFindings !== undefined && guardianFindings.length > guardFindings) {
+    // More rows than the count they belong to cannot come from the host: it sets
+    // `guard.findings` from the very list it projects. (The converse is legal —
+    // the list may be bounded below the count without making the count a lie.)
+    throw new Error('workflow result guardian.findings carries more rows than guard.findings counts')
+  }
   const synthesisRoot = root.synthesis === undefined ? {} : record(root.synthesis, 'synthesis')
   const fallbackMode = config.synthesis === 'model' ? 'model' : 'deterministic'
   const synthesisMode = string(synthesisRoot.mode ?? fallbackMode, 'synthesis.mode')
@@ -854,6 +922,8 @@ export function assertWorkflowReport(value: unknown, objective: string, config: 
       maxRetries,
       maxTasks,
       maxTotalAgents: number(limits.maxTotalAgents, 'limits.maxTotalAgents'),
+      ...poolCapacity === undefined ? {} : { poolCapacity },
+      ...effectiveConcurrency === undefined ? {} : { effectiveConcurrency },
       ...timeoutMs === undefined || timeoutMs === 0 ? {} : { timeoutMs },
       ...childTimeoutMs === undefined ? {} : { childTimeoutMs },
     },
@@ -861,6 +931,9 @@ export function assertWorkflowReport(value: unknown, objective: string, config: 
     ...guardFindings === undefined || guardTerminated === undefined
       ? {}
       : { guard: { findings: guardFindings, terminated: guardTerminated } },
+    ...guardianFindings === undefined || guardianFindings.length === 0
+      ? {}
+      : { guardian: { findings: guardianFindings } },
   }
 }
 

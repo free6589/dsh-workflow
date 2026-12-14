@@ -51,6 +51,12 @@
       'field.replan.hint': 'On by default. A message sent while a run is working is answered at once and joins that run at the next wave boundary; settled work is never redone. Turn it off to give every message its own round.',
       'field.switchOnRateLimit': 'Switch model on 429',
       'field.switchOnRateLimit.hint': 'On by default: a rate-limited (429) route advances to the next model in the chain. Off: only the other failure classes advance, and a 429 keeps the route for the task retry.',
+      // Verification tier (P1-7) and the cross-run write overlap switch (P1-8): the two
+      // knobs the schema already accepts, in the same words the README table uses.
+      'field.verificationLevel': 'How strict checking is',
+      'field.verificationLevel.hint': 'Default: every criterion needs its own evidence. The other level lets one command the verifier ran and that exited 0 stand in for a criterion it could not inspect itself — one command per criterion. Neither level turns verification off.',
+      'field.warnOnCrossRunWriteOverlap': 'Warn when runs share a folder',
+      'field.warnOnCrossRunWriteOverlap.hint': 'Off by default. On, a run whose declared write paths overlap a run still in progress is named in its run view and the plugin log — nothing is blocked or queued, and a run that declares no write paths is never compared.',
       'field.loopMaxRounds': 'Rounds at most',
       'field.loopFailStreak': 'Stop after failed rounds',
       'field.loopIntervalMin': 'Minutes between rounds',
@@ -68,6 +74,9 @@
       'option.loopEnabled.on': 'On',
       'option.replan.off': 'Off',
       'option.replan.on': 'On',
+      // Two levels of evidence; the select shows these instead of the raw option ids.
+      'option.verificationLevel.evidence': 'Every criterion needs evidence',
+      'option.verificationLevel.structural': 'A passing command may stand in',
 
       'role.planner': '1 · Break it down',
       'role.worker': '2 · Do the work',
@@ -367,6 +376,12 @@
       'field.replan.hint': '默认打开。跑中发来的消息立刻得到回执，并在下个波边界并入正在跑的计划；已验证的成果不会重做。关掉后，每条消息另起一轮。',
       'field.switchOnRateLimit': '限流（429）时换模型',
       'field.switchOnRateLimit.hint': '默认打开：限流（429）时换到链上的下一个模型。关掉后只有其它失败类别换人，429 留在原路由交给任务重试。',
+      // 验证层级（P1-7）与跨运行写入重叠提醒（P1-8）：schema 早就接受的两个开关，
+      // 措辞跟 README 的配置表保持一致，不夸大后果。
+      'field.verificationLevel': '验收证据要多严',
+      'field.verificationLevel.hint': '默认：每条验收标准都要自己的证据。另一档允许用验证者自己跑过、退出码 0 的一条命令，顶替它没法亲自检视的那条标准；一条命令只顶一条。两档都不会关掉验证。',
+      'field.warnOnCrossRunWriteOverlap': '两次运行写同一处时提醒',
+      'field.warnOnCrossRunWriteOverlap.hint': '默认关闭。打开后，新运行声明的写入路径与还在跑的运行重叠时，会在运行视图和插件日志里点名说一次；不阻塞、不排队，没声明写入路径的运行不参与比对。',
       'field.loopMaxRounds': '最多跑几轮',
       'field.loopFailStreak': '连败几轮就停',
       'field.loopIntervalMin': '两轮之间隔几分钟',
@@ -384,6 +399,9 @@
       'option.loopEnabled.on': '开',
       'option.replan.off': '关',
       'option.replan.on': '开',
+      // 两档证据级别；下拉框显示这两句，不显示原始的 evidence / structural。
+      'option.verificationLevel.evidence': '每条都要证据',
+      'option.verificationLevel.structural': '可用跑过的命令顶替',
 
       'role.planner': '1 · 拆活',
       'role.worker': '2 · 干活',

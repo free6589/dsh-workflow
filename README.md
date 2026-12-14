@@ -70,7 +70,7 @@ Install the plugin — `main` follows the moving tip, the tag pins the current r
 # moving tip
 dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main
 # pinned to the current release
-dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v1.2.6
+dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v1.3.0
 ~~~
 
 Start or restart the profile:
@@ -143,9 +143,9 @@ Most users can start with defaults. To set a few basic limits in `cordis.patch.y
 `timeoutMs: 0` means the whole run has no run-level deadline. A positive value sets the deadline in milliseconds.
 
 <details>
-<summary><strong>Advanced configuration reference — all twenty-one accepted keys</strong></summary>
+<summary><strong>Advanced configuration reference — all twenty-four accepted keys</strong></summary>
 
-Configuration belongs under the `dsh-workflow` bundle row. The schema accepts exactly twenty-one keys. Unknown keys or misspellings are rejected with a suggestion. Older keys no longer used by the plugin are ignored and named in the load log and settings page.
+Configuration belongs under the `dsh-workflow` bundle row. The schema accepts exactly twenty-four keys. Unknown keys or misspellings are rejected with a suggestion. Older keys no longer used by the plugin are ignored and named in the load log and settings page.
 
 | Key | Default | Limit | Meaning |
 |---|---|---|---|
@@ -160,7 +160,9 @@ Configuration belongs under the `dsh-workflow` bundle row. The schema accepts ex
 | `timeoutMs` | `0` (unlimited) | non-negative integer | Run deadline in milliseconds. |
 | `childTimeoutMs` | See defaults below | Current schema | Accepted plugin setting. |
 | `replan` | See defaults below | Current schema | Accepted plugin setting. |
+| `warnOnCrossRunWriteOverlap` | `false` | `true` / `false` | Warn when a run's declared write paths overlap a run still in progress; nothing is blocked or queued. |
 | `switchOnRateLimit` | See defaults below | Current schema | Accepted plugin setting. |
+| `verificationLevel` | `evidence` | `evidence` / `structural` | How strictly a criterion needs evidence; `structural` lets one distinct passing command the verifier ran stand in for a narrative it could not inspect. Neither value turns verification off. |
 | `loopEnabled` | See defaults below | Current schema | Accepted plugin setting. |
 | `loopMaxRounds` | See defaults below | Current schema | Accepted plugin setting. |
 | `loopFailStreak` | See defaults below | Current schema | Accepted plugin setting. |
@@ -169,9 +171,10 @@ Configuration belongs under the `dsh-workflow` bundle row. The schema accepts ex
 | `iterateTemplate` | See defaults below | Current schema | Accepted plugin setting. |
 | `blockIntake` | See defaults below | Current schema | Accepted plugin setting. |
 | `forceTeamRouting` | See defaults below | Current schema | Accepted plugin setting. |
+| `scheduleVerifiedWork` | `false` | `true` / `false` | On a scheduler-triggered turn, append one fixed instruction telling it to run its work through the verified workflow and answer with that run's per-criterion evidence. Nothing enforces it: a model that ignores it answers as chat. |
 | `configVersion` | See defaults below | Current schema | Accepted plugin setting. |
 
-Defaults: `toolName` = `dsh_workflow`; `workflowDefault` = `off`; `taskTitleLanguage` = `follow`; `roles` = empty chains; `guardianModel` = empty; `synthesis` = `layered`; `maxConcurrency` = 10 (hard maximum 100); `maxTasks` = 10 (hard maximum 100); `timeoutMs` = 0 (unlimited); `childTimeoutMs` = 7200000 (120 min); `replan` = true; `switchOnRateLimit` = true; `loopEnabled` = false; `loopMaxRounds` = 10; `loopFailStreak` = 3; `loopIntervalMin` = 0; `iterateIntervalMin` = 0; `iterateTemplate` = built-in template; `blockIntake` = true; `forceTeamRouting` = true; `configVersion` = 2.
+Defaults: `toolName` = `dsh_workflow`; `workflowDefault` = `off`; `taskTitleLanguage` = `follow`; `roles` = empty chains; `guardianModel` = empty; `synthesis` = `layered`; `maxConcurrency` = 10 (hard maximum 100); `maxTasks` = 10 (hard maximum 100); `timeoutMs` = 0 (unlimited); `childTimeoutMs` = 7200000 (120 min); `replan` = true; `warnOnCrossRunWriteOverlap` = false; `switchOnRateLimit` = true; `verificationLevel` = evidence; `loopEnabled` = false; `loopMaxRounds` = 10; `loopFailStreak` = 3; `loopIntervalMin` = 0; `iterateIntervalMin` = 0; `iterateTemplate` = built-in template; `blockIntake` = true; `forceTeamRouting` = true; `scheduleVerifiedWork` = false; `configVersion` = 2.
 
 A role route uses `{ provider, model }` and may set `maxInFlight` (1–64). Each role can have an ordered fallback chain of up to 50 routes.
 
@@ -239,7 +242,7 @@ clone, install, build, or test this repository.
 <details>
 <summary><strong>Version history and published tags</strong></summary>
 
-The package manifest for the latest DSH Workflow release declares `1.2.6`, and the `v1.2.4` GitHub Release shows real standalone subagent task titles on the progress page's duty roster. The existing [`v0.13.73` release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) predates this rename and its uploaded asset is `dsh-grok-workflow-0.13.73.tgz`. Do not use that tag to install DSH Workflow. To follow the moving tip, install from `main` with `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main`; to pin a released version, use the `v1.2.6` tag.
+The package manifest for the latest DSH Workflow release declares `1.3.0`, and the `v1.2.4` GitHub Release shows real standalone subagent task titles on the progress page's duty roster. The existing [`v0.13.73` release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) predates this rename and its uploaded asset is `dsh-grok-workflow-0.13.73.tgz`. Do not use that tag to install DSH Workflow. To follow the moving tip, install from `main` with `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main`; to pin a released version, use the `v1.3.0` tag.
 
 Historical releases (published under the former package name): `v0.1.0`, `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.2.3`, `v0.2.4`, `v0.2.5`, `v0.2.6`, `v0.2.7`, `v0.3.0`, `v0.4.0`, `v0.5.0`, `v0.5.1`, `v0.6.0`, `v0.7.0`, `v0.8.0`, `v0.9.0`, `v0.9.1`, `v0.9.2`, `v0.9.3`, `v0.9.4`, `v0.10.0`, `v0.10.1`, `v0.10.2`, `v0.11.0`, `v0.11.1`, `v0.11.2`, `v0.11.3`, `v0.11.4`, `v0.11.5`, `v0.11.6`, `v0.11.7`, `v0.11.8`, `v0.11.9`, `v0.11.10`, `v0.11.11`, `v0.11.12`, `v0.11.13`, `v0.11.14`, `v0.11.15`, `v0.11.16`, `v0.11.17`, `v0.11.18`, `v0.11.19`, `v0.11.20`, `v0.11.21`, `v0.12.0`, `v0.12.1`, `v0.12.2`, `v0.12.3`, `v0.12.4`, `v0.12.5`, `v0.12.6`, `v0.12.7`, `v0.12.8`, `v0.12.9`, `v0.12.10`, `v0.12.11`, `v0.12.12`, `v0.12.13`, `v0.12.14`, `v0.12.15`, `v0.12.16`, `v0.12.18`, `v0.12.19`, `v0.13.0`, `v0.13.1`, `v0.13.2`, `v0.13.3`, `v0.13.4`, `v0.13.5`, `v0.13.6`, `v0.13.7`, `v0.13.8`, `v0.13.9`, `v0.13.10`, `v0.13.11`, `v0.13.12`, `v0.13.13`, `v0.13.14`, `v0.13.15`, `v0.13.16`, `v0.13.17`, `v0.13.18`, `v0.13.19`, `v0.13.20`, `v0.13.21`, `v0.13.22`, `v0.13.23`, `v0.13.24`, `v0.13.25`, `v0.13.26`, `v0.13.28`, `v0.13.29`, `v0.13.30`, `v0.13.31`, `v0.13.32`, `v0.13.33`, `v0.13.34`, `v0.13.35`, `v0.13.36`, `v0.13.37`, `v0.13.38`, `v0.13.39`, `v0.13.40`, `v0.13.41`, `v0.13.42`, `v0.13.43`, `v0.13.44`, `v0.13.45`, `v0.13.46`, `v0.13.47`, `v0.13.48`, `v0.13.49`, `v0.13.50`, `v0.13.51`, `v0.13.52`, `v0.13.53`, `v0.13.54`, `v0.13.55`, `v0.13.56`, `v0.13.57`, `v0.13.58`, `v0.13.59`, `v0.13.60`, `v0.13.61`, `v0.13.63`, `v0.13.68`, `v0.13.69`, `v0.13.70`, `v0.13.72` and `v0.13.73`.
 

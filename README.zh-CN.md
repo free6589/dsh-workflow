@@ -70,7 +70,7 @@ dsh --profile dsh-workflow-dev --from-default-profile headless --dump-config
 # 跟随最新代码
 dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main
 # 固定到当前发布版本
-dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v1.2.6
+dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v1.3.0
 ~~~
 
 启动或重启该 profile：
@@ -143,9 +143,9 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 `timeoutMs: 0` 表示整次工作流不设运行时限。设为大于 0 的数字时，单位是毫秒。
 
 <details>
-<summary><strong>高级配置参考（全部二十一个有效配置项）</strong></summary>
+<summary><strong>高级配置参考（全部二十四个有效配置项）</strong></summary>
 
-配置写在 `dsh-workflow` bundle 行下。本插件实际接受的配置键正好二十一个。未知或拼错的键会被拒绝并给出建议。已经移除的旧键会被忽略，载入日志和设置页会点名提醒。
+配置写在 `dsh-workflow` bundle 行下。本插件实际接受的配置键正好二十四个。未知或拼错的键会被拒绝并给出建议。已经移除的旧键会被忽略，载入日志和设置页会点名提醒。
 
 | 配置键 | 默认值 | 限制 | 用途 |
 |---|---|---|---|
@@ -160,7 +160,9 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 | `timeoutMs` | `0`（不限时） | 非负整数 | 整次运行的毫秒级时限。 |
 | `childTimeoutMs` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `replan` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
+| `warnOnCrossRunWriteOverlap` | `false` | `true` / `false` | 新运行的声明写入路径与仍在跑的运行重叠时，在运行视图与日志里点名告警；不阻塞、不排队。 |
 | `switchOnRateLimit` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
+| `verificationLevel` | `evidence` | `evidence` / `structural` | 验收标准要多硬的证据；`structural` 允许用验证者自己跑过、退出码 0 的一条命令顶替它无法检视的那条叙述。两档都不会关掉验证。 |
 | `loopEnabled` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `loopMaxRounds` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `loopFailStreak` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
@@ -169,9 +171,10 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 | `iterateTemplate` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `blockIntake` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 | `forceTeamRouting` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
+| `scheduleVerifiedWork` | `false` | `true` / `false` | 定时触发的一轮会在提示词尾部追加一段固定指令，要求把它要做的事当成带验证的工作流来跑，并按条给出证据。没有任何东西强制执行：模型无视它就照常作答。 |
 | `configVersion` | 见下文 | 当前配置面 | 插件实际接受的设置项。 |
 
-详细默认值：`toolName` = `dsh_workflow`；`workflowDefault` = `off`；`taskTitleLanguage` = `follow`；`roles` = 空链；`guardianModel` = 空；`synthesis` = `layered`；`maxConcurrency` = 10（硬上限 100）；`maxTasks` = 10（硬上限 100）；`timeoutMs` = 0（不限时）；`childTimeoutMs` = 7200000（120 分钟）；`replan` = true；`switchOnRateLimit` = true；`loopEnabled` = false；`loopMaxRounds` = 10；`loopFailStreak` = 3；`loopIntervalMin` = 0；`iterateIntervalMin` = 0；`iterateTemplate` = 内置模板；`blockIntake` = true；`forceTeamRouting` = true；`configVersion` = 2。
+详细默认值：`toolName` = `dsh_workflow`；`workflowDefault` = `off`；`taskTitleLanguage` = `follow`；`roles` = 空链；`guardianModel` = 空；`synthesis` = `layered`；`maxConcurrency` = 10（硬上限 100）；`maxTasks` = 10（硬上限 100）；`timeoutMs` = 0（不限时）；`childTimeoutMs` = 7200000（120 分钟）；`replan` = true；`warnOnCrossRunWriteOverlap` = false；`switchOnRateLimit` = true；`verificationLevel` = evidence；`loopEnabled` = false；`loopMaxRounds` = 10；`loopFailStreak` = 3；`loopIntervalMin` = 0；`iterateIntervalMin` = 0；`iterateTemplate` = 内置模板；`blockIntake` = true；`forceTeamRouting` = true；`scheduleVerifiedWork` = false；`configVersion` = 2。
 
 `taskTitleLanguage` 有四种模式：`follow` 跟随当前 WebUI 语言，`input` 根据本次用户输入中的中英文占比判断，`zh` 固定中文，`en` 固定英文。它只影响规划器生成的任务标题，不翻译调用者自己提供的任务标题，也不改变执行语言。
 
@@ -240,7 +243,7 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 <details>
 <summary><strong>版本信息与已发布标签</strong></summary>
 
-最新 DSH Workflow 版本的 package.json 已声明版本 `1.2.6`，`v1.2.4` GitHub Release 让没跑工作流会话的值班表显示真任务标题。已有的 [`v0.13.73` Release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) 发布于本次改名前，上传的安装包仍叫 `dsh-grok-workflow-0.13.73.tgz`。不要用这个标签安装 DSH Workflow。想跟最新代码，用 `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main` 从 `main` 安装；需要固定版本时使用已发布的 `v1.2.6` 标签。
+最新 DSH Workflow 版本的 package.json 已声明版本 `1.3.0`，`v1.2.4` GitHub Release 让没跑工作流会话的值班表显示真任务标题。已有的 [`v0.13.73` Release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) 发布于本次改名前，上传的安装包仍叫 `dsh-grok-workflow-0.13.73.tgz`。不要用这个标签安装 DSH Workflow。想跟最新代码，用 `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main` 从 `main` 安装；需要固定版本时使用已发布的 `v1.3.0` 标签。
 
 历史发布版本（当时使用旧包名）：`v0.1.0`、`v0.2.0`、`v0.2.1`、`v0.2.2`、`v0.2.3`、`v0.2.4`、`v0.2.5`、`v0.2.6`、`v0.2.7`、`v0.3.0`、`v0.4.0`、`v0.5.0`、`v0.5.1`、`v0.6.0`、`v0.7.0`、`v0.8.0`、`v0.9.0`、`v0.9.1`、`v0.9.2`、`v0.9.3`、`v0.9.4`、`v0.10.0`、`v0.10.1`、`v0.10.2`、`v0.11.0`、`v0.11.1`、`v0.11.2`、`v0.11.3`、`v0.11.4`、`v0.11.5`、`v0.11.6`、`v0.11.7`、`v0.11.8`、`v0.11.9`、`v0.11.10`、`v0.11.11`、`v0.11.12`、`v0.11.13`、`v0.11.14`、`v0.11.15`、`v0.11.16`、`v0.11.17`、`v0.11.18`、`v0.11.19`、`v0.11.20`、`v0.11.21`、`v0.12.0`、`v0.12.1`、`v0.12.2`、`v0.12.3`、`v0.12.4`、`v0.12.5`、`v0.12.6`、`v0.12.7`、`v0.12.8`、`v0.12.9`、`v0.12.10`、`v0.12.11`、`v0.12.12`、`v0.12.13`、`v0.12.14`、`v0.12.15`、`v0.12.16`、`v0.12.18`、`v0.12.19`、`v0.13.0`、`v0.13.1`、`v0.13.2`、`v0.13.3`、`v0.13.4`、`v0.13.5`、`v0.13.6`、`v0.13.7`、`v0.13.8`、`v0.13.9`、`v0.13.10`、`v0.13.11`、`v0.13.12`、`v0.13.13`、`v0.13.14`、`v0.13.15`、`v0.13.16`、`v0.13.17`、`v0.13.18`、`v0.13.19`、`v0.13.20`、`v0.13.21`、`v0.13.22`、`v0.13.23`、`v0.13.24`、`v0.13.25`、`v0.13.26`、`v0.13.28`、`v0.13.29`、`v0.13.30`、`v0.13.31`、`v0.13.32`、`v0.13.33`、`v0.13.34`、`v0.13.35`、`v0.13.36`、`v0.13.37`、`v0.13.38`、`v0.13.39`、`v0.13.40`、`v0.13.41`、`v0.13.42`、`v0.13.43`、`v0.13.44`、`v0.13.45`、`v0.13.46`、`v0.13.47`、`v0.13.48`、`v0.13.49`、`v0.13.50`、`v0.13.51`、`v0.13.52`、`v0.13.53`、`v0.13.54`、`v0.13.55`、`v0.13.56`、`v0.13.57`、`v0.13.58`、`v0.13.59`、`v0.13.60`、`v0.13.61`、`v0.13.63`、`v0.13.68`、`v0.13.69`、`v0.13.70`、`v0.13.72`、`v0.13.73`。未固定版本的命令跟随 `main`。GitHub 上的 `v0.2.0-rc.1` 不是正式发布版本，因为它早于发布流程，包内仍声明 `0.1.0`。`v0.13.27` 因测试门禁失败而没有发布，同一改动随 `v0.13.28` 发布。`v0.11.14` 因提交中的 `lib/` 与 `src/` 构建不一致而没有发布；需要回到这段历史时使用 `v0.11.15`。
 

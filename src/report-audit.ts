@@ -251,6 +251,12 @@ export function renderAuditTrail(report: WorkflowReport, lang: ReportLang = 'en'
     `maxTotalAgents=${report.limits.maxTotalAgents}`,
   ]
   if (report.limits.timeoutMs !== undefined) limits.push(`deadline=${report.limits.timeoutMs} ms`)
+  // P1-5: the host's shared subagent pool is the ceiling maxConcurrency has to
+  // fit under; say which one was in force, and the width it left the run when it
+  // bound. A run that was narrowed by the pool must not read like a run that
+  // simply chose to be narrower.
+  if (report.limits.poolCapacity !== undefined) limits.push(`pool=${report.limits.poolCapacity}`)
+  if (report.limits.effectiveConcurrency !== undefined) limits.push(`effective=${report.limits.effectiveConcurrency}`)
   if (report.limits.childTimeoutMs !== undefined) limits.push(`child budget=${report.limits.childTimeoutMs} ms`)
   out.push(copy.audit.limits(limits.join('; ')))
   out.push(copy.audit.chains(ROLES.map(role => `${role}=${report.routing[role].length === 0 ? copy.inherit : report.routing[role].join(' → ')}`).join('; ')))
@@ -267,6 +273,23 @@ export function renderAuditTrail(report: WorkflowReport, lang: ReportLang = 'en'
   if (report.stop !== undefined) out.push(copy.audit.stopCause(copy.stopCauseWord(report.stop.cause)))
   if (report.guard !== undefined) {
     out.push(copy.audit.guardSettlement(report.guard.findings, report.guard.terminated))
+  }
+  // The findings behind that count (item 12). The settlement line says how many;
+  // these rows say what each one was — which child, which liveness signal, what
+  // the guardian did about it — so a run that only finished because it was rescued
+  // no longer reads like a run that met no trouble. Two shapes are avoided on
+  // purpose: no `- id: status (N attempts) — title` row and no carry-over section
+  // header, so nothing above can be re-parsed out of these rows.
+  if (report.guardian !== undefined && report.guardian.findings.length > 0) {
+    section(out, '', copy.audit.guardianFindings, report.guardian.findings.map(finding =>
+      copy.audit.guardianFindingRow(
+        finding.seq,
+        clip(finding.label, 200),
+        finding.signal,
+        finding.action,
+        finding.atMs,
+        clip(finding.reason),
+      )), copy)
   }
   if (report.tasks.length > 0) {
     out.push(copy.audit.tasks(report.tasks.length))

@@ -242,9 +242,15 @@ export declare const RESUME_DECISION_WIRING: {
  *
  * Scope: this reads a *run* checkpoint (`dsh-workflow.checkpoint/v1`, written by
  * this module) and answers "should a host re-drive this run?". It is not the
- * restore policy in `src/resume/policy.ts`, which consumes a
- * `dsh-workflow.resume-checkpoint` and decides task by task what may be retained
- * verbatim; the two answer different questions over different artifacts.
+ * task-by-task restore policy that `src/resume/` once held over a separate
+ * document. That tree had no production caller and has been deleted; this
+ * run checkpoint is the only artifact a "resume" here reads.
+ *
+ * A run the caller stopped is not re-driven. `run.cause` records how a run ended
+ * early, and `cancelled` is the one value that means a person chose to stop it;
+ * `unloaded` and `timeout` are accidents of the environment, where a later attempt
+ * can legitimately succeed. A checkpoint that carries no cause keeps the older
+ * answer (re-drive), because a missing field is not evidence of a deliberate stop.
  *
  * Wiring state: `runWorkflow` in `src/run.ts` calls
  * {@link findResumableCheckpoint} at startup and carries a `resume` decision's
