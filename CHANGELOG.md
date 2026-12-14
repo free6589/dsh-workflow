@@ -7,6 +7,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.21] - 2026-12-14
+
+### Fixed / 修复
+
+- **`(s)` 这种「括号凑语法」的写法，从给人看的句子里清掉了 / The `(s)` hedge leaves the sentences the operator reads** — 报告第一行 `1 task(s)`、报告最后一行 `1 finding(s)`、审计记录 `1 subagent(s) terminated`、`/workflow status` 的守卫行、交接摘要里的 `+1 more item(s)` 与 `[1 earlier round(s) omitted]`，以及卸载通知里 `1 subagent call(s) in flight (1 were still open)`（动词也跟着复数走）。现在由 `countOf()` 统一处理单复数；中文没有单复数，原文不变。 / Every count that can be one now reads as one, through `src/plural.ts`. One site keeps the hedge on purpose: `src/replan.ts`'s `task(s)` lives inside the guest source string emitted into the workflow script, where a host import would throw.
+
 ## [1.3.20] - 2026-12-14
 
 ### Fixed / 修复
