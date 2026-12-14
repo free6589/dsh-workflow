@@ -1156,6 +1156,47 @@ function scriptedFetch(script: Array<{ status?: number, body?: unknown, throws?:
 }
 
 describe('client settings page: reading, failure and retry', () => {
+
+    it('names the read-only Host instead of leaving every control dead', () => {
+      // The Host published a document it refuses to write: every field and both buttons are
+      // disabled, and before this note the page explained nothing at all.
+      const snapshot = {
+        status: 'ready',
+        view: { writable: false, namespaces: [{ ns: 'dsh-workflow', revision: 1, value: { roles: {} } }] },
+        error: null,
+      }
+      const { component, props } = mounted(faceFor(snapshot, { load: async () => undefined }))
+      const tree = renderPage(component, props).run()
+      const note = walk(tree).find(element => element.props['data-settings-unusable'] === true)
+      expect(note, 'the read-only note').toBeDefined()
+      expect(texts(note!).join('')).toBe(zhDict['status.readOnly'])
+      // Still a sentence about a state, not an error: nothing failed.
+      expect(note!.props['role']).toBe('status')
+      expect(walk(tree).find(element => element.props['data-action'] === 'save')!.props['disabled']).toBe(true)
+    })
+
+    it('offers the overrun write the banner promises, so a stored overrun can be cured', () => {
+      // The banner says "save {cap} or lower here and this notice goes away", but the draft
+      // already shows the clamped value: `ops` was empty, Save was disabled, and a document
+      // stored above the cap could never be normalised from this page.
+      // The document as the Host publishes it: `value` already clamped to 100, `user` still
+      // holding the 500 that was saved. That pair is the one the banner is about — and the
+      // one where there is nothing left to type.
+      const value = { roles: {}, maxConcurrency: 100 }
+      const user = { roles: {}, maxConcurrency: 500 }
+      const snapshot = {
+        status: 'ready',
+        view: { writable: true, namespaces: [{ ns: 'dsh-workflow', revision: 2, value, user }] },
+        error: null,
+      }
+      const { component, props } = mounted(faceFor(snapshot, { load: async () => undefined }))
+      const tree = renderPage(component, props).run()
+      expect(walk(tree).find(element => element.props['data-warn'] === 'limits'), 'the banner').toBeDefined()
+      const save = walk(tree).find(element => element.props['data-action'] === 'save')
+      expect(texts(walk(tree).find(element => element.props['data-gw-live'] === true)!).join('')).toBe('')
+      expect(save!.props['disabled'], 'Save must be pressable').toBe(false)
+    })
+
   /** The seat the framework installs for namespace `dsh-workflow`, in Chinese. */
   const seatZh = (key: string, params?: Record<string, unknown>) => translate('zh', key, params)
   const zhDict = bundle.DSH_WORKFLOW_DICT['zh']!
