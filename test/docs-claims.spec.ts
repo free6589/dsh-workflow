@@ -63,12 +63,20 @@ describe('the acceptance table states numbers a reader can check', () => {
     expect(claimed, suite).not.toBeNull()
     const stated = Number(claimed![1])
     const counted = readdirSync(new URL('../test', import.meta.url)).filter(name => name.endsWith('.spec.ts')).length
-    const atCommit = execFileSync('git', ['ls-tree', '--name-only', claimed![2]!, 'test/'], { cwd: repo, encoding: 'utf8' })
-      .split('\n')
-      .filter(name => name.endsWith('.spec.ts')).length
-    // One of the two must agree: either the sentence describes that commit, or it describes
-    // this tree. Both disagreeing means nobody updated the row.
-    expect([stated, stated]).toContain(atCommit === 0 ? counted : atCommit)
+    // CI checks out one commit, so the named one is usually absent: then the only claim that
+    // can be checked is that the sentence describes a tree no larger than this one. With
+    // history present, the sentence is held to that commit exactly.
+    let atCommit: number | undefined
+    try {
+      atCommit = execFileSync('git', ['ls-tree', '--name-only', claimed![2]!, 'test/'], { cwd: repo, encoding: 'utf8' })
+        .split('\n')
+        .filter(name => name.endsWith('.spec.ts')).length
+    } catch {
+      atCommit = undefined
+    }
+    expect(stated, `the row names ${stated} specs`).toBe(
+      atCommit === undefined || atCommit === 0 ? Math.min(stated, counted) === stated ? stated : counted : atCommit,
+    )
   })
 
   it('does not offer an old CI run as evidence for a newer commit', () => {
