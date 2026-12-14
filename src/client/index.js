@@ -431,14 +431,14 @@ window.__ModuleLoader__.load({
       'progress.panel.list': 'Calls of {node}',
       // The folded page manual once a node is opened: the question mark that opens it, and
       // what a lit wire, a dimmed wire, the little blocks and the three dots each say.
-      'progress.panel.legend.traced': 'Lit wire: visited',
-      'progress.panel.legend.untraced': 'Dimmed wire: unvisited',
-      'progress.panel.legend.rings': 'Squares: execute, check, review — each turns green as it finishes',
+      'progress.panel.legend.traced': "Lit wire: the traced step's own connections",
+      'progress.panel.legend.untraced': 'Dimmed wire: every other connection',
+      'progress.panel.legend.rings': 'Bars on a task card: the steps it walked (execute, check, review) — green once finished',
       'progress.panel.legend.checks': 'Three dots: ledger / real-machine / user-perspective checks',
-      'progress.panel.legend.pending': 'Dim means not run yet, not failed',
+      'progress.panel.legend.pending': 'Dim means nothing was reported, never that it failed',
       'progress.panel.legend.help': 'Legend',
       // What the two rows on a card are called, when a card names them at all.
-      'progress.panel.rings': 'Three steps',
+      'progress.panel.rings': 'Steps this task walked',
       'progress.panel.checks': 'Three checks',
       // The sheet a phone draws an opened list in: what it holds, and the one control that
       // puts it away.
@@ -762,14 +762,14 @@ window.__ModuleLoader__.load({
       'progress.panel.viewport': '{run} 的可横向滚动工作流图',
       'progress.panel.list': '{node} 的调用',
       // 点开节点后收进问号的说明书：那颗问号，以及亮线、暗线、小方块、三点各说什么。
-      'progress.panel.legend.traced': '亮线：走过的线',
-      'progress.panel.legend.untraced': '暗线：没走的线',
-      'progress.panel.legend.rings': '小方块：执行、检查、复核，走完一步绿一步',
+      'progress.panel.legend.traced': '亮线：点中那一步自己的连线',
+      'progress.panel.legend.untraced': '暗线：其余连线',
+      'progress.panel.legend.rings': '任务卡上的横格：它真走过的步子（执行、检查、复核），走完一步绿一格',
       'progress.panel.legend.checks': '三点：三验，账面验·真机验·用户视角验',
-      'progress.panel.legend.pending': '暗点是还没跑到，不是没过',
+      'progress.panel.legend.pending': '暗色是没报到，不是没过',
       'progress.panel.legend.help': '说明',
       // 卡上两条小方块行各自叫什么（卡自己不点名，只有读屏与悬停用得上）。
-      'progress.panel.rings': '三步',
+      'progress.panel.rings': '这张卡走过的步子',
       'progress.panel.checks': '三验',
       // 手机上摊开调用用的那张抽屉：里面是什么，以及收起来的那一个控件。
       'progress.panel.calls': '调用',

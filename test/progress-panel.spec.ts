@@ -1965,18 +1965,22 @@ describe('a narrow screen draws the opened calls under the figure', () => {
 
 describe('the page manual: one question mark, five standing words, in both languages', () => {
   it('says what a lit wire means', () => {
-    expect(zh('progress.panel.legend.traced')).toBe('亮线：走过的线')
-    expect(en('progress.panel.legend.traced')).toBe('Lit wire: visited')
+    // A lit wire is the traced step's own connection; "visited" claimed a history the mark
+    // does not describe (an edge between two walked steps is dimmed too).
+    expect(zh('progress.panel.legend.traced')).toBe('亮线：点中那一步自己的连线')
+    expect(en('progress.panel.legend.traced')).toBe("Lit wire: the traced step's own connections")
   })
 
   it('says what a dimmed wire means', () => {
-    expect(zh('progress.panel.legend.untraced')).toBe('暗线：没走的线')
-    expect(en('progress.panel.legend.untraced')).toBe('Dimmed wire: unvisited')
+    expect(zh('progress.panel.legend.untraced')).toBe('暗线：其余连线')
+    expect(en('progress.panel.legend.untraced')).toBe('Dimmed wire: every other connection')
   })
 
-  it('says the little blocks are the task’s three steps', () => {
-    expect(zh('progress.panel.legend.rings')).toBe('小方块：执行、检查、复核，走完一步绿一步')
-    expect(en('progress.panel.legend.rings')).toBe('Squares: execute, check, review — each turns green as it finishes')
+  it('says the bars are the steps a task actually walked', () => {
+    // They are bars, not squares, and a card carries only the legs it walked — a one-call
+    // task draws one bar, which a promise of three did not explain.
+    expect(zh('progress.panel.legend.rings')).toBe('任务卡上的横格：它真走过的步子（执行、检查、复核），走完一步绿一格')
+    expect(en('progress.panel.legend.rings')).toBe('Bars on a task card: the steps it walked (execute, check, review) — green once finished')
   })
 
   it('says the three dots are the three acceptance frames', () => {
@@ -1984,9 +1988,11 @@ describe('the page manual: one question mark, five standing words, in both langu
     expect(en('progress.panel.legend.checks')).toBe('Three dots: ledger / real-machine / user-perspective checks')
   })
 
-  it('says a dimmed dot only means not run yet, never failed', () => {
-    expect(zh('progress.panel.legend.pending')).toBe('暗点是还没跑到，不是没过')
-    expect(en('progress.panel.legend.pending')).toBe('Dim means not run yet, not failed')
+  it('says a dimmed dot means nothing was reported, never that it failed', () => {
+    // "Not run yet" was half of it: in a run that ended, the mark stays dark because the
+    // record never came, and nothing is coming.
+    expect(zh('progress.panel.legend.pending')).toBe('暗色是没报到，不是没过')
+    expect(en('progress.panel.legend.pending')).toBe('Dim means nothing was reported, never that it failed')
   })
 
   it('gives the dimmed legend dot a fallback, so a dead idle token still draws a ring', () => {
@@ -2015,17 +2021,17 @@ describe('the page manual: one question mark, five standing words, in both langu
     const closed = pageOf(runningRun())
     expect(hooksOf(closed, 'data-gw-progress-legend')).toHaveLength(0)
     for (const text of pageTexts(closed)) {
-      expect(text).not.toContain('走过的线')
-      expect(text).not.toContain('没走的线')
+      expect(text).not.toContain('点中那一步自己的连线')
+      expect(text).not.toContain('其余连线')
     }
     const opened = clickNode(mount(runningRun()), 't1')
     const legend = hookOf(opened, 'data-gw-progress-legend')
     const copy = textOf(legend)
-    expect(copy).toContain('亮线：走过的线')
-    expect(copy).toContain('暗线：没走的线')
-    expect(copy).toContain('小方块：执行、检查、复核，走完一步绿一步')
+    expect(copy).toContain('亮线：点中那一步自己的连线')
+    expect(copy).toContain('暗线：其余连线')
+    expect(copy).toContain('任务卡上的横格：它真走过的步子（执行、检查、复核），走完一步绿一格')
     expect(copy).toContain('三点：三验，账面验·真机验·用户视角验')
-    expect(copy).toContain('暗点是还没跑到，不是没过')
+    expect(copy).toContain('暗色是没报到，不是没过')
   })
 })
 
