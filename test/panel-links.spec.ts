@@ -428,8 +428,10 @@ describe('chat task list: wording and disclosure', () => {
   it('summarises a phase the way the stock panel does', () => {
     const completed = [{ status: 'completed' }, { status: 'completed' }]
     expect(panel.phaseSummary(completed, zh)).toBe('已完成 2')
+    // A mixing phase used to name only its running member, so a phase of two read
+    // "运行中 1" beside its own "2 个成员" chip and the finished member vanished.
     const mixed = [{ status: 'completed' }, { status: 'running' }]
-    expect(panel.phaseSummary(mixed, zh)).toBe('运行中 1')
+    expect(panel.phaseSummary(mixed, zh)).toBe('已完成 1 · 运行中 1')
     const interrupted = [{ status: 'completed' }, { status: 'interrupted' }]
     expect(panel.phaseSummary(interrupted, zh)).toBe('已完成 1 · 已中断 1')
   })
@@ -643,7 +645,10 @@ describe('chat task list: the node producer folds this plugin\'s records', () =>
     const data = node!['data'] as Record<string, unknown>
     const members = (data['phases'] as Array<{ members: Array<{ seq: number, status: string }> }>).flatMap(phase => phase.members)
     expect(members).toEqual([
-      expect.objectContaining({ seq: 1, status: 'running' }),
+      // This row never reported an end, and the run is over. `running` was the old answer,
+      // which described a finished run as still working; `error` says nothing about this
+      // member in particular, so the honest word is `unknown`.
+      expect.objectContaining({ seq: 1, status: 'unknown' }),
       expect.objectContaining({ seq: 2, status: 'failed' }),
     ])
     // `error` is the engine's word; the panel says `failed` (the stock mapping).
@@ -911,5 +916,59 @@ describe('chat task list: the shell hands the panel its producer', () => {
     } finally {
       harness.restore()
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A run that is over must not describe itself as still working.
+// ---------------------------------------------------------------------------
+
+describe('the run block words a finished run as finished', () => {
+  const member = (seq: number, label: string, status: string) => ({ seq, label, childId: `child-${seq}`, status })
+
+  it('reads an end record without a reason as an end, not as "still running"', () => {
+    // The fold recorded only `stopReason`, so an end record that carried none was the same
+    // value as "no end record yet": that run kept saying 运行中.
+    const data = panel.projectRun({ name: 'r', ended: true, members: [{ seq: 1, label: 'a', childId: 'c1' }] }, undefined) as {
+      status: string
+      phases: Array<{ members: Array<{ status: string }> }>
+    }
+    expect(data.status).toBe('interrupted')
+    expect(data.phases[0]!.members[0]!.status).toBe('interrupted')
+  })
+
+  it('never leaves a member running inside a run that ended', () => {
+    // A cancelled run took its children with it, so that word is true of the member too.
+    type Projected = { status: string, phases: Array<{ members: Array<{ status: string }> }> }
+    const one = (extra: Record<string, unknown>) => panel.projectRun({ name: 'r', ended: true, members: [{ seq: 1, label: 'a', childId: 'c1' }], ...extra }, undefined) as Projected
+    expect(one({ stopReason: 'cancelled' }).phases[0]!.members[0]!.status).toBe('cancelled')
+    // "completed" says nothing about a member this record never saw settle.
+    expect(one({ stopReason: 'completed' }).phases[0]!.members[0]!.status).toBe('unknown')
+    // And a run still in flight keeps the honest word.
+    const live = panel.projectRun({ name: 'r', members: [{ seq: 1, label: 'a', childId: 'c1' }] }, undefined) as { status: string, phases: Array<{ members: Array<{ status: string }> }> }
+    expect(live.status).toBe('running')
+    expect(live.phases[0]!.members[0]!.status).toBe('running')
+  })
+
+  it('names the finished members of a phase that also has one running', () => {
+    // The phase header dropped its finished members whenever any member was still active,
+    // so a phase of three read "Running 1" beside its own "3 members" chip.
+    const data = panel.projectRun({
+      name: 'r',
+      members: [
+        { seq: 1, label: 'a', childId: 'c1' },
+        { seq: 2, label: 'b', childId: 'c2' },
+        { seq: 3, label: 'c', childId: 'c3' },
+      ],
+    }, undefined)
+    const done = {
+      ...data,
+      phases: [{ key: 'p', phase: null, members: [member(1, 'a', 'completed'), member(2, 'b', 'completed'), member(3, 'c', 'running')] }],
+    }
+    const phase = done.phases[0]!
+    expect(panel.phaseSummary(phase.members, zh)).toBe('已完成 2 · 运行中 1')
+    const rendered = render(done)
+    const summary = walk(rendered.element).find(node => node.props['data-phase-status-text'] !== undefined)
+    expect(summary?.children?.[0]).toBe('已完成 2 · 运行中 1')
   })
 })

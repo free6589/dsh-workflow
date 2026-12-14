@@ -2764,7 +2764,10 @@ window.__ModuleLoader__.load({
       const count = (status) => counts.get(status) ?? 0
       const active = ['running', 'failed', 'cancelled', 'interrupted', PANEL_UNKNOWN_STATUS].filter((status) => count(status) > 0)
       if (active.length === 0) return t('statusCount.completed', { count: count('completed') })
-      const ordered = active.includes('interrupted') && count('completed') > 0 ? ['completed', ...active] : active
+      // Finished members lead whenever there are any. Dropping them left a phase of three
+      // reading "Running 1" next to its own "3 members" chip, with two finished members
+      // simply missing from the line.
+      const ordered = count('completed') > 0 ? ['completed', ...active] : active
       return ordered.map((status) => t(`statusCount.${status}`, { count: count(status) })).join(' · ')
     }
 
@@ -3037,7 +3040,22 @@ window.__ModuleLoader__.load({
      * @returns the payload shape the panel takes.
      */
     function panelProjectRun(state, location) {
-      const interrupted = state.stopReason === undefined && panelTurnAbandoned(location)
+      const abandoned = state.stopReason === undefined && panelTurnAbandoned(location)
+      // A run is over when its end record arrived or the turn was given up on. Until one
+      // of those, members without an outcome are genuinely still working.
+      const ended = state.ended === true || abandoned
+      const runStatus = !ended
+        ? 'running'
+        : abandoned || state.stopReason === undefined
+          ? 'interrupted'
+          : panelStatusFromStopReason(state.stopReason)
+      // What a member that never reported its own end becomes once the run is over: a run
+      // that was cancelled took its children with it, so that word is true of the member
+      // too. Every other terminal reason says nothing about a member this record never saw
+      // settle, and `unknown` is the word for that.
+      const unfinishedMember = runStatus === 'cancelled' || runStatus === 'interrupted'
+        ? runStatus
+        : PANEL_UNKNOWN_STATUS
       const phases = new Map()
       for (const member of state.members) {
         const phase = member.phase === undefined ? null : member.phase
@@ -3052,15 +3070,13 @@ window.__ModuleLoader__.load({
           label: member.label,
           childId: member.childId,
           status: member.outcome === undefined
-            ? (interrupted ? 'interrupted' : 'running')
+            ? (ended ? unfinishedMember : 'running')
             : panelStatusFromOutcome(member.outcome),
         })
       }
       return {
         name: state.name,
-        status: state.stopReason === undefined
-          ? (interrupted ? 'interrupted' : 'running')
-          : panelStatusFromStopReason(state.stopReason),
+        status: runStatus,
         phases: [...phases.values()],
       }
     }
@@ -3108,7 +3124,10 @@ window.__ModuleLoader__.load({
             members: state.members.map((member) => (member.seq === data.seq ? { ...member, outcome: data.outcome } : member)),
           }
         }
-        if (type === PANEL_RUN_END_EVENT) return { ...state, stopReason: data.stopReason }
+        // `ended` is recorded apart from `stopReason` because an end record may carry
+        // no reason: without it, "no end record yet" and "ended for no stated reason"
+        // were the same value, so that run still read as running.
+        if (type === PANEL_RUN_END_EVENT) return { ...state, ended: true, stopReason: data.stopReason }
         return state
       },
       buildViewNode: (context) => {
