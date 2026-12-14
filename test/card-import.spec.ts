@@ -370,3 +370,61 @@ describe('a prompt that only mentions the words', () => {
     }
   })
 })
+
+describe('filters on a named list', () => {
+  const card = (id: string, status: string, tags: { name: string }[] = []): Record<string, unknown> => ({
+    id, title: 'Card ' + id, description: 'Do ' + id, prompt: 'p', status, tags,
+  })
+  const board = { tasks: [card('a', 'todo', [{ name: 'x' }]), card('b', 'todo', [{ name: 'y' }])] }
+
+  it('honours a tag asked for by name instead of quietly running the card anyway', () => {
+    const selection = selectCards(board, { cardIds: ['a'], tag: 'y' })
+    expect(selection.cards).toHaveLength(0)
+    expect(selection.skipped[0]?.why).toContain('it does not carry the tag y')
+  })
+
+  it('honours an id prefix the same way', () => {
+    const selection = selectCards(board, { cardIds: ['a'], idPrefix: 'b' })
+    expect(selection.cards).toHaveLength(0)
+    expect(selection.skipped[0]?.why).toContain('its id does not start with b')
+  })
+
+  it('takes a matching card that is named and passes the filters', () => {
+    const selection = selectCards(board, { cardIds: ['a'], tag: 'x', idPrefix: 'a' })
+    expect(selection.cards.map(entry => entry.id)).toEqual(['a'])
+  })
+
+  it('names a value that is not a usable id instead of calling it empty', () => {
+    const selection = selectCards(board, { cardIds: ['a', 5] as never })
+    expect(selection.cards.map(entry => entry.id)).toEqual(['a'])
+    expect(selection.skipped[0]?.why).toContain('it is 5')
+  })
+})
+
+describe('an objective that is only a field label', () => {
+  const criteria = '\n\nEvery item below must be satisfied with evidence of its own:\n- c1\n\nWrite only these paths: src/'
+  const card = (description: string, prompt: string): BoardCard => ({
+    id: 'c1', title: 'T', status: 'todo', description, prompt, freeze: { goal: 'g', progress: 'p', next: '- c1' },
+  })
+
+  it('refuses to take "Expected output:" as the objective', () => {
+    const plan = planCardRun([card('Why it is back: 没达标', 'Expected output: e' + criteria)])
+    expect(plan.cards).toHaveLength(0)
+    expect(plan.skipped[0]?.why).toContain('no objective')
+  })
+
+  it('refuses to take the criteria header as the objective', () => {
+    const plan = planCardRun([card('', 'Expected output: e\n\nEvery item below must be satisfied with evidence of its own:\n- c1')])
+    expect(plan.cards).toHaveLength(0)
+  })
+
+  it('refuses to take its own provenance block as the objective', () => {
+    const plan = planCardRun([card('From task-board card c1 (status todo).\nCard title: T\nWhy the card is back: y', 'Objective: the real one' + criteria)])
+    expect(plan.cards[0]?.task.objective).toBe('the real one')
+  })
+
+  it('still reads a plain description as the objective', () => {
+    const plan = planCardRun([card('把四个文件读出来', 'Objective: 把四个文件读出来' + criteria)])
+    expect(plan.cards[0]?.task.objective).toBe('把四个文件读出来')
+  })
+})
