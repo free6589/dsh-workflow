@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.4] - 2026-12-14
+
+### Fixed / 修复
+
+- **指定了卡号时，`tag` 和 `id_prefix` 不再被忽略 / The filters are honoured on a named list** — 工具描述写着「只有带这个标签的卡才会被考虑」，但调用方同时给了 `card_ids` 时这两个过滤条件被跳过：实测 `card_ids: ['a']` 加 `tag: 'y'`，卡 a 带的是 x 不是 y，照样被接了。现在两条路用同一套判断，被排除的卡会写明原因。 / The tool description promises that only cards carrying the tag are considered, but with `card_ids` given, both filters were skipped: `card_ids: ['a']` plus `tag: 'y'` took card `a` even though it carries `x`. Both branches now judge the same way, and an excluded card is skipped with its reason.
+- **不是字符串的卡号不再被说成「空的」/ An unusable id is named, not called empty** — `['a', 5]` 过去会得到一条「the id is empty」且卡号为空白的跳过记录；5 不是空的，是类型不对。现在写明「it is 5」。 / `['a', 5]` used to produce a skip row reading "the id is empty" with a blank card id. 5 is not empty, it is the wrong type; the row names it now.
+- **目标不会再从「字段标签」里凑出来 / An objective is never invented from a field label** — 卡片描述里没有目标时，读取会退到提示词第一段，而第一段可能是别的东西：实测有卡被赋予 `Expected output: e`、`Every item below must be satisfied…`、`Write only these paths: src/`，甚至是本插件自己写的来源说明块。这和「凭空造验收标准」是同一类错误——任务会被按一句没人给它写过的话来验收。现在以字段标签开头（含导出器自己的尾句、导入侧来源块、项目符号、验收标题）的段落一律不当目标；实在没有就按名字跳过。 / With no objective in the description, the reader fell back to the prompt's first paragraph whatever it was: cards were handed `Expected output: e`, the criteria header, `Write only these paths: src/`, or this plugin's own provenance block. That is the same failure as inventing a criterion — the task is held to a sentence nobody wrote for it. A paragraph opening with a field label is never read as an objective now, and a card with nothing else is skipped by name.
+
 ## [1.3.3] - 2026-12-14
 
 ### Fixed / 修复
