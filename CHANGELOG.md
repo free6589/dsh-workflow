@@ -5,7 +5,9 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
-Nothing yet / 暂无
+### Changed / 变更
+
+- **聊天里那张「外部子代理」卡片，现在写它到底在干什么 / The external-subagent card in the chat now says what the work was** — 子代理自己的任务标题早就在记录里（`agent-title`），但聊天那张卡只认标签，于是卡头、阶段头、成员行三行全写着「外部子代理」。现在成员行显示子代理自己的任务标题（`查天气`），没有标题时仍回落到「外部子代理」；与卡名相同的阶段头不再单独画一行。卡头保持「外部子代理」——它说的是这张卡装了什么，而名字是事后才到的，追加记录改不了它。 / The child's own task title was already recorded (`agent-title`), but the chat card only read labels, so the header, the phase header and the member row all said `外部子代理`. The member row now carries the task title and falls back to the placeholder when there is none, and a phase header that merely repeats the card title is no longer drawn. The card header keeps the placeholder: it names what the block holds, and the title arrives after that record is written.
 
 ## [1.3.28] - 2026-12-14
 
