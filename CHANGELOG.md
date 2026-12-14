@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.5] - 2026-12-14
+
+### Fixed / 修复
+
+- **交接必须真的是四行，否则证据会被判错行 / The four rows are counted now** — 证据检查是按位置取第二行的，而行数从来没人管。实测：只写三行的交接（把「证据」那一行整行删掉）照样通过——因为挪上来的那一行如果是路径，就被当成了证据。架构文档里早就把「四行非空」列为六道判据之一，代码里却没有。现在行数不对就是一条独立的失败（`交接行数`）。 / The evidence check reads the second row by position and nothing counted the rows: a three-row handoff could drop the evidence row entirely and still pass, because the row that moved up — a path — was read as the evidence. The architecture document already listed the four-line check; the code did not have it. A wrong count is now a failure of its own.
+- **超限的字段不再被说成「缺少」/ An over-limit field is no longer called missing** — 33 条证据会得到「交接契约缺少“证据指针”……至少需要一条可复验的证据指针」——让调用方去补它已经太多的东西。结论超长、未决问题与下一步超条数同样如此。现在各自有话说（`TOO_MANY_ITEMS` / `TOO_LONG_TEXT`），并且保留具体上限。 / 33 evidence pointers produced `证据指针… 至少需要一条`, telling the caller to add more of what is already too much. Over-long conclusions and over-count lists said the same. Each case now has its own message, with the exact bound kept in the detail.
+- **调用方写进交接的「未验证理由」现在有长度上限 / A caller-written reason is bounded** — 契约里每个字符串都有上限，唯独 `unverified.reason.zh/en` 没有任何限制，一份交接就能把一整段无界文字塞进判决记录。现在和邻居一样按 `itemChars` 截断。 / Every other string in the contract is bounded; `unverified.reason.zh/en` was not, so one handoff could push an unbounded paragraph into the verdict record. It is bounded like its neighbours now.
+
 ## [1.3.4] - 2026-12-14
 
 ### Fixed / 修复
