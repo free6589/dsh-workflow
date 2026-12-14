@@ -41,6 +41,27 @@ export interface CardRunPlan {
  * @param next - the card's `freeze.next`, when it has one.
  * @returns the criteria in the card's order; empty when the field says nothing usable.
  */
+/**
+ * Whether a card's own summary says it was cut.
+ *
+ * The exporter writes one fixed sentence into a `freeze.next` too long to carry whole, and
+ * the words are the contract between the two sides: a partial list that does not say it is
+ * partial is the failure this check exists to prevent, so the sentence is matched exactly
+ * rather than guessed at.
+ * @param next - the card's `freeze.next`, of any shape a board may hand back.
+ * @returns true when the summary states that criteria were left out.
+ */
+/**
+ * How many criteria a card says it did not carry.
+ *
+ * Both the summary and the prompt can be cut, and each cut names its own count. Reading
+ * that number is what turns a narrow task from a silent one into a stated one: the worker
+ * is told the definition of done is shorter than the run's, and where the rest lives.
+ * @param text - a card summary or prompt, of any shape a board may hand back.
+ * @returns the number the cut names, or undefined when nothing was cut.
+ */
+export declare function criteriaOmittedCount(text: unknown): number | undefined;
+export declare function saysCriteriaWereOmitted(next: unknown): boolean;
 export declare function criteriaFromNext(next: unknown): string[];
 /**
  * Criteria carried by a card's prompt.

@@ -19,7 +19,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
-import { boardOf, buildHandoffCards, createCards, DEFAULT_MAX_CARDS, HARD_MAX_CARDS } from '../src/card-export/index.js'
+import { boardOf, buildHandoffCards, createCards, CRITERIA_OMITTED_MARKER, DEFAULT_MAX_CARDS, FREEZE_MAX, HARD_MAX_CARDS } from '../src/card-export/index.js'
 import type { TaskBoardFace } from '../src/card-export/index.js'
 import type {
   AttemptReport,
@@ -318,5 +318,35 @@ describe('boardOf: resolve the host board, or nothing', () => {
     const service = { apply: async () => undefined }
     const ctx = { get: (name: string) => (name === 'taskBoard' ? service : undefined) } as unknown as Context
     expect(boardOf(ctx)).toBe(service)
+  })
+})
+
+describe('a summary too long for the board', () => {
+  /** One criterion long enough that twenty of them cannot fit in one freeze field. */
+  const long = (n: number): string => 'criterion ' + String(n) + ': ' + 'check this and that '.repeat(60)
+
+  it('cuts its own list instead of handing the board a card it will refuse', () => {
+    const rows = Array.from({ length: 20 }, (_, index) => criterion(long(index + 1), false))
+    const plan = buildHandoffCards(report({
+      tasks: [taskReport('u1', 'failed', rows)],
+      incomplete: [{ taskId: 'u1', reason: 'the verifier did not accept it', category: 'quality' }],
+    }), { runId: 'wf-long' })
+    const next = plan.cards[0]?.input.freeze?.next ?? ''
+    expect(next.length).toBeLessThanOrEqual(FREEZE_MAX)
+    // Whole criteria only, so nothing reads as a criterion that was really half of one.
+    expect(next).toContain(CRITERIA_OMITTED_MARKER)
+    expect(next).toMatch(/\d+ more criteria were not listed here/)
+    expect(next).toContain('- ' + long(1))
+  })
+
+  it('leaves a list that fits exactly as it was', () => {
+    const rows = [criterion('first', false), criterion('second', false)]
+    const plan = buildHandoffCards(report({
+      tasks: [taskReport('u1', 'failed', rows)],
+      incomplete: [{ taskId: 'u1', reason: 'the verifier did not accept it', category: 'quality' }],
+    }), { runId: 'wf-short' })
+    const next = plan.cards[0]?.input.freeze?.next ?? ''
+    expect(next).toBe('- first\n- second')
+    expect(next).not.toContain(CRITERIA_OMITTED_MARKER)
   })
 })

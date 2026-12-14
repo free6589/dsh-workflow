@@ -279,3 +279,70 @@ describe('card run defaults', () => {
     expect(DEFAULT_CARD_RUN_LIMIT).toBe(5)
   })
 })
+
+describe('a card whose summary was cut', () => {
+  /** The card a long report produces: a partial `freeze.next` plus the full prompt list. */
+  const cut = {
+    id: 't-cut',
+    title: 'Cut card',
+    status: 'todo',
+    description: 'Do the work',
+    prompt: [
+      'Objective: Do the work',
+      'Expected output: something',
+      '',
+      'Every item below must be satisfied with evidence of its own:',
+      '- first criterion',
+      '- second criterion',
+      '- third criterion',
+      '',
+      'Write only these paths: src/',
+    ].join('\n'),
+    freeze: { goal: 'Do the work', progress: 'attempts=1', next: '- first criterion\n- second criterion\n…1 more criteria were not listed here; this card\u2019s prompt carries them.' },
+  }
+
+  it('reads the prompt as well, so the task is not held to a subset', () => {
+    const plan = planCardRun([cut])
+    const task = plan.cards[0]?.task
+    expect(task?.acceptanceCriteria).toEqual(['first criterion', 'second criterion', 'third criterion'])
+    expect(plan.cards[0]?.criteriaFrom).toBe('freeze.next')
+  })
+
+  it('says in the task context that the summary was partial', () => {
+    const plan = planCardRun([cut])
+    expect(plan.cards[0]?.notes.join(' ')).toContain('read from the card')
+  })
+
+  it('takes the summary at its word when it is complete', () => {
+    const whole = { ...cut, freeze: { ...cut.freeze, next: '- first criterion' } }
+    const plan = planCardRun([whole])
+    expect(plan.cards[0]?.task.acceptanceCriteria).toEqual(['first criterion'])
+    expect(plan.cards[0]?.notes.join(' ')).not.toContain('read from the card')
+  })
+})
+
+describe('a card that could not carry every criterion', () => {
+  it('says how many are only in the report, so a pass is not read as full coverage', () => {
+    const card = {
+      id: 't-partial',
+      title: 'Partial card',
+      status: 'todo',
+      description: 'Do the work',
+      prompt: ['Objective: Do the work', 'Expected output: something', '', 'Every item below must be satisfied with evidence of its own:', '- first', '- second', '\u20267 more criteria were not listed here; the run report holds them.', '', 'Write only these paths: src/'].join('\n'),
+      freeze: { goal: 'Do the work', progress: 'p', next: '- first\n- second' },
+    }
+    const plan = planCardRun([card])
+    expect(plan.cards[0]?.task.acceptanceCriteria).toEqual(['first', 'second'])
+    expect(plan.cards[0]?.notes.join(' ')).toContain('7 more criteria are only in the run report')
+  })
+
+  it('leaves a complete card free of that note', () => {
+    const card = {
+      id: 't-full', title: 'Full card', status: 'todo', description: 'Do the work',
+      prompt: ['Objective: Do the work', 'Expected output: something', '', 'Every item below must be satisfied with evidence of its own:', '- only', '', 'Write only these paths: src/'].join('\n'),
+      freeze: { goal: 'Do the work', progress: 'p', next: '- only' },
+    }
+    const plan = planCardRun([card])
+    expect(plan.cards[0]?.notes.join(' ')).not.toContain('only in the run report')
+  })
+})

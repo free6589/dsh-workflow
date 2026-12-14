@@ -142,7 +142,7 @@ export function judgeEvidenceText(text: string): HandoffPointerJudgement {
 const EVIDENCE_LABEL = /^\s*(?:证据指针|证据|evidence)\s*[:：]\s*/i
 
 /** What separates one claimed pointer from the next inside a line of prose. */
-const PIECES = /[、，,；;|（）()【】\[\]\s]+/
+const PIECES = /[、，,；;|（）()【】[\]\s]+/
 
 /** A checkpoint id read out of a sentence has to look like an id, not like a word. */
 const ID_SHAPED = /[0-9.:_-]/

@@ -122,6 +122,19 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 
 **使用主工作流工具 `dsh_workflow` 不需要先执行 `/workflow on`。**
 
+### 相关的几个工具
+
+主工具旁边还有几个以读为主的工具。它们各自的名字能在宿主的工具名长度限制内才会注册，且都不会改变一次运行的判决：
+
+| 工具 | 作用 |
+|---|---|
+| `<toolName>_status` | 读一次后台运行：状态、报告、任务。可选的 `wait_ms` 用有界等待代替反复轮询。 |
+| `<toolName>_overview` | 一个只读视图：插件自己的运行和任务板上等待的卡片，两半分开计数、绝不相加。不启动、不修改任何东西。 |
+| `<toolName>_export_cards` | 把一次已经结束的运行的未完成工作落成任务卡——阻塞的在前、失败的在后。重复导出同一次运行会命中任务板自己的去重，不会建出第二张卡。 |
+| `<toolName>_run_cards` | 反过来：把任务板上 `todo` 的卡接回来跑成一次带验证的工作流。读不出验收标准的卡会留在板上并写明原因，不会替它编一条。 |
+
+`<toolName>` 就是配置里的 `toolName`，不改的话是 `dsh_workflow`。另有两处更窄的限制：`_run_cards` 一次接的卡不会超过配置的 `maxTasks`；`_export_cards` 默认最多导出八张，调用方顶多要到十六张。
+
 ## 架构示意图
 
 <p align="center"><img src="docs/images/architecture-overview.zh-CN.svg" alt="DSH、插件、工作流 Agent、Guardian 和结果报告之间的关系" width="100%"></p>
