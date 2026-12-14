@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.11] - 2026-12-14
+
+### Fixed / 修复
+
+- **一个什么都决定不了的开关，现在说清楚了 / A settings switch that decides nothing now says so** — 「默认自动续跑」是个真的 On/Off 开关，可是**没有任何宿主代码读它**（代码注释里写着它是留给未来的自动驱动）。页面上过去只有标题和开关，看起来是能用的。现在写明：值会保存、每次加载都校验，但目前没有任何东西会自动开续跑，真正开始续跑的是输入框里那个开关。 / `loopEnabled` renders as a working toggle and no host code reads it. The page now says the value is stored and validated, nothing opens a loop automatically yet, and the composer switch is what starts one.
+- **崩溃之后读到的那一行不再用毫秒说话 / No raw milliseconds in the answer a user reads after a crash** — `/workflow status` 过去会打印「the checkpoint was written 3000 ms ago (below 7200000 ms)」，这是给日志用的形状。现在说「3 秒」「2 小时」。 / The reason was written for a log line and printed raw milliseconds under `- Why not:`. It says "3 seconds" / "2 hours" now.
+- **存档点的原因是人话，不是代码里的词 / The checkpoint's cause in words** — 过去是 `- Why it stopped: unloaded`，而上一行已经是人话。现在是「插件在它跑的时候被卸载了」「有人主动停了它」「它超时了」。 / The run's internal token (`cancelled` / `unloaded` / `timeout`) printed raw on the one line that answered a user's question. It has its own three-word vocabulary now.
+
 ## [1.3.10] - 2026-12-14
 
 ### Fixed / 修复
