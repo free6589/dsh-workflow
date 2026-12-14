@@ -107,6 +107,23 @@ function toggleFailureText(reason: string, current: ModeRecord | undefined): str
   return `DSH Workflow toggle not changed: ${reason}. In this session ${currentStateText(current)}.`
 }
 
+
+/**
+ * Whether the toggle's receipt may claim the requested state.
+ *
+ * The value is the promise; the writer and the turn are provenance, and a concurrent writer
+ * (the composer switch in another tab, a second command) can leave a different provenance
+ * over the same value. Requiring our own `setBy` reported "toggle not changed" while the
+ * state was exactly what was asked for — a false failure in the other direction.
+ * @param wrote - whether the append itself was accepted.
+ * @param current - the record read back, or undefined when the session has none.
+ * @param enable - the state the user asked for.
+ * @returns true when the receipt may say the state is what was requested.
+ */
+export function toggleApplied(wrote: boolean, current: ModeRecord | undefined, enable: boolean): boolean {
+  return wrote && current !== undefined && current.enabled === enable
+}
+
 /** The `kind: 'error'` settle text for an argument that is not a toggle word. */
 export const WORKFLOW_USAGE_TEXT = 'Usage: /workflow [on|off|status]. This text was not sent as a prompt, so nothing ran.'
 
@@ -519,11 +536,12 @@ export function workflowCommand(logger?: CommandLogger, options: WorkflowCommand
       // without committing it, and the user would then act on a toggle that
       // never existed.
       const current = readModeRecord(agent.session)
-      const applied = written.ok
-        && current !== undefined
-        && current.enabled === enable
-        && current.turn === turn
-        && current.setBy === (enable ? 'command:/workflow' : 'command:/workflow off')
+      // The value is what the receipt promises; the writer and the turn are provenance.
+      // Requiring our own `setBy` made a concurrent writer (the composer switch in another
+      // tab, a second command) report "toggle not changed" while the state was exactly what
+      // the user asked for — a false failure in the other direction. When the read-back
+      // carries the same `enabled`, the answer is the requested state whoever wrote it.
+      const applied = toggleApplied(written.ok, current, enable)
       if (!applied) {
         return {
           kind: 'error',
@@ -534,11 +552,16 @@ export function workflowCommand(logger?: CommandLogger, options: WorkflowCommand
       // admission rule reads it) and the load-time switch that has to be on for
       // the tools to exist at all. Both qualifiers are plain text: reading
       // `blockIntake` here would turn a receipt into a second config reader.
+      // Both receipts state what the record actually changes. An ON record does more than
+      // allow: the house rules are injected into every turn from now on and tell the model to
+      // route through the tool, which a receipt saying "may" understated. An OFF record is
+      // more than "normal chat": `dsh_workflow` refuses here until it is turned back on, and
+      // a reader who asks for a big job should know why the answer mentions a switch.
       return {
         kind: 'success',
         text: enable
-          ? 'DSH Workflow ON — the model may commission reviewed blocks of work in this session, as long as the block intake is switched on. Messages themselves are not turned into a workflow.'
-          : 'DSH Workflow OFF — normal chat.',
+          ? 'DSH Workflow ON — from the next message every turn carries the routing rules: work that changes files, needs more than one step, or needs checking goes to the tool instead of being done inline. The block intake still has its own switch, and messages themselves are never turned into a workflow.'
+          : 'DSH Workflow OFF — normal chat, and the tool refuses here until the switch is turned back on (the composer switch, or /workflow on).',
       }
     },
   }
