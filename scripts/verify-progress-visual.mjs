@@ -292,7 +292,10 @@ class DevTools {
         return
       }
       if (message.method !== undefined) {
-        for (const callback of [...(this.listeners.get(message.method) ?? [])]) callback(message.params ?? {})
+        // Snapshot first: a callback is allowed to unsubscribe itself, and iterating the
+        // live set while that happens would skip the listener after it.
+        const callbacks = Array.from(this.listeners.get(message.method) ?? [])
+        for (const callback of callbacks) callback(message.params ?? {})
       }
     })
   }

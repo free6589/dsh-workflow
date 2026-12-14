@@ -301,3 +301,25 @@ describe('a downgraded row does not block the close', () => {
     expect(written[0]!.outcome).toBe('skipped')
   })
 })
+
+describe('a checkpoint id has to look like one', () => {
+  it('does not take a bare word as an id', () => {
+    // Two ASCII words are read as a command, which is the boundary this rule states
+    // rather than hides; a single word is nobody's command and nobody's id.
+    for (const line of ['证据：done', '证据：tests', '证据：passed']) {
+      expect(judgeEvidenceLine(line).verifiable, line).toBe(false)
+    }
+  })
+
+  it('does not take a bare number or a day as an id', () => {
+    expect(judgeEvidenceLine('证据：117 tests passed').verifiable).toBe(false)
+    expect(judgeEvidenceLine('证据：2026-12-14 的日志').verifiable).toBe(false)
+    expect(judgeEvidenceLine('证据：2026-12-14').verifiable).toBe(false)
+  })
+
+  it('still takes the ids this repository actually writes', () => {
+    for (const id of ['run-7', 'wf-12', '12ab0ee9cb9d50', 'deadbeef', 'v1.3.0']) {
+      expect(judgeEvidenceLine('证据：' + id).verifiable, id).toBe(true)
+    }
+  })
+})

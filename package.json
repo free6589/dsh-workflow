@@ -56,7 +56,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src test --ignore-pattern 'src/client/*.js'",
+    "lint": "oxlint src test scripts --ignore-pattern 'src/client/*.js'",
     "test": "npm run build && vitest run",
     "test:e2e": "scripts/e2e-headless-in-turn.sh",
     "test:unit": "vitest run test/composition.spec.ts test/orchestrator.spec.ts test/redact.spec.ts test/input.spec.ts test/criterion.spec.ts test/report.spec.ts test/plugin-lifecycle.spec.ts test/engine-contract.spec.ts test/routing.spec.ts test/failure-paths.spec.ts test/config.spec.ts test/reliability.spec.ts test/paths.spec.ts test/settings-projection.spec.ts test/client.spec.ts test/panel-links.spec.ts test/loop.spec.ts",
