@@ -84,6 +84,30 @@ describe('/workflow status never prints this machine\'s layout', () => {
   })
 })
 
+describe('an unset toggle says what it means for runs', () => {
+  it('names the deployment default, because that is what decides', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'workflow-status-toggle-'))
+    scratch.push(dir)
+    const session = Session.create('sess-status-toggle' as never)
+    const on = workflowStatusText(session, dir, () => 'on')
+    expect(on).toContain("never set in this session, so runs follow this deployment's default (on)")
+    const off = workflowStatusText(session, dir, () => 'off')
+    expect(off).toContain("(off)")
+    // No reader means "unknown", never a guess.
+    expect(workflowStatusText(session, dir)).toContain('(unknown)')
+  })
+
+  it('says an explicit off refuses runs, and an on does not need the reminder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'workflow-status-toggle-'))
+    scratch.push(dir)
+    const session = Session.create('sess-status-toggle-on' as never)
+    const { setMode } = await import('../src/mode.js')
+    setMode(session, { v: 1, enabled: false, turn: 1, setBy: 'command:/workflow off' } as never)
+    const text = workflowStatusText(session, dir, () => 'on')
+    expect(text).toContain('- Toggle: off (runs are refused here until it is turned back on)')
+  })
+})
+
 describe('the status line follows the same resume decision the next run makes', () => {
   async function report(
     run: { runId: string, objective: string, status: string, sessionId: string, cause?: string },

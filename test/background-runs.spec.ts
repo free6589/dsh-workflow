@@ -316,3 +316,46 @@ describe('an answer about a run that is still going', () => {
     expect(text).not.toContain('等')
   })
 })
+
+describe('the workflow switch means what its label says', () => {
+  it('refuses to start a run in a session that switched the workflow off', async () => {
+    const { Session } = await import('@deepseek-ai/dsh-session')
+    const { setMode } = await import('../src/mode.js')
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const session = Session.create('sess-mode-off' as never)
+    expect(setMode(session, { v: 1, enabled: false, turn: 1, setBy: 'command:/workflow off' } as never).ok).toBe(true)
+    const off = () => ({
+      agent: { session, status: 'idle' },
+      signal: new AbortController().signal,
+      callId: 'call',
+      rootCallId: 'call',
+      name: 'dsh_workflow',
+      token: {},
+    })
+    await expect(ctx.tool!.execute({ objective: 'anything at all' }, off())).rejects.toThrow(/switched off for this session/)
+    expect(ctx.engine.startCalls).toHaveLength(0)
+    await ctx.dispose()
+  })
+
+  it('still runs in a session that never touched the switch', async () => {
+    const { Session } = await import('@deepseek-ai/dsh-session')
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const session = Session.create('sess-mode-unset' as never)
+    let release!: () => void
+    ctx.engine.startGate = new Promise(resolve => { release = resolve })
+    const started = await (ctx.tool!.execute({ objective: 'run without touching the switch' }, {
+      agent: { session, status: 'idle' },
+      signal: new AbortController().signal,
+      callId: 'call',
+      rootCallId: 'call',
+      name: 'dsh_workflow',
+      token: {},
+    }) as Promise<{ runId: string }>)
+    expect(started.runId).toMatch(/^wfg-/)
+    release()
+    await readRun(ctx, started.runId)
+    await ctx.dispose()
+  })
+})

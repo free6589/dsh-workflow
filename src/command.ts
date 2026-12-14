@@ -250,6 +250,28 @@ function humanSpan(ms: number): string {
   return `${hours} hour${hours === 1 ? '' : 's'}`
 }
 
+
+
+
+
+/**
+ * What the deployment default says about a session that never set the toggle.
+ *
+ * The caller supplies the reader because this module has no configuration of its own, and
+ * an answer of "unknown" is kept rather than guessed: a status line must not invent the
+ * one fact it is there to report.
+ * @param reader - reads the deployment default, or undefined when the caller has none.
+ * @returns "on", "off", or "unknown".
+ */
+function deploymentWord(reader: (() => string) | undefined): string {
+  if (reader === undefined) return 'unknown'
+  try {
+    return reader() === 'on' ? 'on' : 'off'
+  } catch {
+    return 'unknown'
+  }
+}
+
 /**
  * A checkpoint file as the status answer may print it: never this machine's layout.
  *
@@ -281,7 +303,11 @@ export function displayCheckpointPath(path: string): string {
  * @param checkpointDirOverride - explicit checkpoint directory (tests, e2e lanes).
  * @returns The settled text (never empty).
  */
-export function workflowStatusText(session: Session | undefined, checkpointDirOverride?: string): string {
+export function workflowStatusText(
+  session: Session | undefined,
+  checkpointDirOverride?: string,
+  deploymentDefault?: () => string,
+): string {
   // The landing page has no session yet, and a status answer is the one place a
   // reader checks a claim they cannot otherwise see: scanning the global checkpoint
   // directory here would answer with *another* session's run (and its path), which is
@@ -298,7 +324,12 @@ export function workflowStatusText(session: Session | undefined, checkpointDirOv
     ...facts.runId === undefined ? {} : { runId: facts.runId },
   })
   const lines: string[] = ['DSH Workflow status:']
-  lines.push(`- Toggle: ${toggle === undefined ? 'never set in this session' : toggle.enabled ? 'on' : 'off'}`)
+  // An unset toggle is not the same as "off": the main tool still runs, because the
+  // deployment default decides for a session that never chose. Saying "never set" alone
+  // left the reader to guess which of the two it was, and the answer differs by deployment.
+  lines.push(`- Toggle: ${toggle === undefined
+    ? `never set in this session, so runs follow this deployment's default (${deploymentWord(deploymentDefault)})`
+    : toggle.enabled ? 'on' : 'off (runs are refused here until it is turned back on)'}`)
   if (facts.runId === undefined && latest === undefined) {
     lines.push('- Last run: none recorded in this session')
     return lines.join('\n')
@@ -362,7 +393,16 @@ export function workflowStatusText(session: Session | undefined, checkpointDirOv
  * pure spelling test on the user's keyboard. Everything else is refused and
  * never touches the toggle.
  */
-export function workflowCommand(logger?: CommandLogger): WorkflowCommandDefinition {
+export interface WorkflowCommandOptions {
+  /**
+   * Reads the deployment's `workflowDefault`, so a status answer can say what an unset
+   * toggle means. The plugin's own config reader is a closure in `src/index.ts`; passing
+   * it keeps this module free of a second reader and lets a test pin either answer.
+   */
+  deploymentDefault?: () => string
+}
+
+export function workflowCommand(logger?: CommandLogger, options: WorkflowCommandOptions = {}): WorkflowCommandDefinition {
   return {
     name: 'workflow',
     description: 'Turn the DSH Workflow on or off, or report the last run',
@@ -381,7 +421,7 @@ export function workflowCommand(logger?: CommandLogger): WorkflowCommandDefiniti
       // writes, so a reader can ask "what happened to my run" without changing the
       // session's mode. It is matched before the toggle grammar because `status`
       // would otherwise be refused as a malformed switch word.
-      if (word === 'status') return { kind: 'success', text: workflowStatusText(agent.session) }
+      if (word === 'status') return { kind: 'success', text: workflowStatusText(agent.session, undefined, options.deploymentDefault) }
       const enable = arg === '' || word === 'on'
       if (!enable && word !== 'off') {
         // A pasted prompt that opens with `/workflow` reaches this line with the whole
@@ -456,10 +496,14 @@ export function workflowCommand(logger?: CommandLogger): WorkflowCommandDefiniti
  * cordis context always exposes `inject`, and its fiber waits for the
  * `commands` service — never forcing the command onto no-command surfaces.
  */
-export function registerWorkflowCommand(ctx: Context, logger?: CommandLogger): void {
+export function registerWorkflowCommand(
+  ctx: Context,
+  logger?: CommandLogger,
+  options: WorkflowCommandOptions = {},
+): void {
   if (typeof (ctx as { inject?: unknown }).inject !== 'function') return
   ctx.inject(['commands'], (commandCtx) => {
     const commands = (commandCtx as unknown as { commands: CommandsSurface }).commands
-    commands.register(workflowCommand(logger))
+    commands.register(workflowCommand(logger, options))
   })
 }
