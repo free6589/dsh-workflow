@@ -330,7 +330,7 @@
           h('span', { style: styles.roleIndex }, String(ROLE_ORDER[role] || '·')),
           h('strong', null, t(`role.${role}`))),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
-          h('span', { style: styles.hint }, t('roles.count', { count: chain.length, limit: CHAIN_LIMIT })),
+          h('span', { style: styles.hint }, t(chain.length === 1 ? 'roles.countOne' : 'roles.count', { count: chain.length, limit: CHAIN_LIMIT })),
           h('button', {
             type: 'button', style: styles.button, disabled: disabled || chain.length >= CHAIN_LIMIT,
             onClick: () => onChange([...chain, { provider: '', model: '' }]),
