@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.6] - 2026-12-14
+
+### Fixed / 修复
+
+- **说「先别确认」也曾被当成点头 / A negated quote is no longer a nod** — 审批闸门之前只问「这条消息里有没有这几个字」，可是「先别确认」「不确认」「我不确认」「别开工」「不要开工」「not confirmed」「don't proceed」里都有那几个字，于是**全被放行开工**。这是整个插件里后果最重的一处：判错的 `true` 会启动用户刚拒绝的工作。现在 quote 必须是这条消息自己的断言——进入 quote 的那个小句里不能有否定，紧跟其后不能是问句；「没问题，确认」和「确认。还要我做别的吗？」照旧通过。 / The gate asked whether the message contains the words, so 「先别确认」「不确认」「别开工」「not confirmed」「don't proceed」 all passed and **started the work the user had just refused**. The quote now has to be the message's own assertion: no negation in the clause leading into it, no question right after it. Genuine nods still pass.
+- **带问号的回答不再算同意 / A question is not a commitment** — `isApproveAnswer` 会先抹掉标点再比对，于是「确认？」「确认?」「ok?」「yes?」都被抹成了「确认」「ok」「yes」而当成了点头。现在带问号的一律不算。 / `isApproveAnswer` stripped punctuation before matching, so `确认？`, `ok?` and `yes?` reduced to a nod. A question mark now makes it not an approval.
+- **旧判决不会盖过「现在」的检查 / A replayed verdict must still be true** — 证据 hash 覆盖的是文字和计划，不是磁盘。实测：一块因为写了某个文件而过审，之后那个文件被删掉，再关一次仍然返回「通过」并说「同一份证据」——把已经不再成立的判决重放了一遍。现在只有当下的确定性检查与旧判决一致时才会重放。 / The evidence hash covers the words and the plan, not the filesystem: a block that passed and then lost a declared artifact kept answering `pass`. An earlier verdict is replayed only when today's deterministic checks agree with it.
+
 ## [1.3.5] - 2026-12-14
 
 ### Fixed / 修复
