@@ -303,6 +303,12 @@ export interface ReceiptCopy {
     stillRunning(runId: string, elapsed: string, statusTool: string): string;
     /** The admission's short form, where the caller already has the status tool. */
     stillRunningShort(runId: string, elapsed: string): string;
+    /**
+     * The clause added when a bounded wait ended with the run still going.
+     * @param waited - how long the wait lasted.
+     * @param asked - what the caller asked for, when it was longer than the cap.
+     */
+    waitEnded(waited: string, asked?: string): string;
     /** `Workflow run wfg-3 ended without a report: <cause>` */
     endedWithoutReport(runId: string, cause: string): string;
     /** `Workflow run wfg-3 produced no report: <cause>` */

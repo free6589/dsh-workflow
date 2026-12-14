@@ -678,6 +678,12 @@ export interface ReceiptCopy {
   stillRunning(runId: string, elapsed: string, statusTool: string): string
   /** The admission's short form, where the caller already has the status tool. */
   stillRunningShort(runId: string, elapsed: string): string
+  /**
+   * The clause added when a bounded wait ended with the run still going.
+   * @param waited - how long the wait lasted.
+   * @param asked - what the caller asked for, when it was longer than the cap.
+   */
+  waitEnded(waited: string, asked?: string): string
   /** `Workflow run wfg-3 ended without a report: <cause>` */
   endedWithoutReport(runId: string, cause: string): string
   /** `Workflow run wfg-3 produced no report: <cause>` */
@@ -698,6 +704,9 @@ const EN_RECEIPT: ReceiptCopy = {
   stillRunning: (runId, elapsed, statusTool) =>
     `Workflow run ${runId} is still running (${elapsed}). Check its result with ${statusTool} using run_id=${runId}.`,
   stillRunningShort: (runId, elapsed) => `Workflow run ${runId} is still running (${elapsed}).`,
+  waitEnded: (waited, asked) => (asked === undefined
+    ? `Waited ${waited} and it is still running; nothing is lost, ask again with wait_ms for the result.`
+    : `You asked to wait ${asked} but the longest wait is bounded, so it waited ${waited} and is still running; nothing is lost, ask again for the result.`),
   endedWithoutReport: (runId, cause) => `Workflow run ${runId} ended without a report: ${cause}`,
   producedNoReport: (runId, cause) => `Workflow run ${runId} produced no report: ${cause}`,
   noneRetained: 'No workflow run is retained by this plugin instance.',
@@ -711,6 +720,9 @@ const ZH_RECEIPT: ReceiptCopy = {
   stillRunning: (runId, elapsed, statusTool) =>
     `工作流 ${runId} 还在跑（已 ${elapsed}）。用 ${statusTool} 查结果，run_id=${runId}。`,
   stillRunningShort: (runId, elapsed) => `工作流 ${runId} 还在跑（已 ${elapsed}）。`,
+  waitEnded: (waited, asked) => (asked === undefined
+    ? `已经等满 ${waited}，它还在跑；结果不会丢，带上 wait_ms 再查一次就能拿到。`
+    : `你要等 ${asked}，但一次最多只能等一会儿，实际等了 ${waited}，它还在跑；结果不会丢，再查一次就能拿到。`),
   endedWithoutReport: (runId, cause) => `工作流 ${runId} 结束了，没有留下报告：${cause}`,
   producedNoReport: (runId, cause) => `工作流 ${runId} 没有产出报告：${cause}`,
   noneRetained: '这个插件实例目前没有保留任何工作流。',

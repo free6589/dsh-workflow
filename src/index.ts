@@ -610,9 +610,18 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
           }]
         }
         if (view.status === 'running') {
+          const short = receipt.stillRunningShort(view.runId, formatElapsed(view.elapsedMs))
+          // A caller that asked to wait is told the wait ended, and told when its number was
+          // cut to the cap: "still running" alone reads as "stuck" to whoever just spent ten
+          // minutes in the call, and as "it just started" to whoever asked for an hour.
+          const asked = Number((_args as { wait_ms?: unknown })['wait_ms'])
+          const askedMs = Number.isFinite(asked) && asked > 0 ? Math.trunc(asked) : 0
+          if (askedMs <= 0) return [{ type: 'text' as const, text: short }]
+          const waitedMs = Math.min(askedMs, MAX_STATUS_WAIT_MS)
           return [{
             type: 'text' as const,
-            text: receipt.stillRunningShort(view.runId, formatElapsed(view.elapsedMs)),
+            text: short + ' '
+              + receipt.waitEnded(formatElapsed(waitedMs), askedMs > waitedMs ? formatElapsed(askedMs) : undefined),
           }]
         }
         if (view.report === undefined) {
