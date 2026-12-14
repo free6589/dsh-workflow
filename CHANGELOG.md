@@ -7,6 +7,18 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.1] - 2026-12-14
+
+### Fixed / 修复
+
+- **卡片装不下全部验收标准时，现在会说出来 / A card that cannot carry every criterion says so** — 任务板拒收超过 8 KiB 的 freeze 字段，而一个任务可能带二十条上千字的标准：摘要过去整段照抄，结果是整张卡被板拒掉，那个任务什么都导不出来。摘要现在按整条截到 2000 字符并写明少了几条；提示词里过去是「切到第 6000 个字符」，会把最后一条标准切成半句——半句标准读起来像标准却没法判，接到它的运行会只验一部分还报通过。现在按整条丢弃并标注数量。导入侧两种标注都读：摘要被截就额外去提示词里取，并在这条任务上写明「还有 N 条只在运行报告里，这里通过不算覆盖」。 / The board refuses a freeze field over 8 KiB and a task can carry twenty criteria of a thousand characters each: the summary was copied whole, so a run with a great deal to say exported a card the board then refused — nothing at all for that task. It is cut at 2000 characters now, whole items only, naming how many were left out. The prompt used to be clipped at 6000 characters wherever the cut fell, turning the last criterion into half a sentence that reads like a criterion and cannot be judged; criteria are dropped as whole items and the cut names its count. The importer reads both markers and records "N more criteria are only in the run report, so passing here does not cover them".
+- **视觉验收不再因为清理临时目录而变成红 / The visual job no longer fails while cleaning up** — 浏览器退出时还在往临时 profile 里写，删除会撞上 ENOTEMPTY，于是所有用例都过了却整个 job 挂掉。改成带重试的删除。 / Chromium keeps writing into its throwaway profile while it shuts down, so the delete hit ENOTEMPTY and failed a job whose every case had passed. The removal now retries.
+- **两个 lint 警告清掉 / The last two lint warnings are gone** — `src/handoff/pointer.ts` 里字符类内多余的转义，`test/fixtures/rsi/tools/iterate-plan.mjs` 里两个空展开兜底。现在 `npm run lint` 是 0 警告 0 错误。 / An unnecessary escape inside a character class and two no-op spread fallbacks. `npm run lint` is now zero warnings and zero errors.
+
+### Added / 新增
+
+- **文档补上四个工具 / The README now documents the tools** — `status`、`overview`、`export_cards`、`run_cards` 之前在任何用户会看的地方都没写过，1.3.0 发出去的三张面等于没人知道。中英两份 README 都补了一节，写明各自的限制（一次最多接几张卡、导出默认几张）。 / `status`, `overview`, `export_cards` and `run_cards` were documented nowhere a user would look, so the three surfaces shipped in 1.3.0 were effectively invisible. Both READMEs now carry a section listing them with their real limits.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added / 新增
