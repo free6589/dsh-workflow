@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.8] - 2026-12-14
+
+### Fixed / 修复
+
+- **等待超时后，运行结束的通知不再被吞掉 / A timed-out wait stops holding the settlement** — `wait_ms` 会先「占住」这次运行的结束通知（免得同一件事说两遍），可这个占用是**一次设置就再也不清**的布尔值。于是等待到时限先说「还在跑」，运行稍后结束，通知却被当成「已经交付过」压掉——**谁都没被告知它跑完了**，会话记录里写的是 `notice: none`。现在改成计数，超时与结束都会归还；两个调用同时等仍然只送一次。 / The `watched` mark was a boolean set once and never cleared, so a wait that expired first left the settlement suppressed: the caller had been told "still running", and nobody was told the run finished. It is a live count now.
+- **回答里说明「等待已经结束」/ The answer says what happened to the wait** — 光说「还在跑」，对刚在调用里等了十分钟的人像是「卡住了」，对要求等一小时的人像是「刚起步」。现在写明等满多久，以及**你要的数字被砍到上限**这件事。 / "Still running" alone reads as *stuck* to a caller that just waited ten minutes, and as *it just started* to one that asked for an hour. The answer now names the wait and says when the requested number was cut to the cap.
+- **`wait_ms` 超过上限不再悄悄砍 / An out-of-range wait is cut out loud** — 一次最多等 10 分钟；过去传 1 小时会静静变 10 分钟，调用方以为等了 1 小时。 / A caller asking for an hour silently got ten minutes and read "still running" as an hour of evidence. It is told now.
+
 ## [1.3.7] - 2026-12-14
 
 ### Fixed / 修复
