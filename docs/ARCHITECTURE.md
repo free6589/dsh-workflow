@@ -1550,10 +1550,20 @@ read-only call, and keeps the two apart.
   reporting how many settled runs the registry retains even when the rows are left out
   (`include_finished: false`). `completedCount` says how many of those settled cleanly, so
   the text can call them completed only when they did — a failed run is never reported as
-  finished work. Retention is the registry's own bound (20 settled runs).
+  finished work. Retention is the registry's own bound (20 settled runs). A row also keeps
+  `cancelled` (the plugin was unloaded, which is not the same as the work failing), `error`
+  (why it ended without a report) and `warnings`, and the text says the first two out loud.
+  The text lists at most eight rows and then says how many it left out — the same rule the
+  card column already used; before it was applied to runs, a session with many retained
+  runs printed one line per run on every call.
 - **Cards.** `board.cards` — one row per card, carrying the board's own column word — plus
   counts per known column (`backlog`, `todo`, `running`, `done`, `failed`), `waiting` (the
   `todo` column), and `unknownColumns` for a column word this module does not know.
+  `offBoard` counts the cards the board no longer shows: one carrying an `archivedAt`
+  stamp, or one with `hidden: true`. They are counted apart rather than as waiting work,
+  which is the same rule `src/card-import/select.ts` already enforced when it refused to
+  take such a card — a view that counted them would report work on a board that shows
+  none. Nothing is silently dropped: the count is in the JSON and the text names it.
 
 ### Two groups, never a total / 两组，不合并
 

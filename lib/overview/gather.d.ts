@@ -38,6 +38,18 @@ export interface OverviewRun {
     objective: string;
     /** The conversation that owns the run, when the agent exposed one. */
     sessionId?: string;
+    /**
+     * True when the plugin's own unload closed the run rather than the run failing.
+     *
+     * The registry already separates these (`BackgroundRunView.cancelled`), and the rest of
+     * the plugin reports them differently, so a view that dropped the field would read a
+     * shutdown as a failure.
+     */
+    cancelled?: boolean;
+    /** Why the run ended without a report, when the registry recorded a reason. */
+    error?: string;
+    /** What the run warned about, when it warned at all. */
+    warnings?: string[];
 }
 /** One card, flattened to the fields the view shows. */
 export interface OverviewCard {
@@ -47,6 +59,10 @@ export interface OverviewCard {
     status: string;
     /** Present only on a subtask. */
     parentId?: string;
+    /** The board's own archive stamp, when it carries one: such a card is off the board. */
+    archivedAt?: unknown;
+    /** True when the board hides the card; hidden is off the board too. */
+    hidden?: unknown;
 }
 /** The column words this module knows by name. */
 export declare const OVERVIEW_COLUMNS: readonly ["backlog", "todo", "running", "done", "failed"];
@@ -66,6 +82,14 @@ export interface OverviewBoard {
     columns: Record<OverviewColumn, number>;
     /** Cards whose column word this module does not know, counted apart from the rest. */
     unknownColumns: number;
+    /**
+     * Cards the board no longer shows — archived, or hidden off it.
+     *
+     * `src/card-import/select.ts` refuses to take one of these for the same reason: an
+     * archived card is not work waiting to be picked up. Counting them here would tell a
+     * reader there is work on a board that shows none, so they are counted apart.
+     */
+    offBoard: number;
 }
 /** The unified answer: two groups, side by side, never added together. */
 export interface Overview {
