@@ -82,6 +82,15 @@ export type LoopBrakeCode =
 export interface LoopBrakeFacts {
   /** The operator stop marker exists at {@link loopStopFile}. */
   readonly stopFile: boolean
+  /**
+   * The path that matched, when one did.
+   *
+   * The brake used to explain itself with `loopStopFile()`, which is only ever right when
+   * the process directory is where the marker lives — after the check learned to look in
+   * the session's own directory first, that sentence could name a path it never read. The
+   * matched path travels with the fact so the explanation is the one that fired.
+   */
+  readonly stopFileAt?: string
   /** The plugin has been unloaded or disposed. */
   readonly disposed: boolean
   /** Consecutive rounds, ending with the previous one, that produced no assistant message. */
@@ -119,7 +128,14 @@ export type LoopBrakeVerdict =
  */
 export function evaluateLoopBrakes(facts: LoopBrakeFacts): LoopBrakeVerdict {
   if (facts.stopFile) {
-    return { kind: 'stop', code: 'loop/stop-file', detail: `the operator stop marker exists (${loopStopFile()})` }
+    const at = facts.stopFileAt
+    return {
+      kind: 'stop',
+      code: 'loop/stop-file',
+      detail: at === undefined
+        ? `the operator stop marker exists (${loopStopFile()})`
+        : `the operator stop marker exists (${at})`,
+    }
   }
   if (facts.disposed) {
     return { kind: 'stop', code: 'loop/disposed', detail: 'the plugin was unloaded, so its loop has no owner' }
@@ -206,6 +222,40 @@ export function loopStopFile(root: string = process.cwd(), env: NodeJS.ProcessEn
   return join(root, LOOP_STOP_MARKER)
 }
 
+/**
+ * Every place the operator stop marker may be, most specific first.
+ *
+ * One path was not enough. The documented switch is `.rsi/STOP` "in the repository", and
+ * an operator creates it where they work — but a Host started from somewhere else keeps
+ * `process.cwd()` elsewhere (measured on the development machine: the server's cwd was the
+ * home directory while the workspace was a mounted project), so the marker they created
+ * was never read and the loop kept charging rounds. The brake now looks in the session's
+ * own working directory first and the process directory second, and the caller is told
+ * both paths so the next marker lands where the next check looks.
+ *
+ * {@link LOOP_STOP_ENV} still wins outright: a deployment that moved its controls means
+ * the one path it named, not either guess.
+ * @param sessionCwd - the working directory the session was created in, when known.
+ * @param root - the process directory; defaults to `process.cwd()`.
+ * @param env - environment to read the override from.
+ * @returns candidate paths, deduplicated, in the order they are checked.
+ */
+export function loopStopFiles(
+  sessionCwd?: string,
+  root: string = process.cwd(),
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const override = env[LOOP_STOP_ENV]
+  if (typeof override === 'string' && override.trim() !== '') return [override.trim()]
+  const out: string[] = []
+  for (const dir of [sessionCwd, root]) {
+    if (typeof dir !== 'string' || dir.trim() === '') continue
+    const path = join(dir, LOOP_STOP_MARKER)
+    if (!out.includes(path)) out.push(path)
+  }
+  return out
+}
+
 /** Record type owned by this plugin: one admitted heartbeat continuation. */
 export const LOOP_ROUND_RECORD = 'plugin:dsh-workflow/loop-round'
 
@@ -270,6 +320,15 @@ export interface LoopBrakesOptions {
   readonly disposed?: () => boolean
   /** Stop marker path; read per heartbeat. */
   readonly stopFile?: () => string
+  /**
+   * Directory the process-side candidate is resolved in; defaults to `process.cwd()`.
+   *
+   * A deployment that keeps its controls beside a fixed project points this at it, and a
+   * test needs it to describe a process directory that holds no marker.
+   */
+  readonly root?: string
+  /** Environment the override is read from; defaults to `process.env`. */
+  readonly env?: NodeJS.ProcessEnv
   /** Clock seam. */
   readonly now?: () => number
 }
@@ -314,7 +373,7 @@ export function appendLoopRound(session: Session | undefined, record: LoopRoundR
  */
 export function loopBrakeFacts(
   input: LoopBrakeInput & { readonly policy: LoopPolicy },
-  observed: { readonly stopFile: boolean; readonly disposed: boolean; readonly now: number },
+  observed: { readonly stopFile: boolean, readonly stopFileAt?: string, readonly disposed: boolean, readonly now: number },
 ): LoopBrakeFacts {
   const rounds = readLoopRounds(input.session)
   const today = localDay(observed.now)
@@ -328,6 +387,7 @@ export function loopBrakeFacts(
   const first = todayRounds[0]
   return {
     stopFile: observed.stopFile,
+    ...observed.stopFileAt === undefined ? {} : { stopFileAt: observed.stopFileAt },
     disposed: observed.disposed,
     consecutiveFailures,
     failStreak: input.policy.failStreak,
@@ -338,6 +398,22 @@ export function loopBrakeFacts(
     elapsedMs: first === undefined ? 0 : Math.max(0, observed.now - first.at),
     timeCapMs: loopTimeCapMs(input.policy.rounds, input.policy.intervalMinutes),
   }
+}
+
+
+/**
+ * Marker paths for one session: the directory it was opened in, then the process's.
+ *
+ * `session.header.cwd` is the canonical directory the session was created in — the one the
+ * operator is looking at when they type `touch .rsi/STOP`. The process directory stays as
+ * the second candidate so a deployment that already keeps the marker beside the server
+ * keeps working; both are documented, and {@link loopStopFiles} collapses them when equal.
+ * @param session - the session whose heartbeat is being reviewed, when it is readable.
+ * @returns candidate paths, most specific first; the override's single path when set.
+ */
+function stopFileOf(session: Session | undefined, root?: string, env?: NodeJS.ProcessEnv): string[] {
+  const cwd = session?.header?.cwd
+  return loopStopFiles(typeof cwd === 'string' && cwd.trim() !== '' ? cwd : undefined, root, env)
 }
 
 /**
@@ -351,8 +427,10 @@ export function loopBrakeFacts(
  */
 export function createLoopBrakes(options: LoopBrakesOptions): LoopBrakePort {
   const now = options.now ?? Date.now
-  const stopFile = options.stopFile ?? (() => loopStopFile())
   const disposed = options.disposed ?? (() => false)
+  const stopMarker = (session: Session | undefined): string | undefined => options.stopFile !== undefined
+    ? readStopMarker(options.stopFile())
+    : readStopMarker(stopFileOf(session, options.root, options.env))
 
   const assess = (input: LoopBrakeInput): { facts: LoopBrakeFacts; at: number; rounds: LoopRoundRecord[]; policy: LoopPolicy } => {
     const at = input.now ?? now()
@@ -362,7 +440,13 @@ export function createLoopBrakes(options: LoopBrakesOptions): LoopBrakePort {
       input.config.loopMaxRounds,
       input.config.loopFailStreak,
     )
-    const facts = loopBrakeFacts({ ...input, policy }, { stopFile: readStopMarker(stopFile()), disposed: disposed(), now: at })
+    const stopFileAt = stopMarker(input.session)
+    const facts = loopBrakeFacts({ ...input, policy }, {
+      stopFile: stopFileAt !== undefined,
+      ...stopFileAt === undefined ? {} : { stopFileAt },
+      disposed: disposed(),
+      now: at,
+    })
     return { facts, at, rounds: readLoopRounds(input.session), policy }
   }
 
@@ -396,12 +480,16 @@ export function createLoopBrakes(options: LoopBrakesOptions): LoopBrakePort {
 }
 
 /** Read the marker without trusting the path to be readable. */
-function readStopMarker(path: string): boolean {
-  try {
-    return existsSync(path)
-  } catch {
-    return false
+function readStopMarker(paths: string | readonly string[]): string | undefined {
+  const list = typeof paths === 'string' ? [paths] : paths
+  for (const path of list) {
+    try {
+      if (existsSync(path)) return path
+    } catch {
+      // A path that cannot be checked is not evidence of a stop.
+    }
   }
+  return undefined
 }
 
 /** Assistant messages this session currently holds; `0` when it cannot be read. */

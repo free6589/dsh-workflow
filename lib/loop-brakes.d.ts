@@ -63,6 +63,15 @@ export type LoopBrakeCode = 'loop/stop-file' | 'loop/disposed' | 'loop/fail-stre
 export interface LoopBrakeFacts {
     /** The operator stop marker exists at {@link loopStopFile}. */
     readonly stopFile: boolean;
+    /**
+     * The path that matched, when one did.
+     *
+     * The brake used to explain itself with `loopStopFile()`, which is only ever right when
+     * the process directory is where the marker lives — after the check learned to look in
+     * the session's own directory first, that sentence could name a path it never read. The
+     * matched path travels with the fact so the explanation is the one that fired.
+     */
+    readonly stopFileAt?: string;
     /** The plugin has been unloaded or disposed. */
     readonly disposed: boolean;
     /** Consecutive rounds, ending with the previous one, that produced no assistant message. */
@@ -134,6 +143,25 @@ export declare function loopTimeCapMs(rounds: number, intervalMinutes: number): 
  * @returns an absolute path (or the override verbatim).
  */
 export declare function loopStopFile(root?: string, env?: NodeJS.ProcessEnv): string;
+/**
+ * Every place the operator stop marker may be, most specific first.
+ *
+ * One path was not enough. The documented switch is `.rsi/STOP` "in the repository", and
+ * an operator creates it where they work — but a Host started from somewhere else keeps
+ * `process.cwd()` elsewhere (measured on the development machine: the server's cwd was the
+ * home directory while the workspace was a mounted project), so the marker they created
+ * was never read and the loop kept charging rounds. The brake now looks in the session's
+ * own working directory first and the process directory second, and the caller is told
+ * both paths so the next marker lands where the next check looks.
+ *
+ * {@link LOOP_STOP_ENV} still wins outright: a deployment that moved its controls means
+ * the one path it named, not either guess.
+ * @param sessionCwd - the working directory the session was created in, when known.
+ * @param root - the process directory; defaults to `process.cwd()`.
+ * @param env - environment to read the override from.
+ * @returns candidate paths, deduplicated, in the order they are checked.
+ */
+export declare function loopStopFiles(sessionCwd?: string, root?: string, env?: NodeJS.ProcessEnv): string[];
 /** Record type owned by this plugin: one admitted heartbeat continuation. */
 export declare const LOOP_ROUND_RECORD = "plugin:dsh-workflow/loop-round";
 declare module '@deepseek-ai/dsh-session' {
@@ -197,6 +225,15 @@ export interface LoopBrakesOptions {
     readonly disposed?: () => boolean;
     /** Stop marker path; read per heartbeat. */
     readonly stopFile?: () => string;
+    /**
+     * Directory the process-side candidate is resolved in; defaults to `process.cwd()`.
+     *
+     * A deployment that keeps its controls beside a fixed project points this at it, and a
+     * test needs it to describe a process directory that holds no marker.
+     */
+    readonly root?: string;
+    /** Environment the override is read from; defaults to `process.env`. */
+    readonly env?: NodeJS.ProcessEnv;
     /** Clock seam. */
     readonly now?: () => number;
 }
@@ -223,6 +260,7 @@ export declare function loopBrakeFacts(input: LoopBrakeInput & {
     readonly policy: LoopPolicy;
 }, observed: {
     readonly stopFile: boolean;
+    readonly stopFileAt?: string;
     readonly disposed: boolean;
     readonly now: number;
 }): LoopBrakeFacts;
