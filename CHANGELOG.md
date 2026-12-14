@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.17] - 2026-12-14
+
+### Fixed / 修复
+
+- **失败报告不再解释一个根本不存在的计划 / The failure report stops explaining a plan that does not exist** — 规划失败时，报告一边写「没有计划；共 0 个任务」，一边写「单线执行，因为这件事本身无法再拆」——再说一次，那是关于「怎么拆」的判断，可这一次根本没有计划。现在没有任务就没有这句话。 / A planning failure printed `Plan: no plan; 0 task(s)` and then "Single wave because the objective is one indivisible unit". No plan, no sentence.
+- **合成没给文字时，不再留一个空标题 / A blank summary says so** — 模型合成返回空白时，报告会印一个「最终答案：」后面跟一行空白，而这次运行的状态是「已完成」。现在写明「（合成没有给出任何文字）」。 / A whitespace summary left `Final answer:` over an empty line on a COMPLETED report; the absence is stated now.
+- **失败报告里的「可用代理上限」不再是 0 / The failure report quotes a real ceiling** — 审计记录里写的是 `maxTotalAgents=0`，像是这次运行只允许零个代理。现在按和其它报告同一条公式算出来。 / `failureReport` wrote `maxTotalAgents: 0`; it now comes from the same formula every other report uses.
+
 ## [1.3.16] - 2026-12-14
 
 ### Fixed / 修复
