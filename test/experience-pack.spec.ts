@@ -414,7 +414,7 @@ describe('4 — /workflow status answers from the session journal and the checkp
     })
     const session = realSession('status-resume')
     const result = workflowCommand().handler({ agent: { session }, rawInput: 'status' })
-    expect(result.text).toContain('- Resumable checkpoint: cancelled')
+    expect(result.text).toContain('- Checkpoint: cancelled at ')
     expect(result.text).toContain('Checkpointed in-flight calls: child-42 — 执行')
     expect(result.text).toContain('- Unfinished (1): b')
     expect(result.text).toContain('send the same request again')
