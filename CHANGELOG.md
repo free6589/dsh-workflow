@@ -7,6 +7,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.23] - 2026-12-14
+
+### Fixed / 修复
+
+- **验收表里的数字停在很早以前 / The acceptance table's numbers had drifted an order of magnitude** — 单元测试那行写「264 条 / 18 个文件」，实际是 2715 条通过、5 条跳过，共 159 个文件；另外三处单文件用例数也各差一点（脱敏 6→47、加载器 2→3、可靠性 18→19）。现在每个数字都标上「量在哪个提交上」。 / The suite row said 264 tests over 18 files; it is 2715 passed + 5 skipped over 159. Three per-file counts were restated too, and each number now carries the commit it was measured on.
+- **CI 那一行不再拿很久以前的绿色运行当证据 / The CI row no longer offers old runs as evidence** — 过去列了十四个早期的运行编号，它们确实全绿，但验的是早就消失的提交。现在运行编号和它验证的提交一起写，并写明规矩：一次绿色运行只对它评估的那个提交算数。 / Fourteen old run ids were listed with no commit attached; they evaluated commits that are long gone. The row now names the run with the commit it verified.
+
 ## [1.3.22] - 2026-12-14
 
 ### Fixed / 修复
