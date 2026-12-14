@@ -453,6 +453,10 @@
       // A status that could not name a release leaves nothing to install: no command, no
       // "finish the upgrade", no copy button. The body already says the list was unread.
       const blind = known !== undefined && known.latest === null
+      /** The Host named a release: the only state in which "nothing newer" is a verdict. */
+      const answered = known !== undefined && known.latest !== null
+      /** No command belongs on the card: nothing was read, or nothing newer exists. */
+      const nothingToDo = blind || (answered && !newer)
 
       /** Paint one status answer, or the reason there is none. */
       const applyStatus = (result) => {
@@ -539,9 +543,13 @@
           'data-action': 'update-install', 'data-gw-update-busy': true,
         }, t('update.installing'))
         : state.phase === 'latest'
+          // Still a check button: the answer "nothing newer" is a moment in time, and a
+          // release published after it can only be noticed by asking again. Disabling it
+          // left a reload as the only way to learn about a new release.
           ? h('button', {
-            type: 'button', style: styles.button, disabled: true, 'data-action': 'update-check',
-          }, t('update.state.latest'))
+            type: 'button', style: styles.button, disabled: state.checking === true, onClick: runCheck,
+            'data-action': 'update-check',
+          }, t('update.check'))
           : state.phase === 'check' && canInstall
             ? h('button', {
               type: 'button', style: styles.primary, disabled: state.checking === true, onClick: install,
@@ -566,8 +574,15 @@
         h('p', { style: styles.hint },
           blind
             ? t('update.body.blind', { current: readback })
-            : t('update.body', { current: readback, target, command })),
-        blind
+            // A Host that answered "nothing newer" must not then hand the reader
+            // `… #v<their own version>` and tell them to "upgrade with" it: a command that
+            // reinstalls what is already there, printed above the verdict saying there is
+            // nothing to upgrade. Before any answer the card keeps the static line, because
+            // the constant pair is this build's own opinion, not a release it found.
+            : answered && !newer
+              ? t('update.body.latest', { current: readback, target })
+              : t('update.body', { current: readback, target, command })),
+        nothingToDo
           ? null
           : h('p', { style: styles.mono, 'data-gw-update-command': true }, command),
         // The verdict needs an answer behind it. Before the first status `newer` is
@@ -608,13 +623,16 @@
             },
             t('update.failed', { message: state.error === undefined ? '?' : String(state.error) }))
           : null,
-        blind
+        // Everything that hands the reader a command to run — the line, the "paste it into
+        // a terminal" note and the copy button — follows the line's own condition: with
+        // nothing to upgrade, each of them offered a command that reinstalls this version.
+        nothingToDo
           ? null
           : h('p', { style: styles.hint, 'data-gw-update-terminal': true }, t('update.terminal')),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
           h('span', { style: styles.hint, 'data-gw-update-current': readback }, `${t('update.current')}: ${readback}`),
           primary,
-          blind
+          nothingToDo
             ? null
             : h('button', { type: 'button', style: styles.button, onClick: copy, 'data-action': 'update-copy' }, t('update.copy'))))
     }

@@ -761,3 +761,33 @@ describe('the update route, as the card calls it', () => {
     await expect(install('v0.13.32', undefined)).resolves.toMatchObject({ ok: false, code: 'update/transport' })
   })
 })
+
+describe('the card stops offering an upgrade it already made', () => {
+  it('prints no command and no copy button once the Host says nothing is newer', async () => {
+    // The body used to keep "Upgrade with: … #v<the installed version>" under a verdict
+    // saying there is nothing to upgrade — a command that reinstalls what is already there.
+    const same = { ...NEWER, update: { ...NEWER.update, latest: '0.13.31', current: '0.13.31', canInstall: false } }
+    const net = queueFetch([{ body: same }])
+    const card = mountCard({ t: en, updateFetch: net.fetchImpl })
+    const tree = await card.click('update-check')
+    const text = JSON.stringify(tree)
+    expect(verdictOf(tree)).toBe('latest')
+    expect(text).not.toContain('data-gw-update-command')
+    expect(text).not.toContain('update-copy')
+    expect(text).not.toContain('Upgrade with')
+    expect(text).toContain('Nothing to upgrade')
+  })
+
+  it('keeps the check button live after answering "latest"', async () => {
+    // A release published after that answer can only be noticed by asking again; the
+    // button used to go dead, leaving a page reload as the only way to learn about it.
+    const same = { ...NEWER, update: { ...NEWER.update, latest: '0.13.31', current: '0.13.31', canInstall: false } }
+    const first = queueFetch([{ body: same }])
+    const card = mountCard({ t: en, updateFetch: first.fetchImpl })
+    const latest = await card.click('update-check')
+    const button = walk(latest).find(node => node.props?.['data-action'] === 'update-check')
+    expect(button, 'a check button').toBeDefined()
+    expect(button?.props?.disabled).toBe(false)
+    expect(JSON.stringify(button)).toContain('Check for a newer release')
+  })
+})
