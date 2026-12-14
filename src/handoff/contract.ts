@@ -148,6 +148,14 @@ export const HANDOFF_ERRORS = {
     zh: '这条证据是空的：既没有路径、命令，也没有 checkpoint 标识。',
     en: 'This pointer is empty: it names no path, no command, and no checkpoint.',
   },
+  TOO_MANY_ITEMS: {
+    zh: '这一项超过条数上限：请合并或删减，不是补更多。',
+    en: 'This field is over its item limit: merge or drop items, do not add more.',
+  },
+  TOO_LONG_TEXT: {
+    zh: '这一项超过长度上限：请写短，不是补长。',
+    en: 'This field is over its length limit: write it shorter, not longer.',
+  },
 } as const satisfies Record<string, HandoffErrorText>
 
 /** Why a handoff operation failed. `field` drives test and caller branching. */
@@ -179,7 +187,7 @@ function nonEmptyString(value: unknown, path: string, max: number, missing: Hand
   }
   const trimmed: string = value.trim()
   if (trimmed.length > max) {
-    throw new HandoffContractError(path, missing, `exceeds ${max} characters / 超过 ${max} 字符`)
+    throw new HandoffContractError(path, HANDOFF_ERRORS.TOO_LONG_TEXT, `exceeds ${max} characters / 超过 ${max} 字符`)
   }
   return trimmed
 }
@@ -189,7 +197,7 @@ function stringList(value: unknown, path: string, maxItems: number, maxChars: nu
     throw new HandoffContractError(path, missing)
   }
   if (value.length > maxItems) {
-    throw new HandoffContractError(path, missing, `exceeds ${maxItems} items / 超过 ${maxItems} 条`)
+    throw new HandoffContractError(path, HANDOFF_ERRORS.TOO_MANY_ITEMS, `exceeds ${maxItems} items / 超过 ${maxItems} 条`)
   }
   return value.map((item: unknown, index: number) => {
     if (typeof item !== 'string' || item.trim() === '') {
@@ -197,7 +205,7 @@ function stringList(value: unknown, path: string, maxItems: number, maxChars: nu
     }
     const trimmed: string = item.trim()
     if (trimmed.length > maxChars) {
-      throw new HandoffContractError(`${path}[${index}]`, missing, `exceeds ${maxChars} characters / 超过 ${maxChars} 字符`)
+      throw new HandoffContractError(`${path}[${index}]`, HANDOFF_ERRORS.TOO_LONG_TEXT, `exceeds ${maxChars} characters / 超过 ${maxChars} 字符`)
     }
     return trimmed
   })
@@ -320,7 +328,12 @@ function carriedUnverified(entry: Record<string, unknown>): HandoffUnverifiedPoi
   const zh = text['zh']
   const en = text['en']
   if (typeof zh !== 'string' || typeof en !== 'string') return undefined
-  return { raw: bound(raw, HANDOFF_LIMITS.pointerChars), reason: { zh, en } }
+  // Every other string in this contract is bounded; a reason a caller writes is no
+  // exception, or one handoff can carry an unbounded paragraph into the verdict record.
+  return {
+    raw: bound(raw, HANDOFF_LIMITS.pointerChars),
+    reason: { zh: bound(zh, HANDOFF_LIMITS.itemChars), en: bound(en, HANDOFF_LIMITS.itemChars) },
+  }
 }
 
 function evidencePointer(entry: unknown): HandoffEvidencePointer {
@@ -350,7 +363,7 @@ export function assertHandoffContract(value: unknown): HandoffContract {
     throw new HandoffContractError('handoff.evidence', HANDOFF_ERRORS.MISSING_EVIDENCE)
   }
   if (evidenceRaw.length > HANDOFF_LIMITS.evidenceItems) {
-    throw new HandoffContractError('handoff.evidence', HANDOFF_ERRORS.MISSING_EVIDENCE, `exceeds ${HANDOFF_LIMITS.evidenceItems} items / 超过 ${HANDOFF_LIMITS.evidenceItems} 条`)
+    throw new HandoffContractError('handoff.evidence', HANDOFF_ERRORS.TOO_MANY_ITEMS, `exceeds ${HANDOFF_LIMITS.evidenceItems} items / 超过 ${HANDOFF_LIMITS.evidenceItems} 条`)
   }
   const evidence = evidenceRaw.map((item: unknown) => evidencePointer(item))
   const openQuestions = stringList(root['openQuestions'], 'handoff.openQuestions', HANDOFF_LIMITS.questionItems, HANDOFF_LIMITS.itemChars, HANDOFF_ERRORS.MISSING_OPEN_QUESTIONS)

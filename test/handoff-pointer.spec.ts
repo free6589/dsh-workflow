@@ -323,3 +323,34 @@ describe('a checkpoint id has to look like one', () => {
     }
   })
 })
+
+describe('check 2 needs four rows to read', () => {
+  const threeRows = ['做了什么：读完了账本', 'src/supervisor/checks.ts:239', '下一步：等调度验收'].join('\n')
+
+  it('fails a handoff that dropped the evidence row, even when row two looks like a pointer', () => {
+    const result = runDeterministicChecks({
+      row: rowOf(blockOf()), block: blockOf(), handoff: threeRows, tasks: tasks(), exists,
+    })
+    expect(result.ok).toBe(false)
+    expect(result.failures.map(failure => failure.criterion)).toContain('交接行数')
+  })
+
+  it('fails a handoff with an extra row for the same reason', () => {
+    const result = runDeterministicChecks({
+      row: rowOf(blockOf()), block: blockOf(),
+      handoff: ['做了什么：读完了', '证据：src/supervisor/checks.ts:239', '没做：无', '下一步：等验收', '附注：多写一行'].join('\n'),
+      tasks: tasks(), exists,
+    })
+    expect(result.ok).toBe(false)
+    expect(result.failures.map(failure => failure.criterion)).toContain('交接行数')
+  })
+
+  it('still passes the four-row handoff it always passed', () => {
+    const result = runDeterministicChecks({
+      row: rowOf(blockOf()), block: blockOf(),
+      handoff: ['做了什么：读完了', '证据：src/supervisor/checks.ts:239', '没做：无', '下一步：等验收'].join('\n'),
+      tasks: tasks(), exists,
+    })
+    expect(result.failures.map(failure => failure.criterion)).not.toContain('交接行数')
+  })
+})

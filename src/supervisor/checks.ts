@@ -255,6 +255,18 @@ export function runDeterministicChecks(input: BlockCheckInput): BlockCheckResult
   // throw away a handoff whose other three rows hold up; passing it silently
   // would call prose evidence.
   const lines = nonEmptyLines(handoff)
+  // The four rows are the handoff's whole contract, and every check below reads one by
+  // position. A handoff with three or five rows would have its evidence judged against
+  // whatever happens to sit second — a three-row handoff can drop the evidence row
+  // entirely and still pass, because the row that moved up looks like a pointer. Counting
+  // is what makes "exactly four" true instead of only documented.
+  if (lines.length !== 4) {
+    failures.push({
+      criterion: '交接行数',
+      evidence: String(lines.length) + ' 行',
+      why: '交接必须是四行：做了什么 / 证据 / 没做 / 下一步；行数不对时下面的判据会对错行',
+    })
+  }
   const evidenceLine = lines[1] ?? ''
   if (evidenceLine.length < 8) {
     failures.push({
