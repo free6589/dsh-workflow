@@ -213,6 +213,14 @@ export interface LoopSnapshot {
     readonly createdAt?: string;
     /** Most recent acknowledged delivery, when the Host saved one. */
     readonly lastDeliveredAt?: string;
+    /**
+     * False when the stored row still carries an older prompt than the switch would arm
+     * today — an edited template reaches an armed heartbeat only at the next open.
+     *
+     * Absent when the service has no prompt of its own to compare against (the auto-continue
+     * loop, whose text is built from the policy and carries no editable template).
+     */
+    readonly promptCurrent?: boolean;
 }
 /** Open request. `sessionId` is the session that receives every heartbeat. */
 export interface LoopOpenRequest {
