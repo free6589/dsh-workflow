@@ -546,6 +546,15 @@ describe('client settings page bundle', () => {
   })
 })
 
+describe('the role row counts one backup as a backup', () => {
+  it('carries a singular key for a chain of one, in both languages', () => {
+    // A role with a single entry printed "1/3 backups".
+    expect(bundle.DSH_WORKFLOW_DICT['en']!['roles.countOne']).toBe('{count}/{limit} backup')
+    expect(bundle.DSH_WORKFLOW_DICT['zh']!['roles.countOne']).toBe('{count}/{limit} 条备用')
+    expect(bundle.DSH_WORKFLOW_DICT['en']!['roles.count']).toBe('{count}/{limit} backups')
+  })
+})
+
 describe('client settings page: bilingual copy (t42)', () => {
   it('ships exactly the two locales DSH ships, both complete', () => {
     expect(bundle.DSH_WORKFLOW_LOCALES).toEqual(['zh', 'en'])
@@ -4388,6 +4397,16 @@ describe('client model menu: the loop switch (one Host operation, two callers)',
     expect(end, 'the section ends where the page registration begins').toBeGreaterThan(start)
     return source.slice(start, end)
   })()
+
+  it('says one round, not "at most 1 rounds"', () => {
+    const one = { phase: 'ready' as const, loop: { open: true, sessionId: SESSION, intervalMinutes: 60, rounds: 1 } }
+    // A cap of one printed "Enabled · every 60 min · at most 1 rounds".
+    expect(loop.text(translator('en'), one as never)).toBe('Enabled · every 60 min · at most 1 round')
+    expect(loop.text(translator('zh'), one as never)).toBe('已启用 · 每 60 分钟 · 最多 1 轮')
+    // Two rounds keeps the plural sentence; the cap is still read from the stored rule.
+    expect(loop.text(translator('en'), { ...one, loop: { ...one.loop, rounds: 2 } } as never))
+      .toBe('Enabled · every 60 min · at most 2 rounds')
+  })
 
   it('pins the route and the action list to the Host, and the tool still refuses to open', async () => {
     // The path is the Host's own constant, not a second spelling of it.

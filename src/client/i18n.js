@@ -89,6 +89,7 @@
       'role.synthesizer': '5 · Wrap it up',
 
       'roles.count': '{count}/{limit} backups',
+      'roles.countOne': '{count}/{limit} backup',
       'roles.add': '+ Add a backup',
       'roles.remove': 'Remove',
       'roles.capPlaceholder': 'Cap…',
@@ -272,6 +273,7 @@
       // and the plugin cannot subtract without inventing a number. "Left" was a claim
       // that went stale after the first beat; the cap is the fact.
       'loop.switch.on': 'Enabled · every {minutes} min · at most {rounds} rounds',
+      'loop.switch.onOne': 'Enabled · every {minutes} min · at most {rounds} round',
       'loop.switch.onUnbounded': 'Enabled · every {minutes} min',
       'loop.switch.promptPending': 'template edited — turn it off and on to apply',
       'loop.switch.reading': 'Checking…',
@@ -286,6 +288,7 @@
       'iterate.switch.aria': 'Auto-iterate this session',
       'iterate.switch.off': 'Disabled',
       'iterate.switch.on': 'Enabled · every {minutes} min · at most {rounds} rounds',
+      'iterate.switch.onOne': 'Enabled · every {minutes} min · at most {rounds} round',
       'iterate.switch.onUnbounded': 'Enabled · every {minutes} min',
       'iterate.switch.promptPending': 'template edited — turn it off and on to apply',
       'iterate.switch.reading': 'Checking…',
@@ -422,6 +425,7 @@
       'role.synthesizer': '5 · 收尾',
 
       'roles.count': '{count}/{limit} 条备用',
+      'roles.countOne': '{count}/{limit} 条备用',
       'roles.add': '＋ 加备选',
       'roles.remove': '删',
       'roles.capPlaceholder': '上限…',
@@ -593,6 +597,7 @@
       'loop.switch.aria': '自动续跑当前会话',
       'loop.switch.off': '已关闭',
       'loop.switch.on': '已启用 · 每 {minutes} 分钟 · 最多 {rounds} 轮',
+      'loop.switch.onOne': '已启用 · 每 {minutes} 分钟 · 最多 {rounds} 轮',
       'loop.switch.onUnbounded': '已启用 · 每 {minutes} 分钟',
       'loop.switch.promptPending': '模板已改——关掉再打开才会生效',
       'loop.switch.reading': '读取中…',
@@ -607,6 +612,7 @@
       'iterate.switch.aria': '自动迭代当前会话',
       'iterate.switch.off': '已关闭',
       'iterate.switch.on': '已启用 · 每 {minutes} 分钟 · 最多 {rounds} 轮',
+      'iterate.switch.onOne': '已启用 · 每 {minutes} 分钟 · 最多 {rounds} 轮',
       'iterate.switch.onUnbounded': '已启用 · 每 {minutes} 分钟',
       'iterate.switch.promptPending': '模板已改——关掉再打开才会生效',
       'iterate.switch.reading': '查看中…',

@@ -1110,16 +1110,16 @@ export function stopNarration(report: WorkflowReport, lang: 'zh' | 'en', inFligh
     : total === 0
       ? 'No task had produced a result yet.'
       : left === 0
-        ? `All ${done} item(s) were finished, with nothing left over.`
+        ? `All ${pluralItems(done)} ${done === 1 ? 'was' : 'were'} finished, with nothing left over.`
         : done === 0
-          ? `None of the ${left} item(s) were finished.`
-          : `${done} item(s) were finished and ${left} are still unfinished.`
+          ? `None of the ${pluralItems(left)} ${left === 1 ? 'was' : 'were'} finished.`
+          : `${pluralItems(done)} ${done === 1 ? 'was' : 'were'} finished and ${left} ${left === 1 ? 'is' : 'are'} still unfinished.`
   // The resume half is only true for a stop that kept its work, which is every
   // cause above: `keepCancelledWork` repairs the stopped value instead of
   // discarding it, and a failure report simply has nothing to keep.
   const running = inFlight === undefined || inFlight <= 0 ? '' : zh
     ? `；停下时还有 ${inFlight} 个子代理在跑，它们也记进了恢复点`
-    : `; the ${inFlight} child call(s) still running were written to the checkpoint too`
+    : `; the ${inFlight} child ${inFlight === 1 ? 'call' : 'calls'} still running ${inFlight === 1 ? 'was' : 'were'} written to the checkpoint too`
   const resume = zh
     ? `原样再发一次就接着跑，已经做好的不会重做${running}。`
     : `Sending the same request again picks up from here; work already finished is not redone${running}.`
@@ -1127,6 +1127,19 @@ export function stopNarration(report: WorkflowReport, lang: 'zh' | 'en', inFligh
   // needs the break or the ledger prints "manual stop.All 0 item(s) were finished".
   const joiner = zh ? '' : ' '
   return `${why}${joiner}${outcome}${joiner}${resume}`
+}
+
+/**
+ * A count with its noun, in the singular when the count is one.
+ *
+ * The stop message printed `All 1 item(s) were finished`: a hedge standing in for the
+ * grammar, in a sentence the operator reads when a run stops. `(s)` is a log-file habit,
+ * and it also carried the wrong verb.
+ * @param count - how many items.
+ * @returns `1 item` or `N items`.
+ */
+function pluralItems(count: number): string {
+  return `${count} ${count === 1 ? 'item' : 'items'}`
 }
 
 /**

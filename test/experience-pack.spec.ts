@@ -212,7 +212,7 @@ describe('1 — a stopped run says why, what survived, and that resending contin
     const english = deliverReport(stoppedReport('unloaded'), { lang: 'en' }).human
     expect(english).toContain('the plugin was unloaded')
     expect(english).toContain('not a timeout')
-    expect(english).toContain('1 item(s) were finished')
+    expect(english).toContain('1 item was finished')
     // A deadline keeps its existing advice: that text already says "not your fault".
     const deadline = deliverReport(stoppedReport('deadline'), { lang: 'zh' }).human
     expect(deadline).toContain('这次卡在外部服务或时限上')
@@ -228,14 +228,14 @@ describe('1 — a stopped run says why, what survived, and that resending contin
     expect(zh).not.toContain('已经做完 0 项')
     const en = deliverReport(noTaskReport(), { lang: 'en' }).human
     expect(en).toContain('No task had produced a result yet')
-    expect(en).not.toContain('All 0 item(s) were finished')
+    expect(en).not.toContain('All 0 items were finished')
   })
 
   it('breaks the English sentences apart instead of running them together', () => {
-    // "…not a manual stop.All 1 item(s)…" was the ledger's own output before this.
+    // "…not a manual stop.All 1 items…" was the ledger's own output before this.
     const ledger = machineLedger(stoppedReport('unloaded'))
     expect(ledger).not.toMatch(/stop\.[A-Z]/)
-    expect(ledger).toMatch(/not a manual stop\. 1 item\(s\) were finished/)
+    expect(ledger).toMatch(/not a manual stop\. 1 item was finished/)
   })
 
   it('renders the same account in the machine ledger', () => {

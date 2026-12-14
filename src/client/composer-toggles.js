@@ -451,8 +451,9 @@
         if (state.phase === 'failed') return failureText(t, state.code, state.error)
         if (loop === undefined || loop.open !== true) return t(`${textPrefix}.switch.off`)
         const minutes = typeof loop.intervalMinutes === 'number' ? String(loop.intervalMinutes) : '?'
+        // One round is one round: "at most 1 rounds" was printed for a cap of one.
         const line = typeof loop.rounds === 'number'
-          ? t(`${textPrefix}.switch.on`, { minutes, rounds: String(loop.rounds) })
+          ? t(`${textPrefix}.switch.on${loop.rounds === 1 ? 'One' : ''}`, { minutes, rounds: String(loop.rounds) })
           : t(`${textPrefix}.switch.onUnbounded`, { minutes })
         // An edited template cannot reach a heartbeat the Schedule already holds; it is
         // rewritten at the next open. Saying so is the difference between a switch that
