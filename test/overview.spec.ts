@@ -112,7 +112,7 @@ describe('overview: both registries, each in its own group', () => {
     const view = gatherOverview({ runs: [], board: boardRead([]) })
     expect(view).toEqual({
       runs: { running: [], finished: [], finishedCount: 0, completedCount: 0 },
-      board: { present: true, readable: true, cards: [], waiting: 0, columns: { backlog: 0, todo: 0, running: 0, done: 0, failed: 0 }, unknownColumns: 0 },
+      board: { present: true, readable: true, cards: [], waiting: 0, columns: { backlog: 0, todo: 0, running: 0, done: 0, failed: 0 }, unknownColumns: 0, offBoard: 0 },
     })
     const text = renderOverview(view, 'zh')
     expect(text).toContain('工作流：这个插件实例没有保留任何运行。')
@@ -255,5 +255,57 @@ describe('overview tool: registered, read-only, honest about a missing board', (
     expect(value.runs.finished).toEqual([])
     expect(tool.output.render({}, value)[0]!.text).toContain('没有保留任何运行')
     await ctx.dispose()
+  })
+})
+
+describe('what the board no longer shows', () => {
+  const card = (id: string, status: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ id, title: 'Card ' + id, status, ...extra })
+
+  it('counts an archived or hidden card apart instead of as waiting work', () => {
+    const view = gatherOverview({
+      runs: [],
+      board: { present: true, snapshot: { tasks: [
+        card('a', 'todo'),
+        card('b', 'todo', { archivedAt: 1_700_000_000_000 }),
+        card('c', 'todo', { hidden: true }),
+      ] } },
+    })
+    expect(view.board.waiting).toBe(1)
+    expect(view.board.offBoard).toBe(2)
+    const text = renderOverview(view, 'zh')
+    expect(text).toContain('待接 1 张')
+    expect(text).toContain('另有 2 张已归档或隐藏')
+    // The waiting row list must not name a card the board does not show.
+    expect(text).not.toContain('Card b')
+    expect(text).not.toContain('Card c')
+  })
+
+  it('leaves an unarchived card on the board', () => {
+    const view = gatherOverview({ runs: [], board: { present: true, snapshot: { tasks: [card('a', 'todo', { archivedAt: null })] } } })
+    expect(view.board.waiting).toBe(1)
+    expect(view.board.offBoard).toBe(0)
+  })
+})
+
+describe('what a run row says', () => {
+  const run = (extra: Record<string, unknown>): Record<string, unknown> => ({
+    runId: 'r1', status: 'failed', startedAt: '2026-12-14T00:00:00.000Z', elapsedMs: 61_000, objective: 'obj', ...extra,
+  })
+
+  it('keeps the reason a run ended and whether the plugin was unloaded', () => {
+    const cancelled = gatherOverview({ runs: [run({ cancelled: true })] as never, board: { present: false } })
+    expect(cancelled.runs.finished[0]?.cancelled).toBe(true)
+    expect(renderOverview(cancelled, 'zh')).toContain('已取消')
+
+    const failed = gatherOverview({ runs: [run({ error: 'child died' })] as never, board: { present: false } })
+    expect(failed.runs.finished[0]?.error).toBe('child died')
+    expect(renderOverview(failed, 'zh')).toContain('child died')
+  })
+
+  it('lists at most eight runs and says how many it left out', () => {
+    const many = Array.from({ length: 20 }, (_, index) => run({ runId: 'r' + String(index) })) as never
+    const text = renderOverview(gatherOverview({ runs: [many].flat(), board: { present: false } }), 'zh')
+    expect(text).toContain('还有 12 路运行未列出')
+    expect(text.split('\n').length).toBeLessThanOrEqual(11)
   })
 })

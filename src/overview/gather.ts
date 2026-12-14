@@ -42,6 +42,18 @@ export interface OverviewRun {
   objective: string
   /** The conversation that owns the run, when the agent exposed one. */
   sessionId?: string
+  /**
+   * True when the plugin's own unload closed the run rather than the run failing.
+   *
+   * The registry already separates these (`BackgroundRunView.cancelled`), and the rest of
+   * the plugin reports them differently, so a view that dropped the field would read a
+   * shutdown as a failure.
+   */
+  cancelled?: boolean
+  /** Why the run ended without a report, when the registry recorded a reason. */
+  error?: string
+  /** What the run warned about, when it warned at all. */
+  warnings?: string[]
 }
 
 /** One card, flattened to the fields the view shows. */
@@ -52,6 +64,10 @@ export interface OverviewCard {
   status: string
   /** Present only on a subtask. */
   parentId?: string
+  /** The board's own archive stamp, when it carries one: such a card is off the board. */
+  archivedAt?: unknown
+  /** True when the board hides the card; hidden is off the board too. */
+  hidden?: unknown
 }
 
 /** The column words this module knows by name. */
@@ -74,6 +90,14 @@ export interface OverviewBoard {
   columns: Record<OverviewColumn, number>
   /** Cards whose column word this module does not know, counted apart from the rest. */
   unknownColumns: number
+  /**
+   * Cards the board no longer shows — archived, or hidden off it.
+   *
+   * `src/card-import/select.ts` refuses to take one of these for the same reason: an
+   * archived card is not work waiting to be picked up. Counting them here would tell a
+   * reader there is work on a board that shows none, so they are counted apart.
+   */
+  offBoard: number
 }
 
 /** The unified answer: two groups, side by side, never added together. */
@@ -142,9 +166,19 @@ function parseCards(snapshot: unknown): OverviewCard[] | undefined {
     }
     const parentId = row['parentId']
     if (typeof parentId === 'string' && parentId !== '') card.parentId = parentId
+    // Kept, not dropped: the count of cards the board no longer shows is a fact about the
+    // board, and a reader who sees the count can ask why it is not zero.
+    if (row['archivedAt'] !== undefined) card.archivedAt = row['archivedAt']
+    if (row['hidden'] !== undefined) card.hidden = row['hidden']
     cards.push(card)
   }
   return cards
+}
+
+/** Whether the board no longer shows a card: archived, or hidden off it. */
+function isOffBoard(card: OverviewCard): boolean {
+  if (card.archivedAt !== undefined && card.archivedAt !== null) return true
+  return card.hidden === true
 }
 
 /** The board half: absence, unreadable, or the cards themselves. */
@@ -156,17 +190,23 @@ function boardView(read: BoardRead): OverviewBoard {
     waiting: 0,
     columns: { backlog: 0, todo: 0, running: 0, done: 0, failed: 0 },
     unknownColumns: 0,
+    offBoard: 0,
   })
   if (!read.present) return empty()
   const cards = parseCards(read.snapshot)
   if (cards === undefined) return empty()
   const columns: Record<OverviewColumn, number> = { backlog: 0, todo: 0, running: 0, done: 0, failed: 0 }
   let unknownColumns = 0
+  let offBoard = 0
   for (const card of cards) {
+    if (isOffBoard(card)) {
+      offBoard += 1
+      continue
+    }
     if ((OVERVIEW_COLUMNS as readonly string[]).includes(card.status)) columns[card.status as OverviewColumn] += 1
     else unknownColumns += 1
   }
-  return { present: true, readable: true, cards, waiting: columns.todo, columns, unknownColumns }
+  return { present: true, readable: true, cards, waiting: columns.todo, columns, unknownColumns, offBoard }
 }
 
 /** One run, flattened. */
@@ -179,6 +219,9 @@ function runOf(view: BackgroundRunView): OverviewRun {
     objective: view.objective,
   }
   if (view.sessionId !== undefined) row.sessionId = view.sessionId
+  if (view.cancelled !== undefined) row.cancelled = view.cancelled
+  if (view.error !== undefined) row.error = view.error
+  if (view.warnings !== undefined && view.warnings.length > 0) row.warnings = view.warnings
   return row
 }
 
@@ -215,19 +258,31 @@ export function gatherOverview(input: {
 const OBJECTIVE_CHARS = 60
 /** How many waiting cards the text lists before it says how many it left out. */
 const WAITING_ROWS = 8
+/** How many runs the text lists before it says how many it left out. */
+const RUN_ROWS = 8
 
 /** Clip for display only; the record itself is never clipped. */
 function clip(text: string): string {
   return text.length <= OBJECTIVE_CHARS ? text : text.slice(0, OBJECTIVE_CHARS) + '…'
 }
 
-/** One run row. */
+/**
+ * One run row.
+ *
+ * A cancelled run reads as cancelled and a failed one carries its reason: the registry
+ * records both, and a row that said only "not passed" would send the reader to the JSON to
+ * find out whether the work failed or the plugin was unloaded.
+ */
 function runRow(run: OverviewRun, lang: ReportLang): string {
   const word = run.status === 'running' ? (lang === 'zh' ? '在跑' : 'running') : RECEIPT_COPY[lang].statusWord(run.status)
   const elapsed = formatElapsed(run.elapsedMs)
+  const tail: string[] = []
+  if (run.cancelled === true) tail.push(lang === 'zh' ? '已取消' : 'cancelled')
+  if (run.error !== undefined && run.error !== '') tail.push(clip(run.error))
+  const suffix = tail.length === 0 ? '' : (lang === 'zh' ? '｜' : ' | ') + tail.join(lang === 'zh' ? '，' : ', ')
   return lang === 'zh'
-    ? '- ' + run.runId + ' ' + word + '（' + elapsed + '）：' + clip(run.objective)
-    : '- ' + run.runId + ' ' + word + ' (' + elapsed + '): ' + clip(run.objective)
+    ? '- ' + run.runId + ' ' + word + '（' + elapsed + '）：' + clip(run.objective) + suffix
+    : '- ' + run.runId + ' ' + word + ' (' + elapsed + '): ' + clip(run.objective) + suffix
 }
 
 /** The board summary line, including the two cases where there is nothing to count. */
@@ -257,6 +312,11 @@ function boardLine(board: OverviewBoard, lang: ReportLang): string {
   add(board.columns.failed, '失败', 'failed')
   add(board.columns.backlog, '积压', 'backlog')
   add(board.unknownColumns, '列不明', 'unknown column')
+  if (board.offBoard > 0) {
+    parts.push(lang === 'zh'
+      ? '另有 ' + String(board.offBoard) + ' 张已归档或隐藏（不在板上）'
+      : String(board.offBoard) + ' archived or hidden off the board')
+  }
   return (lang === 'zh' ? '任务板：' : 'Task board: ') + parts.join(lang === 'zh' ? '，' : ', ') + (lang === 'zh' ? '。' : '.')
 }
 
@@ -293,11 +353,18 @@ export function renderOverview(view: Overview, lang: ReportLang): string {
     else if (settled > 0) lines.push('Workflows: nothing running, ' + String(settled) + ' ' + settledEn + '.')
     else lines.push('Workflows: this plugin instance retains no run.')
   }
-  for (const run of view.runs.running) lines.push(runRow(run, lang))
-  for (const run of view.runs.finished) lines.push(runRow(run, lang))
+  const rows = [...view.runs.running, ...view.runs.finished]
+  const shown = rows.slice(0, RUN_ROWS)
+  for (const run of shown) lines.push(runRow(run, lang))
+  const runsLeft = rows.length - shown.length
+  if (runsLeft > 0) {
+    lines.push(lang === 'zh'
+      ? '……还有 ' + String(runsLeft) + ' 路运行未列出，见上面的 JSON。'
+      : '… ' + String(runsLeft) + ' more run(s); see the JSON above.')
+  }
   lines.push(boardLine(view.board, lang))
   if (view.board.readable && view.board.waiting > 0) {
-    const waiting = view.board.cards.filter(card => card.status === 'todo').slice(0, WAITING_ROWS)
+    const waiting = view.board.cards.filter(card => card.status === 'todo' && !isOffBoard(card)).slice(0, WAITING_ROWS)
     for (const card of waiting) {
       lines.push(lang === 'zh'
         ? '- 待接：' + (card.title === '' ? card.id : card.title + '（' + card.id + '）')
