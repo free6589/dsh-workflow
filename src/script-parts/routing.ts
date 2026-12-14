@@ -257,16 +257,40 @@ function adjudicateStall(guard, waits, remainingMs, done) {
 // equal by test/timeout.spec.ts). Unreadable input returns null; the caller
 // treats null as a kill.
 function parseGuardianVerdict(value) {
-  let word = '';
-  if (typeof value === 'string') {
-    word = value;
-  } else if (value && typeof value === 'object') {
-    if (typeof value.verdict === 'string') word = value.verdict;
-    else if (typeof value.reply === 'string') word = value.reply;
+  const exact = function (input) {
+    let word = '';
+    if (typeof input === 'string') {
+      word = input;
+    } else if (input && typeof input === 'object') {
+      if (typeof input.verdict === 'string') word = input.verdict;
+      else if (typeof input.reply === 'string') word = input.reply;
+    }
+    word = String(word).trim().toLowerCase();
+    return word === 'wait' || word === 'kill' || word === 'rescue' ? word : null;
+  };
+  const direct = exact(value);
+  if (direct !== null) return direct;
+  if (typeof value !== 'string') return null;
+  // The schema normally makes a child answer an object, but a gateway that flattens
+  // the answer hands the same JSON back as text. Reading that as unreadable kills a
+  // child the adjudicator meant to keep; only a leading word is taken as a fallback,
+  // so a reason that happens to contain "kill" cannot become the verdict.
+  // The fence marker is built from char codes: this file is embedded in a template
+  // literal, so a backtick written here would end the enclosing script.
+  const fence = String.fromCharCode(96, 96, 96);
+  const fenced = String(value).split('\n')
+    .filter(function (line) { return line.trim().indexOf(fence) !== 0; })
+    .join('\n').trim();
+  if (fenced.charAt(0) === '{') {
+    let parsed = null;
+    try { parsed = JSON.parse(fenced); } catch (error) { parsed = null; }
+    if (parsed !== null) {
+      const fromJson = exact(parsed);
+      if (fromJson !== null) return fromJson;
+    }
   }
-  word = String(word).trim().toLowerCase();
-  if (word === 'wait' || word === 'kill' || word === 'rescue') return word;
-  return null;
+  const leading = /^\s*(wait|kill|rescue)(?![a-z])/i.exec(String(value));
+  return leading === null ? null : leading[1].toLowerCase();
 }
 
 // Rule B in one line (mirror of src/timeout.ts guardianWaitMs): the extension is
@@ -284,12 +308,18 @@ function isChildTimeout(error) {
   return Boolean(error && typeof error === 'object' && typeof error.message === 'string' && error.message.indexOf('CHILD_TIMEOUT:') === 0);
 }
 
+function budgetLabel(ms) {
+  const safe = typeof ms === 'number' && isFinite(ms) && ms > 0 ? ms : 0;
+  if (safe < 60000) return Math.max(1, Math.round(safe / 1000)) + '-second';
+  return Math.round(safe / 60000) + '-minute';
+}
+
 function childTimeoutFailure(role) {
-  const minutes = Math.max(1, Math.round(childTimeoutMs / 60000));
+  const label = budgetLabel(childTimeoutMs);
   return {
     role: role,
     class: 'timeout',
-    reason: routeReason(role + ' call exceeded the ' + minutes + ' minute child budget and was settled as a timeout; retry with a smaller step'),
+    reason: routeReason(role + ' call exceeded the ' + label + ' child budget and was settled as a timeout; retry with a smaller step'),
     // A hung call is not evidence that another model would answer: the task
     // retries with new wording, so the chain stops here instead of advancing.
     switchModel: false,

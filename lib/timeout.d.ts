@@ -69,6 +69,15 @@ export declare function resolveChildTimeoutMs(value: unknown): number;
  * @returns a bounded, human-readable reason.
  */
 export declare function childTimeoutReason(role: string, childTimeoutMs: number): string;
+/**
+ * A child budget in words, without rounding it into a bigger number than it was.
+ *
+ * The budget may be set as low as one second, and "1 minute" for a 30-second bound is
+ * the kind of sentence that makes a reader stop trusting the rest of the report.
+ * @param ms - the budget in milliseconds.
+ * @returns "45 seconds", "90 seconds" or "3 minutes".
+ */
+export declare function budgetLabel(ms: number): string;
 /** Milliseconds one `wait` verdict extends a stalled call. */
 export declare const GUARDIAN_WAIT_MS = 300000;
 /** How many times one stalled call may be extended before the call attempt times out. */

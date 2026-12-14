@@ -91,8 +91,21 @@ export function resolveChildTimeoutMs(value: unknown): number {
  * @returns a bounded, human-readable reason.
  */
 export function childTimeoutReason(role: string, childTimeoutMs: number): string {
-  const minutes = Math.max(1, Math.round(childTimeoutMs / 60_000))
-  return `${role} call exceeded the ${minutes} minute child budget and was settled as a timeout; retry with a smaller step`
+  return `${role} call exceeded the ${budgetLabel(childTimeoutMs)} child budget and was settled as a timeout; retry with a smaller step`
+}
+
+/**
+ * A child budget in words, without rounding it into a bigger number than it was.
+ *
+ * The budget may be set as low as one second, and "1 minute" for a 30-second bound is
+ * the kind of sentence that makes a reader stop trusting the rest of the report.
+ * @param ms - the budget in milliseconds.
+ * @returns "45 seconds", "90 seconds" or "3 minutes".
+ */
+export function budgetLabel(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0
+  if (safe < 60_000) return `${Math.max(1, Math.round(safe / 1_000))}-second`
+  return `${Math.round(safe / 60_000)}-minute`
 }
 
 // -------------------------------------------------------- guardian (Q8) -----
@@ -131,18 +144,48 @@ export type GuardianVerdict = 'wait' | 'kill' | 'rescue'
  * @returns the verdict, or `undefined` when nothing readable was said.
  */
 export function parseGuardianVerdict(value: unknown): GuardianVerdict | undefined {
-  const verdict = typeof value === 'string'
-    ? value
-    : typeof value === 'object' && value !== null
-      ? (value as { verdict?: unknown }).verdict
-      : undefined
-  const reply = typeof verdict === 'string'
-    ? verdict
-    : typeof value === 'object' && value !== null && typeof (value as { reply?: unknown }).reply === 'string'
-      ? (value as { reply: string }).reply
-      : ''
+  const direct = exactVerdict(value)
+  if (direct !== undefined) return direct
+  if (typeof value !== 'string') return undefined
+  // A schema-carrying child normally answers an object, but a gateway that flattens
+  // the result hands back the same answer as text — `{"verdict":"wait"}` or a fenced
+  // block around it. Reading that as "no answer" kills a child the adjudicator meant
+  // to keep, which is the expensive direction. Only a leading word is accepted as a
+  // fallback, never a word found anywhere: a reason that says "no need to kill it"
+  // must not be read as `kill`.
+  return verdictInJson(value) ?? leadingVerdict(value)
+}
+
+/** The verdict when the value is already exact: an object field, or a bare word. */
+function exactVerdict(value: unknown): GuardianVerdict | undefined {
+  const field = typeof value === 'object' && value !== null ? (value as { verdict?: unknown }).verdict : undefined
+  const reply = typeof field === 'string'
+    ? field
+    : typeof value === 'string'
+      ? value
+      : typeof value === 'object' && value !== null && typeof (value as { reply?: unknown }).reply === 'string'
+        ? (value as { reply: string }).reply
+        : ''
   const word = reply.trim().toLowerCase()
   return word === 'wait' || word === 'kill' || word === 'rescue' ? word : undefined
+}
+
+/** The verdict inside a JSON answer that arrived as text, fences and all. */
+function verdictInJson(text: string): GuardianVerdict | undefined {
+  const fenced = /^\s*```[a-z]*\s*\n([\s\S]*?)\n?\s*```\s*$/iu.exec(text)
+  const body = (fenced === null ? text : fenced[1] ?? '').trim()
+  if (!body.startsWith('{')) return undefined
+  try {
+    return exactVerdict(JSON.parse(body))
+  } catch {
+    return undefined
+  }
+}
+
+/** The verdict a reply opens with, for a child that answers `wait (still building)`. */
+function leadingVerdict(text: string): GuardianVerdict | undefined {
+  const match = /^\s*(wait|kill|rescue)\b/iu.exec(text)
+  return match === null ? undefined : match[1]!.toLowerCase() as GuardianVerdict
 }
 
 /**

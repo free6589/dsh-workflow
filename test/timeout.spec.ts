@@ -14,6 +14,7 @@ import {
   childTimeoutReason,
   guardianDecision,
   guardianWaitMs,
+  budgetLabel,
   parseGuardianVerdict,
   resolveChildTimeoutMs,
   timeoutTierAt,
@@ -108,8 +109,30 @@ describe('timeout tiers', () => {
   it('says which call overran and what to do next', () => {
     const reason = childTimeoutReason('worker', DEFAULT_CHILD_TIMEOUT_MS)
     expect(reason).toContain('worker')
-    expect(reason).toContain('120 minute')
+    expect(reason).toContain('120-minute')
     expect(reason).toContain('retry')
+  })
+
+  it('names a short budget in seconds instead of rounding it up to a minute', () => {
+    // The budget may be set as low as one second; "1 minute" for a 30-second bound is
+    // the kind of sentence that makes a reader stop trusting the rest of the report.
+    expect(budgetLabel(30_000)).toBe('30-second')
+    expect(budgetLabel(1_000)).toBe('1-second')
+    expect(budgetLabel(60_000)).toBe('1-minute')
+    expect(budgetLabel(7_200_000)).toBe('120-minute')
+    expect(childTimeoutReason('worker', 30_000)).toContain('30-second child budget')
+  })
+
+  it('reads a verdict that arrived as JSON text, as text words, or not at all', () => {
+    // A gateway that flattens the structured answer hands back the same JSON as text;
+    // reading that as unreadable kills a child the adjudicator meant to keep.
+    expect(parseGuardianVerdict('{"verdict":"wait","reason":"building"}')).toBe('wait')
+    expect(parseGuardianVerdict('{"verdict":"rescue"}')).toBe('rescue')
+    expect(parseGuardianVerdict('wait (still building)')).toBe('wait')
+    // The leading word is the verdict; a reason that mentions another verdict is not.
+    expect(parseGuardianVerdict('wait, no need to kill it')).toBe('wait')
+    expect(parseGuardianVerdict('{"verdict":"extend"}')).toBeUndefined()
+    expect(parseGuardianVerdict('{"reason":"building"}')).toBeUndefined()
   })
 
   it('keeps the command tier at two minutes', () => {
@@ -201,6 +224,23 @@ describe('Q8 guardian adjudication: the pure wait/kill rules', () => {
     expect(guardianDecision('rescue', 1, 300_000)).toBe('wait')
     expect(guardianDecision('rescue', 2, 600_000)).toBe('kill')
     expect(guardianDecision('rescue', 0, 0)).toBe('kill')
+  })
+
+  it('parses the same verdicts in the generated script as in the host copy', () => {
+    // The script owns the timer, so its copy is the one that decides at runtime. The
+    // two used to be pinned by name only, which let a formatting quirk mean "kill" in
+    // one and "wait" in the other. This evaluates the script's own function.
+    const body = /function parseGuardianVerdict\(value\) \{[\s\S]*?\n\}/u.exec(WORKFLOW_SCRIPT)
+    expect(body).not.toBeNull()
+    const scripted = new Function(`${body![0]}\nreturn parseGuardianVerdict`)() as (value: unknown) => string | null
+    const cases: unknown[] = [
+      { verdict: 'wait' }, { verdict: 'kill', reason: 'wedged' }, { verdict: 'rescue' },
+      { reply: 'WAIT' }, 'kill', '{"verdict":"wait"}', '{"verdict":"rescue"}',
+      'wait (still building)', 'wait, no need to kill it', '{"verdict":"extend"}', 'maybe', null, 42,
+    ]
+    for (const value of cases) {
+      expect(scripted(value), JSON.stringify(value)).toBe(parseGuardianVerdict(value) ?? null)
+    }
   })
 
   it('mirrors the wait rules in the generated script', () => {
