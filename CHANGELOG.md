@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.7] - 2026-12-14
+
+### Fixed / 修复
+
+- **派单时不再对「两块写同一个文件」闭嘴 / The preview warns about the plan's own collisions** — 出单预览过去只逐块挑毛病（没写验收、没写范围、依赖不存在的块），凡是「有了第二块才存在」的问题一律不报。实测：两块都写 `src/report.ts`、一块写 `src/` 另一块写 `src/report.ts`、两块同名、两块互相依赖——**全都只出一条「块数接近上限」**。而「没声明写范围」那条早就写了「并行时可能和别人撞文件」：声明了还撞，是更具体的一种。 / The preview only warned about each block in isolation. Two blocks writing `src/report.ts`, a directory containing another block's file, two blocks with the same title, two blocks depending on each other — all produced only the block-count note. The empty-scope warning already said a collision was possible; a declared collision is the same risk, one step more specific.
+- **依赖成环会在派单时就点出来 / A dependency cycle is named at order time** — 甲依赖乙、乙又依赖甲时，两块都永远等对方先被接受，**谁都关不了单**，而每次拒绝只说眼前这一块。现在预览直接画出环路 `甲 → 乙 → 甲`，自依赖也算。 / With 甲 depending on 乙 and 乙 on 甲, neither can ever close, and each refusal names only the block in front of it. The preview now prints the cycle and counts self-dependency as one.
+- **同名块会提示「依赖会指错块」/ Duplicate titles are called out** — 依赖是按标题匹配的，两块同名时这个匹配会指到先来的那一块。 / Dependencies match by title, so a duplicate title makes that match point at whichever came first.
+
 ## [1.3.6] - 2026-12-14
 
 ### Fixed / 修复
