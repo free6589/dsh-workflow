@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.26] - 2026-12-14
+
+### Fixed / 修复
+
+- **进度图说「还剩约 0 秒」，而活还在干 / "About 0s left" above work still running** — 估时按 5 秒一档取整，半数不到 2.5 秒的快任务就被抹平成 0，页面上于是写着还剩 0 秒。现在算出来不足 1 档就干脆不显示估时——这正是它自己文档里写的规则。 / The estimate rounds in 5s steps, so anything under 2.5s per level landed on 0 and the page promised zero seconds left.
+- **已经结束的运行里，还有格子写着「运行中」/ A call still drawn as working inside a stopped run** — 结束记录没带结果的调用，在一个已经停下的运行里继续画成「运行中」。现在读作「受阻」，和这一页其它地方用词一致。 / A row whose outcome was never reported kept spinning in a run that had ended.
+- **被取消的运行，把没做完的卡片说成「受阻」/ A cancelled run called its unfinished card blocked** — 那是取消，不是被卡住。任务卡、它的小进度条和计划框现在都跟着运行自己的说法走；聊天里那张流程图同步改了，两边不会再打架。 / A cancelled run's unfinished card read `blocked`; it now takes the run's own word, in the tab and in the chat flow alike.
+
 ## [1.3.25] - 2026-12-14
 
 ### Fixed / 修复
