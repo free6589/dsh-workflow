@@ -946,3 +946,37 @@ describe('the last lines of a report state only what is there', () => {
     expect(text).not.toContain('Wave reason')
   })
 })
+
+describe('a count of one reads as one in the report too', () => {
+  it('writes "1 task", not "1 task(s)", on the plan line', () => {
+    // The first line of every report carried the hedge: "Plan: caller; 1 task(s)".
+    const text = renderReport(assertWorkflowReport(report(), OBJECTIVE, config), { lang: 'en' })
+    expect(text).toContain('1 task; 1 verified')
+    expect(text).not.toContain('task(s)')
+  })
+
+  it('writes "1 finding" in the guard settlement', () => {
+    const settled = renderReport(assertWorkflowReport(report(), OBJECTIVE, config), {
+      lang: 'en',
+      guard: { findings: 1, terminated: 0, by: 'caller' },
+    })
+    expect(settled).toContain('1 finding')
+    expect(settled).not.toContain('finding(s)')
+  })
+})
+
+describe('the guard line counts in words, not in a hedge', () => {
+  it('says "1 finding", not "1 finding(s)"', () => {
+    const one = renderReport(assertWorkflowReport(report(), OBJECTIVE, config), {
+      lang: 'en',
+      guard: { findings: 1, terminated: 0, by: 'caller' },
+    })
+    expect(one).toContain('Guard: 1 finding, no subagent was terminated')
+    const two = renderReport(assertWorkflowReport(report(), OBJECTIVE, config), {
+      lang: 'en',
+      guard: { findings: 2, terminated: 2, by: 'deadline' },
+    })
+    expect(two).toContain('Guard: 2 findings, 2 subagents terminated')
+    for (const text of [one, two]) expect(text).not.toMatch(/finding\(s\)|subagent\(s\)/)
+  })
+})

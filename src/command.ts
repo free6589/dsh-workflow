@@ -41,6 +41,7 @@ import { homedir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { readModeRecord, setMode } from './mode.js'
+import { countOf } from './plural.js'
 import { redactError } from './redact.js'
 import type { ModeRecord } from './mode.js'
 import { isPromptShapedArgument, refuseDiscardedCommandPrompt } from './intake.js'
@@ -368,7 +369,7 @@ export function workflowStatusText(
   const guard = facts.guard
   lines.push(guard === undefined
     ? '- Guard: no guardian settlement recorded for this run'
-    : `- Guard: ${guard.findings} finding(s); ${guard.cancelled ? 'it cancelled the run' : 'it never terminated a subagent'}`)
+    : `- Guard: ${countOf(guard.findings, 'finding')}; ${guard.cancelled ? 'it cancelled the run' : 'it never terminated a subagent'}`)
   if (facts.inFlight.length > 0) {
     lines.push(`- Still in flight when the rows ended: ${facts.inFlight.map(member => `${member.childId ?? `#${member.seq}`}${member.phase === undefined ? '' : ` (${member.phase})`}`).join(', ')}`)
   }

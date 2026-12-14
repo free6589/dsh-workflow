@@ -10,6 +10,7 @@ import type { ReplanDecision } from './replan.js'
 import type { HandoffContract } from './handoff/contract.js'
 import { renderHandoffSection } from './handoff/render.js'
 import { maxTotalAgentsFor, routeBudgetFor } from './script.js'
+import { countOf } from './plural.js'
 import { shardCountFor, splitObjective } from './shards.js'
 import { planWaveReason, WAVE_LIMIT } from './waves.js'
 import { renderAuditTrail } from './report-audit.js'
@@ -1204,7 +1205,7 @@ export function guardLine(guard: GuardConclusion, lang: 'zh' | 'en'): string {
   if (zh) {
     return `守卫：${guard.findings} 条发现，${killed === 0 ? '未终止任何子代理' : `终止了 ${killed} 个子代理`}；${ended}。`
   }
-  return `Guard: ${guard.findings} finding(s), ${killed === 0 ? 'no subagent was terminated' : `${killed} subagent(s) terminated`}; ${ended}.`
+  return `Guard: ${countOf(guard.findings, 'finding')}, ${killed === 0 ? 'no subagent was terminated' : `${countOf(killed, 'subagent')} terminated`}; ${ended}.`
 }
 
 /**

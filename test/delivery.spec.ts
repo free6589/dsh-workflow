@@ -521,7 +521,7 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
     expect(ledger).toContain(MARKER)
     expect(ledger.indexOf(MARKER)).toBeLessThan(ledger.indexOf('Stop: '))
     expect(ledger).toContain('Stop: This run was stopped automatically when its time limit ran out')
-    expect(ledger.endsWith('Guard: 2 finding(s), no subagent was terminated; cancelled by the deadline.')).toBe(true)
+    expect(ledger.endsWith('Guard: 2 findings, no subagent was terminated; cancelled by the deadline.')).toBe(true)
     expect(ledger.length).toBeLessThanOrEqual(8_000)
   })
 })

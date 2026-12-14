@@ -47,6 +47,7 @@ import type { ExternalBridgeHost } from './external.js'
 import type { FinalStatus, WorkflowConfig, ResolvedConfig, TaskInput } from './types.js'
 import { installUpdateRoute } from './update-surface.js'
 import type { UpdateHostContext } from './update-surface.js'
+import { countOf } from './plural.js'
 
 export { Config, HARD_LIMITS } from './config.js'
 export { WorkflowInputError } from './input.js'
@@ -302,7 +303,7 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
       : (result.planned === 0
         ? 'Report ' + result.runId + ' (' + status + ') has no unfinished task; there is nothing to export.'
         : 'No task board on this profile: report ' + result.runId + ' (' + status + ') is drafted into '
-          + String(result.planned) + ' card(s) and nothing was created.'))
+          + countOf(result.planned, 'card') + ' and nothing was created.'))
     if (ids.length > 0) lines.push((result.board ? 'Created: ' : 'Draft cards: ') + ids.join(', '))
     for (const card of result.refused) lines.push('Refused: ' + card.cardId + ' — ' + card.message)
     for (const skip of result.skipped) lines.push('Skipped: ' + skip.taskId + ' — ' + skip.why)
@@ -340,7 +341,7 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
     }
     if (!result.board) lines.push('No task board on this profile: no card could be read and no run was started.')
     else if (!result.admitted) lines.push('Nothing was started: ' + (result.stopped ?? 'no card could run'))
-    else lines.push('Handed ' + String(result.taken.length) + ' card(s) to run ' + String(result.runId)
+    else lines.push('Handed ' + countOf(result.taken.length, 'card') + ' to run ' + String(result.runId)
       + '; read the result with ' + statusToolName + '.')
     if (result.admitted) {
       lines.push('Cards taken: ' + result.taken.map(entry => entry.title + ' (' + entry.cardId + ')').join(', '))
