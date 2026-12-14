@@ -1010,7 +1010,12 @@ export function currentFailureCount(members: readonly ProgressMemberFact[]): num
  * @param ended - whether `run-end` was seen for the run.
  * @returns the node state.
  */
-export function nodeState(members: readonly ProgressMemberFact[], ended: boolean): ProgressState {
+export function nodeState(
+  members: readonly ProgressMemberFact[],
+  ended: boolean,
+  /** Whether the run was cancelled: its unfinished rows went with it, they were not blocked. */
+  cancelled = false,
+): ProgressState {
   const recovered = recoveredFailureSeqs(members)
   const current = recovered.size === 0 ? members : members.filter((member) => !recovered.has(member.seq))
   const settled = current.filter((member) => member.outcome !== undefined)
@@ -1018,7 +1023,7 @@ export function nodeState(members: readonly ProgressMemberFact[], ended: boolean
   if (settled.some((member) => member.outcome === 'failed')) return 'failed'
   if (!ended && unsettled > 0) return 'doing'
   if (settled.length > 0 && settled.length === current.length && settled.every((member) => member.outcome === 'completed')) return 'done'
-  if (ended && unsettled > 0) return 'blocked'
+  if (ended && unsettled > 0) return cancelled ? 'cancelled' : 'blocked'
   if (settled.some((member) => member.outcome === 'cancelled')) return 'cancelled'
   if (settled.some((member) => member.outcome !== 'completed' && member.outcome !== 'cancelled')) return 'blocked'
   return 'pending'
@@ -1696,7 +1701,8 @@ export function deriveProgressFlow(run: ProgressRunFacts): ProgressFlow {
     ...middle.map((node): ProgressFlowNode => {
       // The step's colour is read off the whole step, before its rows are split: what one
       // plan task's own sub-node says may not repaint the step it hangs under.
-      const flowNode: ProgressFlowNode = { ...node, state: nodeState(node.members, ended) }
+      const cancelled = run.stopReason === 'cancelled'
+      const flowNode: ProgressFlowNode = { ...node, state: nodeState(node.members, ended, cancelled) }
       if (flowNode.kind !== 'execute' && flowNode.kind !== 'check' && flowNode.kind !== 'review') return flowNode
       // One bucket per plan task the step's own rows name, in `seq` order inside each. A row
       // whose phase names no task is not guessed at: it stays on the step.
