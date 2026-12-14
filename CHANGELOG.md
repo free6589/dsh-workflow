@@ -7,6 +7,17 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.15] - 2026-12-14
+
+### Added / 新增
+
+- **`/workflow status` 现在会说「有心跳正自己开着」/ The status answer names an armed heartbeat** — 心跳是唯一一种**你不用打字也会开跑**的运行方式，而这条回答过去从不提。忘了自己开过续跑的人，只能从额度账单上发现。现在每个开着的心跳一行：哪个开关、间隔多少分钟、最多几轮，以及**停止标记该放在哪个文件**。 / A heartbeat is the only run that starts without the user typing, and the answer never mentioned one. Each armed beat now gets a line: which switch, the cadence read back from the stored rule, the cap, and where to create the stop marker.
+
+### Fixed / 修复
+
+- **停止说明不再是命令行的黑话 / The stop instruction is not shell jargon** — 过去写 `touch <路径>`；现在写「创建这个文件：<路径>」。看这行的人不是程序员。 / It said `touch <path>`; it says "create this file: <path>" now.
+- **没有会话时不问调度器 / No scheduler call without a session** — 否则会拿空 id 去问，再把它的拒绝显示成一句吓人的「未知」。现在直接跳过，并有测试钉住。 / An empty id produced a refusal dressed up as a gap; the call is skipped and a test pins it.
+
 ## [1.3.14] - 2026-12-14
 
 ### Fixed / 修复
