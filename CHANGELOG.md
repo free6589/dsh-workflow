@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.12] - 2026-12-14
+
+### Fixed / 修复
+
+- **「已关闭」终于真的关闭了工作流 / The switch's "Disabled" now disables the workflow** — 输入框的开关和 `/workflow off` 会往会话里写一条 `enabled: false`。接单台六件工具、家规、团队路由、子代理都已经听它的话，**唯独 `dsh_workflow` 这个工具本身照开**——而它正是这个开关名字里说的那个东西。反证：把会话设成关，工具仍然返回了 `wfg-1`（一次真的开跑了）。现在明确拒绝并告诉你怎么开回来。 / The block tools, the house rules, the force-team route and delegated children all honoured the record; `dsh_workflow` itself started a run anyway. With the fix stashed the call resolved with a run id.
+- **「没有设置」不等于「关」/ Unset is not off** — 只有**明确写成 `enabled: false`** 才拒绝；从没碰过开关的会话是「没做决定」，仍然由部署默认值决定。否则所有没开过开关的人都会突然没有这个工具。 / Only an explicit `false` refuses. A session that never touched the switch has decided nothing, so `workflowDefault` still governs it.
+- **状态行与被拒的开关都说清「默认值在起作用」/ Both places say which default governs** — `/workflow status` 现在写「本会话没有设置过，运行按这个部署的默认值（开/关）决定」，读不到就说 `unknown`，不猜；输入框那句「尚未设置」也补上了同样的意思。 / The status line names the deployment default (or says `unknown` rather than guessing), and the switch copy says runs follow it.
+
 ## [1.3.11] - 2026-12-14
 
 ### Fixed / 修复
