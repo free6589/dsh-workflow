@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.28] - 2026-12-14
+
+### Fixed / 修复
+
+- **只读的宿主从来没被发现 / A read-only Host was never noticed** — 页面查的是单个设置项上的「可写」标记，而宿主把它放在整个视图上，于是这个判断从来没生效：所有控件照旧能改，每次保存都被拒。现在按真正的位置判断，并且**把原因写出来**——过去这一页是死的，一句话都不给。 / The page tested `entry.writable`; the Host declares it on the view, so the test never fired and every save was refused. The page now reads it where it lives and says why it cannot be edited.
+- **「没存上：有标红的地方，改完再点保存」说错了原因 / The refusal named a cause it cannot know** — 写入也可能因为「设置别处改过了」被拒，那时根本没有标红的地方。现在两种原因都说，并各自给出下一步。 / A refused write can also mean the document moved while the reader was editing; the sentence now names both.
+- **超限提示让你保存，可页面根本存不了 / The overrun banner promised a save the page could not make** — 提示说「在这里保存上限值这条就没了」，但页面显示的是已经钳制过的合法值，没有可改的东西，保存按钮是灰的：一份存着超限数值的旧配置，在这一页永远修不好。现在只要「超限」是唯一的待办，那条合法的写入会作为待保存操作提供给读者。 / The draft already shows the clamped value, so there was nothing to change and Save stayed disabled. The write the banner describes is now offered when an overrun is the only reason left to save.
+
 ## [1.3.27] - 2026-12-14
 
 ### Fixed / 修复
