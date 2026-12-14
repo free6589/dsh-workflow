@@ -66,6 +66,8 @@ export interface ReportCopy {
     incompleteRow(category: FailureCategory | undefined, reason: string): string;
     /** `(no failure reason recorded)` — a failed row with an empty error. */
     failureReasonMissing: string;
+    /** `(the synthesizer returned no text)` — a blank summary under `Final answer:`. */
+    summaryEmpty: string;
     /** `Confirmed evidence:` */
     confirmedHeading: string;
     /** `- a: criterion → evidence` */
