@@ -5,6 +5,10 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 ## [Unreleased]
 
+Nothing yet / 暂无
+
+## [1.3.29] - 2026-12-15
+
 ### Changed / 变更
 
 - **那一行的名字从「外部子代理」改成「子代理」 / That row is now called `子代理`, not `外部子代理`** — 它装的就是子代理，多出来的两个字只是让人多读一遍；英文同步改成 `Subagent`，家规那句提示跟着改（「{count} 个子代理绕开工作流干了活」）。旧会话里已经写下的记录不改写，仍显示当时的标签。 / It is a subagent; the extra word only made the line longer. English follows with `Subagent`, and the house-rule notice now reads "…subagent(s) did multi-step work without going through the workflow". Records already in old sessions are not rewritten and keep the label they were written with.
