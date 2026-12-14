@@ -51,7 +51,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
-import { normalizeWritePath } from '../paths.js'
+import { normalizeWritePath, pathsOverlap } from '../paths.js'
 import { quoteIsAssertion } from './approval.js'
 import { blocksFile, type BlockLedgerOptions } from './paths.js'
 import { appendBlockRowIfSplitMissing, canonicalJson, findBlockBySplit, sha256Hex } from './store.js'
@@ -369,6 +369,41 @@ function executionLabel(execution: BlockExecution): string {
   return execution === 'workflow' ? 'workflow 工作流' : 'foreman 调度'
 }
 
+
+/**
+ * A dependency cycle among the blocks, or nothing.
+ *
+ * Check 5 refuses to close a block whose dependency is not accepted, so a cycle is not a
+ * slow plan — it is a plan in which no member can ever close. It is cheap to see here,
+ * where the split is still being shown to the user, and impossible to repair from a close
+ * refusal that names only the block in front of it.
+ * @param blocks - the split's blocks, in order.
+ * @returns the titles on the cycle, joined, or undefined when the graph is acyclic.
+ */
+function dependencyCycle(blocks: readonly NormalizedBlock[]): string | undefined {
+  const byTitle = new Map(blocks.map(block => [block.title.trim(), block] as const))
+  const state = new Map<string, 'visiting' | 'done'>()
+  const walk = (title: string, path: string[]): string | undefined => {
+    const seen = state.get(title)
+    if (seen === 'done') return undefined
+    if (seen === 'visiting') return [...path.slice(path.indexOf(title)), title].join(' → ')
+    state.set(title, 'visiting')
+    for (const dependency of byTitle.get(title)?.dependsOn ?? []) {
+      const next = dependency.trim()
+      if (!byTitle.has(next)) continue
+      const found = walk(next, [...path, title])
+      if (found !== undefined) return found
+    }
+    state.set(title, 'done')
+    return undefined
+  }
+  for (const block of blocks) {
+    const found = walk(block.title.trim(), [])
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
 function collectWarnings(split: BlockSplit): string[] {
   const warnings: string[] = []
   const total = split.blocks.length
@@ -376,6 +411,30 @@ function collectWarnings(split: BlockSplit): string[] {
     warnings.push(`块数 ${total} 已到上限 ${BLOCK_INTAKE_LIMITS.blocksPerPreview}，再多就要拆成两单`)
   } else if (total >= BLOCK_INTAKE_LIMITS.blocksPerPreview - 1) {
     warnings.push(`块数 ${total} 接近上限 ${BLOCK_INTAKE_LIMITS.blocksPerPreview}，再加一块就到顶`)
+  }
+  // Plan health, not block health: things that only exist once there is more than one
+  // block. Each of these passes preview and only shows up later as a close that cannot
+  // succeed or a file two blocks overwrote, which is the expensive place to find them.
+  const seenTitles = new Map<string, number>()
+  for (const block of split.blocks) {
+    const key = block.title.trim()
+    seenTitles.set(key, (seenTitles.get(key) ?? 0) + 1)
+  }
+  for (const [title, count] of seenTitles) {
+    if (count > 1) warnings.push(`有两块都叫「${title}」：依赖是按标题匹配的，这里会指错块`)
+  }
+  for (let left = 0; left < split.blocks.length; left += 1) {
+    for (let right = left + 1; right < split.blocks.length; right += 1) {
+      const a = split.blocks[left]!
+      const b = split.blocks[right]!
+      const shared = a.writesPaths.find(one => b.writesPaths.some(other => pathsOverlap(one, other)))
+      if (shared === undefined) continue
+      warnings.push(`「${a.title}」和「${b.title}」都声明写 ${shared}：两块并行时会互相覆盖`)
+    }
+  }
+  const cycle = dependencyCycle(split.blocks)
+  if (cycle !== undefined) {
+    warnings.push(`依赖成环：${cycle}——每一块都在等对方先被接受，谁也开不了工`)
   }
   const titles = new Set(split.blocks.map((block) => block.title))
   split.blocks.forEach((block, index) => {
