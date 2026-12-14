@@ -406,14 +406,27 @@ async function startBrowser() {
           const timer = setTimeout(() => { child.kill('SIGKILL'); resolve() }, 3_000)
           child.once('exit', () => { clearTimeout(timer); resolve() })
         })
-        await rm(profile, { recursive: true, force: true })
+        await removeProfile(profile)
       },
     }
   } catch (error) {
     child.kill('SIGTERM')
-    await rm(profile, { recursive: true, force: true })
+    await removeProfile(profile)
     throw error
   }
+}
+
+/**
+ * Remove a throwaway Chromium profile, retrying the way its writer demands.
+ *
+ * The browser keeps writing under this directory while it shuts down, so a directory that
+ * was empty when it was listed can gain a file before `rmdir` runs: the delete then fails
+ * with ENOTEMPTY and turns a green visual run into a red job. `maxRetries` is Node's own
+ * answer to exactly that race, and it only applies to recursive removals.
+ * @param dir - the temporary profile directory.
+ */
+async function removeProfile(dir) {
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }
 
 async function waitForPaint(devtools) {
