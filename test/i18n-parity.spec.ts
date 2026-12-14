@@ -105,7 +105,7 @@ const REDESIGN_COPY: ReadonlyArray<readonly [key: string, zh: string, en: string
   ['progress.verify.isolated', '真机验', 'Real-machine check'],
   ['progress.verify.human', '用户视角验', 'User-perspective check'],
   ['progress.verify.ledger', '账面验', 'Ledger check'],
-  ['progress.panel.rings', '三步', 'Three steps'],
+  ['progress.panel.rings', '这张卡走过的步子', 'Steps this task walked'],
   ['progress.panel.checks', '三验', 'Three checks'],
   // The task panel's own keys (the operator's panel brief, §21 → the panel): the one
   // sentence under the title, the estimate and what it rests on, the three stuck verdicts,
@@ -129,11 +129,11 @@ const REDESIGN_COPY: ReadonlyArray<readonly [key: string, zh: string, en: string
   ['progress.panel.list', '{node} 的调用', 'Calls of {node}'],
   // The page manual (P2③, folded 2026-11-29): the question mark and the five standing words
   // inside its fold.
-  ['progress.panel.legend.traced', '亮线：走过的线', 'Lit wire: visited'],
-  ['progress.panel.legend.untraced', '暗线：没走的线', 'Dimmed wire: unvisited'],
-  ['progress.panel.legend.rings', '小方块：执行、检查、复核，走完一步绿一步', 'Squares: execute, check, review — each turns green as it finishes'],
+  ['progress.panel.legend.traced', '亮线：点中那一步自己的连线', "Lit wire: the traced step's own connections"],
+  ['progress.panel.legend.untraced', '暗线：其余连线', 'Dimmed wire: every other connection'],
+  ['progress.panel.legend.rings', '任务卡上的横格：它真走过的步子（执行、检查、复核），走完一步绿一格', 'Bars on a task card: the steps it walked (execute, check, review) — green once finished'],
   ['progress.panel.legend.checks', '三点：三验，账面验·真机验·用户视角验', 'Three dots: ledger / real-machine / user-perspective checks'],
-  ['progress.panel.legend.pending', '暗点是还没跑到，不是没过', 'Dim means not run yet, not failed'],
+  ['progress.panel.legend.pending', '暗色是没报到，不是没过', 'Dim means nothing was reported, never that it failed'],
   ['progress.panel.legend.help', '说明', 'Legend'],
   // The sheet a narrow screen draws an opened list in: what it holds, and the one control
   // that puts it away. Wide pages print neither word.
