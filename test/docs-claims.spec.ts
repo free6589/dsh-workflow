@@ -1,0 +1,44 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { FIXED_MAX_RETRIES, REMOVED_CONFIG_KEYS } from '../src/config.js'
+
+/**
+ * The architecture document is read as a description of what the code does. Four sentences
+ * had drifted away from it: `maxRetries` was described as a range ending at 3 while the
+ * resolver fixes it at 1, and `enforceGate`, `answerStrategy` and a bare `switchOn` were
+ * named as live settings after the keys were retired. This spec pins the two shapes that
+ * made those sentences wrong, so a future edit cannot quietly reintroduce them.
+ */
+const doc = readFileSync(new URL('../docs/ARCHITECTURE.md', import.meta.url), 'utf8')
+const lines = doc.split('\n')
+
+describe('the architecture doc describes the code that ships', () => {
+  it('never presents maxRetries as a range', () => {
+    // "default 1, hard maximum 3" reads as "you may configure 2 or 3"; the resolver ignores
+    // a stored value and always uses FIXED_MAX_RETRIES.
+    expect(FIXED_MAX_RETRIES).toBe(1)
+    // The line may mention a hard maximum for another limit; what it may not do is attach
+    // one to `maxRetries`.
+    const claims = lines.filter(line => /maxRetries[^.]{0,40}hard maximum/i.test(line))
+    expect(claims, claims.join('\n')).toEqual([])
+    // And the doc has to say what the value actually is.
+    expect(doc).toMatch(/`maxRetries` (is )?fixed at 1/)
+  })
+
+  it('names a retired key only in a sentence that says it is retired', () => {
+    const retired = ['enforceGate', 'answerStrategy', 'triageAsk', 'triageModel', 'instantReceipt', 'humanSummary']
+    for (const key of retired) {
+      expect(REMOVED_CONFIG_KEYS).toContain(key)
+      for (const line of lines.filter(entry => entry.includes(key))) {
+        expect(line, `${key}: ${line}`).toMatch(/retired|removed|does nothing|no longer/i)
+      }
+    }
+  })
+
+  it('spells the rate-limit switch with its live name', () => {
+    // `switchOn` is the retired key; `switchOnRateLimit` is the setting.
+    for (const line of lines.filter(entry => /`switchOn`/.test(entry))) {
+      expect(line, line).toMatch(/retired|removed|no longer/i)
+    }
+  })
+})
