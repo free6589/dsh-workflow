@@ -3997,7 +3997,10 @@
 
     /** The task sentence under the step sentence: how many task cards the figure draws, apart from the steps. */
     function progressPanelTaskLine(graph, t) {
-      return t('progress.panel.tasks', { count: graph.headline.taskCount })
+      // A one-task run printed "1 tasks in the figure": plural shapes need a singular one.
+      return graph.headline.taskCount === 1
+        ? t('progress.panel.tasksOne')
+        : t('progress.panel.tasks', { count: graph.headline.taskCount })
     }
 
     /**

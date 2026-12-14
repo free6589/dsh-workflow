@@ -173,8 +173,9 @@
       // The task panel: the one sentence under the title, the stuck line, the three duration
       // shapes, the two labels the graph itself carries (its reader name, and the name of the
       // control that opens a node's wires), and the sheet a narrow screen draws those calls in.
-      'progress.panel.step': 'Step {at} of {total}',
+      'progress.panel.step': 'Step {at} of {total} ({total} levels)',
       'progress.panel.tasks': '{count} tasks in the figure',
+      'progress.panel.tasksOne': 'one task in the figure',
       'progress.panel.eta': 'about {time} left',
       'progress.panel.etaBasis': 'from the {n} finished levels actually measured',
       'progress.panel.etaBasisOne': 'from the one finished level actually measured',
@@ -500,8 +501,9 @@
       'progress.verify.ledger': '账面验',
       // 任务面板：标题下那一句、卡住那一句、三种时长写法、图自己的读屏名与节点控件的名字，
       // 以及窄屏把调用摊开时那张抽屉的两个词。
-      'progress.panel.step': '第 {at} 步，共 {total} 步',
+      'progress.panel.step': '第 {at} 步，共 {total} 步（{total} 层流程）',
       'progress.panel.tasks': '图上 {count} 个任务',
+      'progress.panel.tasksOne': '图上 1 个任务',
       'progress.panel.eta': '还剩约 {time}',
       'progress.panel.etaBasis': '按 {n} 个已完成层的实测耗时推算',
       'progress.panel.etaBasisOne': '只按 1 个已完成层的实测耗时推算',
