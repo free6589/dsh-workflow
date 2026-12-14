@@ -128,7 +128,7 @@ export declare function displayCheckpointPath(path: string): string;
  * @param checkpointDirOverride - explicit checkpoint directory (tests, e2e lanes).
  * @returns The settled text (never empty).
  */
-export declare function workflowStatusText(session: Session | undefined, checkpointDirOverride?: string): string;
+export declare function workflowStatusText(session: Session | undefined, checkpointDirOverride?: string, deploymentDefault?: () => string): string;
 /**
  * The `/workflow` command definition: arg grammar owned by the handler.
  *
@@ -139,7 +139,15 @@ export declare function workflowStatusText(session: Session | undefined, checkpo
  * pure spelling test on the user's keyboard. Everything else is refused and
  * never touches the toggle.
  */
-export declare function workflowCommand(logger?: CommandLogger): WorkflowCommandDefinition;
+export interface WorkflowCommandOptions {
+    /**
+     * Reads the deployment's `workflowDefault`, so a status answer can say what an unset
+     * toggle means. The plugin's own config reader is a closure in `src/index.ts`; passing
+     * it keeps this module free of a second reader and lets a test pin either answer.
+     */
+    deploymentDefault?: () => string;
+}
+export declare function workflowCommand(logger?: CommandLogger, options?: WorkflowCommandOptions): WorkflowCommandDefinition;
 /**
  * Lazy-mount the `/workflow` command wherever a `commands` service is composed.
  *
@@ -149,5 +157,5 @@ export declare function workflowCommand(logger?: CommandLogger): WorkflowCommand
  * cordis context always exposes `inject`, and its fiber waits for the
  * `commands` service — never forcing the command onto no-command surfaces.
  */
-export declare function registerWorkflowCommand(ctx: Context, logger?: CommandLogger): void;
+export declare function registerWorkflowCommand(ctx: Context, logger?: CommandLogger, options?: WorkflowCommandOptions): void;
 //# sourceMappingURL=command.d.ts.map

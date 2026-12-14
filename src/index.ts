@@ -7,6 +7,7 @@ import { DEFAULT_ITERATE_TEMPLATE, FIXED_HISTORY_CHARS, FIXED_HISTORY_TURNS, FIX
   takeLimitOverruns, takeRemovedKeys } from './config.js'
 import { describeSurface, validateRoutes } from './settings.js'
 import { carryoverBounds, carryoverForSession } from './carryover.js'
+import { readModeRecord } from './mode.js'
 import { registerWorkflowCommand } from './command.js'
 import { buildHandoffCards, boardOf, createCards, DEFAULT_MAX_CARDS, HARD_MAX_CARDS } from './card-export/index.js'
 import type { HandoffCard, HandoffSkip } from './card-export/index.js'
@@ -410,7 +411,7 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
   // `/workflow [on|off]`: the per-session toggle command. Lazy `commands` mount,
   // exactly like plan-mode's `/plan` — interactive UIs only; headless surfaces
   // compose no commands service and stay governed by `workflowDefault`.
-  registerWorkflowCommand(ctx, logger)
+  registerWorkflowCommand(ctx, logger, { deploymentDefault: () => readConfig().workflowDefault })
 
   const parameters = {
     objective: {
@@ -511,6 +512,18 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
       }
       if (exec.signal.aborted) {
         throw new Error(`${config.toolName} cancelled before start`)
+      }
+      // "Disabled" has to mean disabled. The composer switch and `/workflow off` write an
+      // explicit `enabled: false` for this session; the block tools, the house rules and
+      // the force-team route already honour it, and this tool — the one the switch's own
+      // label is about — was the one that still ran. Only an explicit `false` refuses:
+      // a session that never touched the switch has decided nothing, and the deployment
+      // default still governs it.
+      if (readModeRecord(agent.session)?.enabled === false) {
+        throw new WorkflowInputError(
+          `${config.toolName} is switched off for this session: turn the workflow back on `
+          + '(the composer switch, or /workflow on) before starting a run',
+        )
       }
       const objective = args.objective.trim()
       if (!objective) throw new WorkflowInputError('objective must be a non-empty string')

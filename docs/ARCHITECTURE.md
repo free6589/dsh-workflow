@@ -743,6 +743,13 @@ A workflow starts only from an explicit `dsh_workflow` call (the model's, or the
 That is the whole entry surface — a scheduler delivery included, which is why the verified
 route below is an instruction and not a run of its own.
 
+An explicit `off` closes that surface: the composer switch and `/workflow off` write an
+`enabled: false` record for the session, and every entry — this tool, the six block tools,
+the house rules and the force-team route — reads it and refuses. The distinction that
+matters is *unset* versus *off*: a session that never touched the switch has decided
+nothing, so `workflowDefault` governs it and the tool runs; `/workflow status` names that
+default in words so the answer is never left to inference.
+
 ### Objective length boundary
 
 The objective limit is defined once as `TASK_LIMITS.objectiveChars` (`32_000`)
