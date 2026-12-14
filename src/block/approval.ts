@@ -56,6 +56,10 @@ const PUNCTUATION =
  */
 export function isApproveAnswer(text: string): boolean {
   if (typeof text !== 'string') return false
+  // A question is not a nod, and stripping punctuation is exactly what would erase the
+  // question mark: 「确认？」 reduces to 「确认」 and would read as a yes. Asked before the
+  // strip, it reads as what it is.
+  if (/[?？]/u.test(text)) return false
   const spaced = text
     .normalize('NFKC')
     .toLowerCase()
@@ -68,4 +72,50 @@ export function isApproveAnswer(text: string): boolean {
   if (APPROVAL_ANSWERS.has(compact)) return true
   const withoutSubject = compact.startsWith('我') ? compact.slice(1) : compact
   return withoutSubject !== compact && APPROVAL_ANSWERS.has(withoutSubject)
+}
+
+/**
+ * Whether the message actually says the quoted words, rather than merely containing them.
+ *
+ * `carriesQuote` answers "does this text appear", which is the right question for
+ * pointing at what a user wrote and the wrong one for reading a nod: 「先别确认」,
+ * 「不确认」 and 「我不会确认」 all contain the characters of 「确认」, and so does the
+ * question 「你确认过了吗？」. Reading any of those as approval starts work the user
+ * refused — the one failure this module's own doc calls out as the one to avoid.
+ *
+ * So the quote has to be the message's own assertion: no negation in the clause that
+ * leads into it, and no question after it. A hedge that survives both is still an
+ * approval word, which is the trade this desk already makes — but a negation or a
+ * question is a refusal, and neither is forgiven.
+ */
+export function quoteIsAssertion(message: string, quote: string): boolean {
+  const needle = quote.replace(/\s+/gu, '')
+  if (needle === '') return false
+  const flat = message.replace(/\s+/gu, '')
+  const at = flat.indexOf(needle)
+  if (at === -1) return false
+  const end = at + needle.length
+  const clause = clauseBefore(flat, at)
+  if (NEGATION_IN_CLAUSE.test(clause)) return false
+  // Punctuation between the quote and the question mark means the question is about
+  // something else: 「确认。还要我做别的吗？」 is an approval with a question after it.
+  const rest = flat.slice(end)
+  const stop = rest.search(/[。！!；;，,、]/u)
+  const tail = stop === -1 ? rest : rest.slice(0, stop)
+  return !/[?？]/u.test(tail)
+}
+
+/** Clause separators: what ends one statement and starts the next. */
+const CLAUSE_BREAK = /[。！？!?；;，,、：:…\n]/u
+
+/** A negation anywhere in the clause that leads into the quote. */
+const NEGATION_IN_CLAUSE = /(?:不|别|没|勿|甭|未|非|否|no|not|never|cancel|stop|don'?t)/iu
+
+/** The text between the last clause break and the quote. */
+function clauseBefore(flat: string, at: number): string {
+  const head = flat.slice(Math.max(0, at - 40), at)
+  const breaks = [...head.matchAll(new RegExp(CLAUSE_BREAK.source, 'gu'))]
+  const last = breaks.length === 0 ? undefined : breaks[breaks.length - 1]
+  const cut = last === undefined || last.index === undefined ? 0 : last.index + last[0].length
+  return head.slice(cut)
 }

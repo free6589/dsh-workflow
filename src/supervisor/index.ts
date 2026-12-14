@@ -128,10 +128,22 @@ export async function runBlockSupervisor(input: BlockSupervisorInput): Promise<B
     ...scopeOnly && input.override !== undefined ? { override: input.override } : {},
   })
 
+  // A scope-only veto is the one a human may overrule; anything else is not overridable.
+  const overridden = scopeOnly && input.override !== undefined
+
   // 2. The same evidence never earns a second verdict line.
+  //
+  // "The same evidence" is what the hash covers, and the hash does not cover the machine:
+  // it is the words and the plan. A block that passed on these words and then lost a
+  // declared artifact would otherwise keep answering `pass` — replaying a verdict the
+  // filesystem no longer supports — while check 3 fails on every other path. So the
+  // earlier verdict is returned only when today's deterministic checks agree with it: a
+  // stored pass is replayed while the checks pass, and a stored veto while they fail.
   const existing = await verdictsFor(row.id, options)
   const last = existing[existing.length - 1]
-  if (last !== undefined && last.evidenceHash === evidenceHash) {
+  const checksFailNow = checks.failures.length > 0 && !overridden
+  const verdictAgrees = checksFailNow === (last?.outcome === 'veto')
+  if (last !== undefined && last.evidenceHash === evidenceHash && verdictAgrees) {
     return {
       outcome: last.outcome,
       verdict: last,
@@ -173,9 +185,6 @@ export async function runBlockSupervisor(input: BlockSupervisorInput): Promise<B
     by: 'plugin:block-supervisor' as const,
     evidenceHash,
   }
-
-  // A scope-only veto is the one a human may overrule; anything else is not overridable.
-  const overridden = scopeOnly && input.override !== undefined
 
   if (!checks.ok && !overridden) {
     return await write({

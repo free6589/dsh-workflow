@@ -619,3 +619,32 @@ describe('the ledger stays append-only', () => {
     expect(rows.skipped).toHaveLength(0)
   })
 })
+
+describe('a replayed verdict has to still be true', () => {
+  // Inside the approved scope (src/block) and closed without the judge, so the row that
+  // gets replayed is a `skipped` one and the artifact check is the only thing that moves.
+  const writes = (): BlockTaskRow[] => [{
+    id: 't1', title: '写笔记', objective: '写一段笔记', acceptanceCriteria: [...CRITERIA], writesPaths: ['src/block/notes.md'],
+  }]
+
+  it('stops replaying a stored verdict once a declared artifact is gone', async () => {
+    let present = true
+    const exists = (path: string): boolean => path.endsWith('notes.md') ? present : true
+    const first = await judge({ tasks: writes(), exists, judge: false })
+    expect(first.outcome.outcome).toBe('skipped')
+
+    present = false
+    const second = await judge({ tasks: writes(), exists, judge: false })
+    expect(second.outcome.evidenceUnchanged).toBe(false)
+    expect(second.outcome.outcome).toBe('veto')
+    expect(second.outcome.failures.map(failure => failure.criterion)).toContain('src/block/notes.md')
+  })
+
+  it('still replays that verdict while the artifact is there', async () => {
+    const exists = (): boolean => true
+    await judge({ tasks: writes(), exists, judge: false })
+    const again = await judge({ tasks: writes(), exists, judge: false })
+    expect(again.outcome.evidenceUnchanged).toBe(true)
+    expect(again.outcome.outcome).toBe('skipped')
+  })
+})

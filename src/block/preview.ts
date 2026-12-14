@@ -52,6 +52,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { normalizeWritePath } from '../paths.js'
+import { quoteIsAssertion } from './approval.js'
 import { blocksFile, type BlockLedgerOptions } from './paths.js'
 import { appendBlockRowIfSplitMissing, canonicalJson, findBlockBySplit, sha256Hex } from './store.js'
 import {
@@ -588,8 +589,10 @@ export async function startBlock(
       `切分已经变了：预览是 ${preview.splitHash}，这次提交的是 ${splitHash}，请重新出单`,
     )
   }
-  if (!messages.some((message) => carriesQuote(message, quote))) {
-    throw new BlockIntakeError('approval-required', `预览之后没有一条消息逐字包含「${quote}」，不能开工`)
+  // Containing the words is not saying them: 「先别确认」 and 「你确认过了吗？」 both
+  // contain 确认, and reading either as a nod commissions work the user refused.
+  if (!messages.some((message) => carriesQuote(message, quote) && quoteIsAssertion(message, quote))) {
+    throw new BlockIntakeError('approval-required', `预览之后没有一条消息明确说出「${quote}」（把它否掉或写成问句的不算），不能开工`)
   }
   if (input.approved !== true) {
     throw new BlockIntakeError('not-approval', '这一单还没有被明确点头（approved 不是 true），不能开工')
