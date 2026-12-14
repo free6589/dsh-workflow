@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.9] - 2026-12-14
+
+### Fixed / 修复
+
+- **判停把「JSON 文本」当成没回答，于是杀掉本该留下的子代理 / A verdict written as JSON text is a verdict** — 判停的提示要求回 `{"verdict":"wait"}`，正常走结构化输出的子代理回的是对象；可网关把它**拍平成文本**时回的是一模一样的 JSON 字符串，带代码块的也一样。这两种过去都算「读不出来」，而读不出来一律按**杀**处理——于是刚判完「还在跑」就把那个子代理杀了，正好是最贵的那个方向。现在依次尝试精确形式、文本里的 JSON、以及**开头**的词（只认开头，免得理由里出现 kill 就被读成 kill）。 / The adjudicator asks for JSON; a flattened gateway returns the same JSON as text, and a fenced block arrives fenced. Both parsed as unreadable, and unreadable is a kill — so the guardian killed the child it had just decided to keep.
+- **生成脚本里那份解析器只是「同名」被锁住 / The mirror is now checked, not just named** — 真正在运行时决定的是脚本里那一份拷贝，而两份过去只按函数**名字**对齐。这正是「一边说 wait、一边说 kill」能悄悄出现的原因。现在测试直接把脚本里的函数取出来，和 host 那份逐例对比。 / The script's copy decides at runtime, and the two were pinned by function name only. The test now evaluates the script's function against the host's on the same table.
+- **短预算被四舍五入成大数字 / A short budget is no longer rounded up** — 子代理预算最低可设 1 秒，而 30 秒的预算过去会被说成「1 minute」；多分钟又写成「120 minute」。现在是 `30-second` / `120-minute`。 / A 30-second bound read as "1 minute", and multi-minute budgets read "120 minute". One label function now serves both copies.
+
 ## [1.3.8] - 2026-12-14
 
 ### Fixed / 修复
