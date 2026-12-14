@@ -2689,7 +2689,9 @@ describe('client progress tab: the flowchart (three screens)', () => {
     expect(texts(hookOf(page, 'data-gw-progress-chip'))).toEqual(['未通过'])
     expect(hookOf(page, 'data-gw-progress-chip').props['data-state']).toBe('failed')
     expect(nodesOf(page).map((node) => node.props['data-state']))
-      .toEqual(['done', 'done', 'done', 'blocked', 'cancelled', 'done', 'failed', 'doing', 'cancelled', 'failed', 'failed', 'failed'])
+      // The one `doing` here used to sit on a call the ended run never settled: a run that
+      // stopped cannot still be working, so that node reads blocked like its card does.
+      .toEqual(['done', 'done', 'done', 'blocked', 'cancelled', 'done', 'failed', 'blocked', 'cancelled', 'failed', 'failed', 'failed'])
     // The retried card reads blocked, not failed: the run stopped over a row it never
     // settled, so the card says exactly that while the failed attempt keeps its row mark.
 

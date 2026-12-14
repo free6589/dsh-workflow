@@ -452,7 +452,9 @@ export declare function currentFailureCount(members: readonly ProgressMemberFact
  * @param ended - whether `run-end` was seen for the run.
  * @returns the node state.
  */
-export declare function nodeState(members: readonly ProgressMemberFact[], ended: boolean): ProgressState;
+export declare function nodeState(members: readonly ProgressMemberFact[], ended: boolean, 
+/** Whether the run was cancelled: its unfinished rows went with it, they were not blocked. */
+cancelled?: boolean): ProgressState;
 /**
  * Rows settled over rows declared.
  * @param members - any set of declared rows.

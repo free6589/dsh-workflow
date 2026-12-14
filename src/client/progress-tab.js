@@ -731,7 +731,7 @@
      * that is neither a completion nor a cancellation) and the tooltip names the evidence;
      * `cancelled` is the engine's own word, never derived from an absence.
      */
-    function progressNodeState(members, ended) {
+    function progressNodeState(members, ended, cancelled) {
       const recovered = progressRecoveredFailures(members)
       const current = recovered.size === 0 ? members : members.filter((member) => !recovered.has(member.seq))
       const settled = current.filter((member) => member.outcome !== undefined)
@@ -739,7 +739,9 @@
       if (settled.some((member) => member.outcome === 'failed')) return 'failed'
       if (!ended && unsettled > 0) return 'doing'
       if (settled.length > 0 && settled.length === current.length && settled.every((member) => member.outcome === 'completed')) return 'done'
-      if (ended && unsettled > 0) return 'blocked'
+      // The run was cancelled: it took this card with it, so `blocked` would name a
+      // cause that is not the one the record shows.
+      if (ended && unsettled > 0) return cancelled === true ? 'cancelled' : 'blocked'
       if (settled.some((member) => member.outcome === 'cancelled')) return 'cancelled'
       if (settled.some((member) => member.outcome !== 'completed' && member.outcome !== 'cancelled')) return 'blocked'
       return 'pending'
@@ -1106,8 +1108,10 @@
      * nothing else: an unsettled row is `doing`, and an outcome that is neither a
      * completion, a cancellation nor a failure stays `blocked` rather than being renamed.
      */
-    function progressRowState(member) {
-      if (member.outcome === undefined) return 'doing'
+    function progressRowState(member, ended) {
+      // A run that ended cannot have a call still working: the row's own end was never
+      // reported, which is what `blocked` says everywhere else on this page.
+      if (member.outcome === undefined) return ended ? 'blocked' : 'doing'
       if (member.outcome === 'completed') return 'done'
       if (member.outcome === 'cancelled') return 'cancelled'
       if (member.outcome === 'failed') return 'failed'
@@ -1252,6 +1256,7 @@
      */
     function deriveProgressFlow(run) {
       const ended = run.stopReason !== undefined
+      const cancelled = run.stopReason === 'cancelled'
       const state = !ended
         ? (run.members.length === 0 ? 'waiting' : 'running')
         : run.stopReason === 'completed' ? 'done' : run.stopReason === 'cancelled' ? 'cancelled' : 'failed'
@@ -1286,7 +1291,7 @@
       // The parent's colour is read off the whole group *before* the split below, so that
       // handing its numbered rows to task cells cannot change what the leg says about
       // itself: one leg, one state, whatever it walked.
-      for (const node of middle) node.state = progressNodeState(node.members, ended)
+      for (const node of middle) node.state = progressNodeState(node.members, ended, cancelled)
       // A work leg's rows name the plan task they ran for (`任务 3 · 标题`): those rows hang
       // under the leg as one cell per task, in task order, and the leg keeps only the rows
       // that name no task. A leg whose rows name none keeps exactly the shape it had — no
@@ -1316,7 +1321,7 @@
             key: `${node.key}:t${number}`,
             taskNumber: number,
             title,
-            state: progressNodeState(rows, ended),
+            state: progressNodeState(rows, ended, cancelled),
             members: rows,
           }
         })
@@ -1684,7 +1689,12 @@
       }
       if (spans.length === 0) return undefined
       const mean = spans.reduce((sum, span) => sum + span, 0) / spans.length
-      return { ms: progressPanelRounded(mean * remaining), basis: spans.length }
+      const ms = progressPanelRounded(mean * remaining)
+      // The rounding step is 5s below a minute, so anything faster than 2.5s per level lands
+      // on 0 — and the page then printed "about 0s left" above work that was still running.
+      // No estimate is the documented answer when there is no number to give.
+      if (!(ms > 0)) return undefined
+      return { ms, basis: spans.length }
     }
 
     /** A duration in one of three shapes: seconds, minutes, hours. */
@@ -1937,7 +1947,7 @@
      * @param ended - whether the run stopped.
      * @returns the steps the card's bar draws, in the operator's order.
      */
-    function panelSteps(rows, state, ended) {
+    function panelSteps(rows, state, ended, cancelled) {
       const moving = state === 'pending' || state === 'doing'
       const steps = []
       for (const key of PANEL_STEP_KEYS) {
@@ -1946,7 +1956,7 @@
           if (moving) steps.push({ key, state: 'pending' })
           continue
         }
-        steps.push({ key, state: progressNodeState(own, ended) })
+        steps.push({ key, state: progressNodeState(own, ended, cancelled) })
       }
       return steps
     }
@@ -2024,6 +2034,7 @@
       const endState = !ended
         ? 'pending'
         : run.stopReason === 'completed' ? 'done' : run.stopReason === 'cancelled' ? 'cancelled' : 'failed'
+      const cancelled = run.stopReason === 'cancelled'
       const rows = panelRows(run)
       const boxes = panelBoxRows(rows, run.plan)
       // A shipped draft wins over a rejected claim: the recorder never writes both, a
@@ -2034,7 +2045,7 @@
       // four `外部子代理` rows sat in it carrying a failure no stage of this run had earned.
       const planOwn = boxes.plan.filter((row) => !progressRowIsForeign(row))
       const planState = planOwn.length > 0
-        ? progressNodeState(planOwn, ended)
+        ? progressNodeState(planOwn, ended, cancelled)
         // The task cards are the recorded evidence that a plan ran, so a plan with no call of
         // its own is not "unreached" once there is work under it.
         : boxes.tasks.length > 0 ? 'done' : 'pending'
@@ -2058,7 +2069,7 @@
           : endState
       const tasks = boxes.tasks.map((task) => {
         // The card's own stage calls decide it; a foreign row riding it does not.
-        const state = progressNodeState(task.rows.filter((row) => !progressRowIsForeign(row)), ended)
+        const state = progressNodeState(task.rows.filter((row) => !progressRowIsForeign(row)), ended, cancelled)
         return {
           id: task.id,
           kind: 'task',
@@ -2072,7 +2083,7 @@
           // A card with no call still has something to say once a plan declared it: its bar
           // says which steps are still ahead, so the plan can open it.
           openable: task.rows.length > 0,
-          steps: panelSteps(task.rows, state, ended),
+          steps: panelSteps(task.rows, state, ended, cancelled),
         }
       })
       // One branch per call a task made, in the task's own order: the k-th call of one leg is
@@ -2095,7 +2106,7 @@
               kind: 'sub',
               level: 3,
               label: attempt > 1 ? `${word} · ${say('progress.flow.attempt', { n: attempt })}` : word,
-              state: progressRowState(row),
+              state: progressRowState(row, ended),
               current: false,
               calls: [row],
               openable: true,
