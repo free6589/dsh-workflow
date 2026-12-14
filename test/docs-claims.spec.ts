@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { FIXED_MAX_RETRIES, REMOVED_CONFIG_KEYS } from '../src/config.js'
 
@@ -39,6 +39,39 @@ describe('the architecture doc describes the code that ships', () => {
     // `switchOn` is the retired key; `switchOnRateLimit` is the setting.
     for (const line of lines.filter(entry => /`switchOn`/.test(entry))) {
       expect(line, line).toMatch(/retired|removed|no longer/i)
+    }
+  })
+})
+
+describe('the acceptance table states numbers a reader can check', () => {
+  const acceptance = readFileSync(new URL('../docs/ACCEPTANCE.md', import.meta.url), 'utf8')
+  const rows = acceptance.split('\n').filter(line => line.startsWith('|'))
+
+  it('names the file count of the tree it describes', () => {
+    // Q3 said "264 tests / 18 files" while the tree held 159 spec files: a bare count goes
+    // stale without saying so. The row must carry the commit it was measured on.
+    const suite = rows.find(line => line.startsWith('| Q3 '))
+    expect(suite).toBeDefined()
+    expect(suite).toMatch(/`[0-9a-f]{7,40}`/)
+    const claimed = /over (\d+) passed \+ (\d+) skipped files/.exec(suite!)
+    expect(claimed, suite).not.toBeNull()
+    const counted = readdirSync(new URL('../test', import.meta.url)).filter(name => name.endsWith('.spec.ts')).length
+    expect(Number(claimed![1]) + Number(claimed![2])).toBe(counted)
+  })
+
+  it('does not offer an old CI run as evidence for a newer commit', () => {
+    // The row used to list fourteen run ids from an earlier era with no commit attached.
+    const ci = rows.find(line => line.startsWith('| Q5 '))
+    expect(ci).toBeDefined()
+    expect(ci).toMatch(/`[0-9a-f]{7,40}`/)
+    expect(ci).toMatch(/`\d{11}`/)
+  })
+
+  it('quotes a test count only where the file it names exists', () => {
+    for (const line of rows) {
+      const named = /`test\/([A-Za-z0-9_-]+\.spec\.ts)`/.exec(line)
+      if (named === null) continue
+      expect(existsSync(new URL(`../test/${named[1]}`, import.meta.url)), line).toBe(true)
     }
   })
 })

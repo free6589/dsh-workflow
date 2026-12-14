@@ -19,7 +19,7 @@ setting; it is not the default behaviour.
 | F8 | Cancellation cleans up child tasks and resources | PASS | Plugin unload and max-active-run tests assert `cancel` and `dispose`; a real DSH deadline run returned `FAILED` with `Timeout` and left no child process. |
 | F9 | Plugin unload releases listeners and registrations | PASS | Real Loader test disposes the plugin fiber and asserts the tool and prompt section disappear. |
 | F10 | Ordinary DSH behavior is unaffected when the plugin is disabled | PASS | Real Loader test with `disabled: true` asserts no tool and no prompt section. |
-| F11 | Credential redaction test passes | PASS | 6 redaction tests pass. |
+| F11 | Credential redaction test passes | PASS | `test/redact.spec.ts`, 47 tests. |
 
 ## Test acceptance
 
@@ -33,7 +33,7 @@ setting; it is not the default behaviour.
 | T6 | Invalid input and boundary conditions | PASS | `test/input.spec.ts`; exact-criterion, duplicate-criteria, objective, and aggregate-budget tests. |
 | T7 | Credential redaction | PASS | `test/redact.spec.ts`. |
 | T8 | Plugin registration and unload | PASS | `test/loader.spec.ts` real Loader composition. |
-| T9 | Real DSH Loader + plugin composition integration | PASS | `test/loader.spec.ts`, 2 tests pass. |
+| T9 | Real DSH Loader + plugin composition integration | PASS | `test/loader.spec.ts`, 3 tests. |
 
 ## 0.2.0 feature acceptance (2026-10-26)
 
@@ -45,7 +45,7 @@ setting; it is not the default behaviour.
 | S4 | Per-role model selection reaches child activation | PASS | `test/routing.spec.ts`; `test/engine-contract.spec.ts`. |
 | S5 | First successful route stops the chain; route failures switch in order | PASS | `test/routing.spec.ts`. |
 | S6 | Content failures never switch models; chain exhaustion reports honestly | PASS | `test/routing.spec.ts`, `test/failure-paths.spec.ts`. |
-| S7 | Reliability: cancel, timeout, concurrency cap, duplicate start, recursion, unload | PASS | `test/reliability.spec.ts` (18 cases). |
+| S7 | Reliability: cancel, timeout, concurrency cap, duplicate start, recursion, unload | PASS | `test/reliability.spec.ts` (19 cases). |
 | S8 | Infrastructure failures still yield structured per-task reports | PASS | `test/failure-paths.spec.ts` (real PTC engine 429). |
 | S9 | Real install, composition anti-bypass, settings surface identity | PASS | `test/loader.spec.ts`, `test/composition.spec.ts`, `scripts/smoke-settings-identity.mjs`. |
 
@@ -55,9 +55,9 @@ setting; it is not the default behaviour.
 |---|---|---|---|
 | Q1 | Typecheck passes | PASS | `npm run typecheck`. |
 | Q2 | Lint passes | PASS | `npm run lint`, 0 warnings/errors. |
-| Q3 | Unit tests pass | PASS | `npm test`, 264 tests / 18 files. |
+| Q3 | Unit tests pass | PASS | `npm test` on `462851b0` (CI run `49301749184`): 2715 passed, 5 skipped, over 158 passed + 1 skipped files. The count is restated with the commit it was measured on, because a bare number goes stale without saying so. |
 | Q4 | Build passes | PASS | `npm run build`; package contents inspected. |
-| Q5 | Applicable GitHub Actions checks pass | PASS | GitHub Actions runs `40168892831`, `40169133016`, `40169816856`, `40169885633`, `40170034851`, `40172141078`, `40172376450`, `40175621646`, `40176223802`, `40176627051`, `40178132743`, `40178354035`, and PR run `40178081351`, `40178848058` for the README completion, `40179586981` for the fallback fix, `40182707932` for the release-workflow fix (Node 22/24), and `40182751006` for the first release (Node 22; release workflow). The first release attempt `40182588171` failed on a changelog regex escaping bug; `a7d5a62` fixed it and the successful rerun superseded it. |
+| Q5 | Applicable GitHub Actions checks pass | PASS | The run that verified a commit is named with that commit: `462851b0` → CI `49301749184` (Node 22, Node 24, Chromium visual acceptance). The rule is the one the release process follows — a green run only counts for the SHA it evaluated, so an older run id is never offered as evidence for a newer commit. |
 | Q6 | README and test commands match implementation | PASS | README commands and documented defaults match source/tests. |
 | Q7 | Every executed check has a real result | PASS | `VALIDATION.md` records commands and outputs. |
 | Q8 | Un-executed checks marked NOT_RUN/BLOCKED | PASS | Clean-profile CI remains explicitly local-only; all executed checks have recorded results. |
