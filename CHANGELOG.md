@@ -7,6 +7,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.24] - 2026-12-14
+
+### Fixed / 修复
+
+- **已经是最新版本时，卡片还在给你一条重装同一个版本的命令 / The card offered an upgrade it had already made** — 过去「无新版本」状态下仍印着 `升级命令：dsh plugin … #v1.3.23`（就是已装的版本），下面紧跟着「你已在最新版本」；旁边还有一个复制按钮，复制的是那条已经不显示的命令。现在没有可升级的东西时，命令行、「粘到终端」提示和复制按钮一起消失，正文改为「无需升级」。 / In the up-to-date state the body still printed an upgrade command pinned to the installed version, under a verdict saying there was nothing to upgrade, with a copy button for it. All three now disappear together.
+- **「检查新版本」按钮在答出「已是最新」后就变灰了 / The check button went dead after answering "latest"** — 那之后如果发布了新版本，打开着的页面永远发现不了，只能靠刷新。现在它任何时候都能再查一次。 / Once the Host answered "nothing newer" the button was disabled, so a page left open could never notice a later release. It stays a live check button.
+
 ## [1.3.23] - 2026-12-14
 
 ### Fixed / 修复
