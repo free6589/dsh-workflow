@@ -1,5 +1,5 @@
 /**
- * The block-intake ledger on disk: two append-only JSONL files.
+ * The block-intake ledger on disk: the two append-only JSONL files this module owns.
  *
  * ## Model
  *
@@ -128,7 +128,17 @@ export function rowHashOf(row: BlockRow): string {
 // ---------------------------------------------------------------------------
 
 const APPROVAL_KINDS = new Set(['preview', 'user', 'question-reply', 'request', 'operator', 'policy'])
-const BLOCK_STATUSES = new Set(['open', 'vetoed', 'accepted'])
+/** Statuses a writer may produce. */
+const BLOCK_STATUSES = new Set(['open', 'accepted'])
+/**
+ * `vetoed` is retired: no code writes it and the writer refuses it. A row written before
+ * the retirement, or by hand from the documented row shape, may still carry it, and the
+ * reader must parse that row — a skipped line would hide the block's newest version and
+ * leave its previous one showing.
+ */
+const LEGACY_BLOCK_STATUSES = new Set(['vetoed'])
+/** What the reader accepts: what a writer may produce, plus the retired value. */
+const READABLE_BLOCK_STATUSES = new Set([...BLOCK_STATUSES, ...LEGACY_BLOCK_STATUSES])
 const BLOCK_EXECUTIONS = new Set(['foreman', 'workflow'])
 const VERDICT_OUTCOMES = new Set(['pass', 'veto', 'skipped'])
 
@@ -154,7 +164,7 @@ function requireStringArray(field: string, value: unknown, maxItems: number, max
   return value.map((item, index) => requireText(`${field}[${index}]`, item, maxChars))
 }
 
-function assertBlockEntry(entry: BlockEntry, index: number): void {
+function assertBlockEntry(entry: BlockEntry, index: number, statuses: ReadonlySet<string>): void {
   const at = `blocks[${index}]`
   if (typeof entry !== 'object' || entry === null) fail(`${at} 必须是对象`)
   requireText(`${at}.id`, entry.id, 64)
@@ -166,7 +176,7 @@ function assertBlockEntry(entry: BlockEntry, index: number): void {
   requireStringArray(`${at}.dependsOn`, entry.dependsOn, BLOCK_INTAKE_LIMITS.writesPathsPerBlock, BLOCK_INTAKE_LIMITS.titleChars)
   if (!BLOCK_EXECUTIONS.has(entry.execution)) fail(`${at}.execution 必须是 foreman 或 workflow`)
   if (entry.owner !== undefined) requireText(`${at}.owner`, entry.owner, BLOCK_INTAKE_LIMITS.ownerChars)
-  if (!BLOCK_STATUSES.has(entry.status)) fail(`${at}.status 必须是 open / vetoed / accepted`)
+  if (!statuses.has(entry.status)) fail(`${at}.status 必须是 ${[...statuses].join(' / ')}`)
   if (!Array.isArray(entry.tasks)) fail(`${at}.tasks 必须是数组`)
   entry.tasks.forEach((task, taskIndex) => {
     const taskAt = `${at}.tasks[${taskIndex}]`
@@ -179,7 +189,7 @@ function assertBlockEntry(entry: BlockEntry, index: number): void {
   })
 }
 
-function assertBlockRow(row: BlockRow): void {
+function assertBlockRow(row: BlockRow, statuses: ReadonlySet<string>): void {
   if (typeof row !== 'object' || row === null) fail('账本行必须是对象')
   if (row.v !== BLOCK_LEDGER_VERSION) fail(`账本行的 v 必须是 ${BLOCK_LEDGER_VERSION}`)
   requireText('id', row.id, 200)
@@ -198,7 +208,7 @@ function assertBlockRow(row: BlockRow): void {
   if (row.blocks.length === 0 || row.blocks.length > BLOCK_INTAKE_LIMITS.blocksPerPreview) {
     fail(`blocks 必须是 1..${BLOCK_INTAKE_LIMITS.blocksPerPreview} 块（实际 ${row.blocks.length}）`)
   }
-  row.blocks.forEach(assertBlockEntry)
+  row.blocks.forEach((block, index) => assertBlockEntry(block, index, statuses))
   if (!Number.isInteger(row.version) || row.version < 1) fail('version 必须是 ≥ 1 的整数')
   requireIsoTime('createdAt', row.createdAt)
   requireIsoTime('updatedAt', row.updatedAt)
@@ -337,7 +347,7 @@ async function readLedger<T>(
 
 function parseBlockRow(raw: unknown, line: number): BlockRow {
   const row = raw as BlockRow
-  assertBlockRow(row)
+  assertBlockRow(row, READABLE_BLOCK_STATUSES)
   if (row.rowHash !== rowHashOf(row)) {
     throw new Error(`第 ${line} 行的 rowHash 对不上（块 ${String(row.id)}）`)
   }
@@ -416,7 +426,7 @@ async function appendBlockRowFromSnapshot(
  * atomic replacement is serialized against other writes to this file.
  */
 export async function appendBlockRow(row: BlockRow, options: BlockStoreOptions = {}): Promise<BlockRow> {
-  assertBlockRow(row)
+  assertBlockRow(row, BLOCK_STATUSES)
   const file = blocksFile(options)
   return serializeLedgerWrite(file, async () => {
     const rows = await readBlockRows(options)
@@ -433,7 +443,7 @@ export async function appendBlockRowIfSplitMissing(
   row: BlockRow,
   options: BlockStoreOptions = {},
 ): Promise<{ row: BlockRow; reused: boolean }> {
-  assertBlockRow(row)
+  assertBlockRow(row, BLOCK_STATUSES)
   const file = blocksFile(options)
   return serializeLedgerWrite(file, async () => {
     const rows = await readBlockRows(options)

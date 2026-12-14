@@ -16,10 +16,12 @@
  *    `reject` without opening a turn, stops the loop once, and records one `stopped`
  *    line with the brake code; a continued beat calls `next()` and charges one round; a
  *    user message is untouched; a batch it cannot read is total (no throw, no line).
- * 4. **Two files, one writer each.** With the intake on, one beat writes one line to
- *    `heartbeats.jsonl` (which blocks it found open) and one to
+ * 4. **Two heartbeat files, one writer each.** With the intake on, one beat writes one line
+ *    to `heartbeats.jsonl` (which blocks it found open) and one to
  *    `heartbeats-listen.jsonl` (what it did). With the intake off, only the second file
- *    exists and the first is never created.
+ *    exists and the first is never created. These two are the heartbeat pair; the ledger's
+ *    row files (`blocks.jsonl`, `verdicts.jsonl`) are written by different code, and the
+ *    last case here pins the directory at exactly those four names.
  * 5. **Registration.** The intake switch adds the observer and the six tools and nothing
  *    else; the narrow listener is there either way, and it answers a beat before any
  *    other listener in the chain runs.
@@ -37,7 +39,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
@@ -46,7 +48,7 @@ import { Session, appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { apply } from '../src/index.js'
-import { BLOCK_LEDGER_VERSION, appendBlockRow, resetPreviews } from '../src/block/index.js'
+import { BLOCK_LEDGER_VERSION, appendBlockRow, appendVerdictRow, resetPreviews } from '../src/block/index.js'
 import { HEARTBEATS_FILE } from '../src/block/brakes.js'
 import { BLOCK_TOOL_NAMES } from '../src/block/tools.js'
 import {
@@ -472,9 +474,9 @@ describe('3. the narrow listener is the only brake owner', () => {
   })
 })
 
-/* ---------------------------------------- 4. two files, one writer each -- */
+/* ------------------------------- 4. two heartbeat files, one writer each -- */
 
-describe('4. two files, one writer each', () => {
+describe('4. two heartbeat files, one writer each', () => {
   it('writes one line to each file for one beat while the intake is on', async () => {
     const sessionId = 'sess-files-on'
     await openBlockFor(sessionId)
@@ -489,6 +491,34 @@ describe('4. two files, one writer each', () => {
     const recorded = readHeartbeatListenObservations({ dir: ledger })
     expect(recorded).toHaveLength(1)
     expect(recorded[0]).toMatchObject({ sessionId, outcome: 'continued' })
+  })
+
+  it('leaves exactly four file names in the ledger directory: three intake, one listener', async () => {
+    // The directory is the whole account of what an operator finds on disk. Four is the
+    // number the docs name: the intake's `blocks.jsonl`, `verdicts.jsonl` and
+    // `heartbeats.jsonl`, plus the narrow listener's `heartbeats-listen.jsonl`. A fifth
+    // name here means a writer grew and no document says so.
+    const sessionId = 'sess-names'
+    await openBlockFor(sessionId)
+    await appendVerdictRow({
+      v: BLOCK_LEDGER_VERSION,
+      verdictId: 'vd-names',
+      blockId: 'blk-1',
+      attempt: 1,
+      kind: 'supervisor',
+      route: 'guardian',
+      outcome: 'pass',
+      criteria: [{ text: '读完了', met: true, evidence: ['test/m3-intake.spec.ts'] }],
+      reasons: [],
+      evidenceHash: 'e'.repeat(64),
+      at: new Date().toISOString(),
+      by: 'plugin:block-supervisor',
+    }, { dir: ledger })
+    const ctx = await mount({ blockIntake: true })
+    await dispatch(ctx, new FakeAgent(headed(sessionId)), [heartbeat()])
+    expect(readdirSync(ledger).filter(name => name.endsWith('.jsonl')).sort()).toEqual([
+      HEARTBEATS_FILE, HEARTBEATS_LISTEN_FILE, 'blocks.jsonl', 'verdicts.jsonl',
+    ].sort())
   })
 
   it('never creates the intake file when the intake is off', async () => {

@@ -8,7 +8,7 @@ import { STEERING_TOOL_NAME } from '../steering.js'
 import { CAPTAIN_MEMORY_LIMITS } from '../captain-memory.js'
 import { phaseLabel, resolveTaskTitleLanguage, runTitle } from '../naming.js'
 import type { NamingLanguage } from '../naming.js'
-import type { FailureClass, ModelRoute, NormalizedTask, ResolvedConfig, RoleName, SynthesisPolicy } from '../types.js'
+import type { FailureClass, ModelRoute, NormalizedTask, ResolvedConfig, RoleName, SynthesisPolicy, VerificationLevel } from '../types.js'
 import { SUMMARY_MAX_ATTEMPTS, PLANNER_LEG_CALLS } from './params.js'
 import { guestParams } from './params.js'
 import { guestRouting } from './routing.js'
@@ -736,7 +736,9 @@ try {
   const positions = {};
   for (let i = 0; i < plan.tasks.length; i++) positions[plan.tasks[i].id] = i;
   const waveTasks = planWaveTasks(plan.tasks, plan.waves);
-  const executed = await runWaves(waveTasks, positions, maxConcurrency, plan.onFailure === 'stop');
+  // P1-5: the width the pool can actually honour is the smaller of the plugin's
+  // own bound and the host's shared pool ceiling.
+  const executed = await runWaves(waveTasks, positions, effectiveMaxConcurrency, plan.onFailure === 'stop');
   results = executed.results;
   // The report's plan is the plan the run actually executed: settled waves keep
   // their rows, merged waves replace the ones that never started, and the version
@@ -782,12 +784,20 @@ for (let i = 0; i < results.length; i++) {
   if (result.status === 'verified' && result.attempts.length > 0) {
     const last = result.attempts[result.attempts.length - 1];
     if (last && last.verification) {
+      let structural = 0;
       for (let c = 0; c < task.acceptanceCriteria.length; c++) {
         const criterion = task.acceptanceCriteria[c];
         const matches = matchesCriterion(last.verification, criterion);
         if (matches.length === 1 && matches[0].met && matches[0].evidence) {
+          // A record says which tier produced it: the structural evidence text names
+          // itself, so the reader is never left thinking a command-backed criterion
+          // was inspected one by one.
+          if (matches[0].evidence.indexOf('[structural] ') === 0) structural += 1;
           confirmed.push({ taskId: task.id, criterion: criterion, evidence: matches[0].evidence });
         }
+      }
+      if (structural > 0) {
+        uncertainties.push({ taskId: task.id, text: 'structural tier: ' + structural + ' criterion/criteria accepted on a passing command each rather than per-criterion evidence' });
       }
       if (last.verification.confidence === 'low') {
         uncertainties.push({ taskId: task.id, text: 'verifier reported low confidence' });
@@ -1095,6 +1105,12 @@ const report = {
     maxRetries: maxRetries,
     maxTasks: maxTasks,
     maxTotalAgents: Number(args && args.maxTotalAgents) || 0,
+    // P1-5: only when the host published a ceiling. The configured value above stays
+    // the configured value (the host audits that equality); these two say what
+    // the run could really use and why.
+    ...(poolCapacity === Infinity
+      ? {}
+      : { poolCapacity: poolCapacity, effectiveConcurrency: effectiveMaxConcurrency }),
     timeoutMs: Number(args && args.timeoutMs) || 0,
     childTimeoutMs: Number(args && args.childTimeoutMs) || 0
   }
@@ -1122,7 +1138,19 @@ export interface WorkflowRequestPayload {
     maxConcurrency: number
     maxRetries: number
     maxTasks: number
+    /** P1-7: the tier this run declared; `evidence` when the caller did not say. */
+    verificationLevel: VerificationLevel
     maxTotalAgents: number
+    /**
+     * P1-5: the host's shared subagent pool ceiling for this run's tree.
+     *
+     * `maxConcurrency` is the plugin's own bound; the pool is the host's, it is
+     * shared by every child in one subagent tree, and it REJECTS a start past
+     * its limit rather than queueing one. The script takes the smaller of the
+     * two as its effective width. Absent when the host publishes no ceiling,
+     * which leaves the run exactly as it was before this key existed.
+     */
+    poolCapacity?: number
     /**
      * Q6: cooperative per-call timeout in milliseconds. The script races every
      * `agent()` against it and settles a loser as a `timeout` failure of that
@@ -1399,6 +1427,7 @@ export function buildWorkflowRequest(
   replanToken?: string,
   captainBrief?: string,
   engineMaxTotalAgents: number = HARD_LIMITS.maxTotalAgents,
+  poolCapacity?: number,
 ): WorkflowRequestPayload {
   // `[]` means "no plan supplied" exactly like `undefined`: the script falls back
   // to a planner and then runs at least one task, so budgeting for 0 tasks would
@@ -1458,8 +1487,15 @@ export function buildWorkflowRequest(
       // An empty plan is the same request as no plan: the script plans instead.
       tasks: tasks === undefined || tasks.length === 0 ? null : tasks,
       maxConcurrency: config.maxConcurrency,
+      // P1-5: omitted entirely when the host published no ceiling, so the request
+      // of a run that cannot see the pool stays byte-identical to before.
+      ...poolCapacity === undefined || !Number.isSafeInteger(poolCapacity) || poolCapacity <= 0
+        ? {}
+        : { poolCapacity },
       maxRetries: config.maxRetries,
       maxTasks: config.maxTasks,
+      // P1-7: the declared verification tier, resolved host-side (default `evidence`).
+      verificationLevel: config.verificationLevel,
       maxTotalAgents,
       // Q6: the cooperative per-call bound the script races every agent() with.
       // Carried from the resolved config (default 120 min), so the settings

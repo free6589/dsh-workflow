@@ -175,6 +175,66 @@ export function workflowEngineMaxTotalAgents(ctx: Context): number {
     : HARD_LIMITS.maxTotalAgents
 }
 
+/**
+ * Read the shared subagent pool's ceiling for this run's tree, when the host
+ * publishes one.
+ *
+ * `maxConcurrency` is the plugin's own wave limit; every child it starts is
+ * additionally counted against the host's subagent pool, which meters live
+ * children per subagent tree (`SubagentRuntime.capacityOf` in
+ * `@deepseek-ai/dsh-subagent`). That pool REFUSES a start past its limit
+ * (`ACTIVATION_LIMIT_REACHED`) instead of queueing it, so a fan-out wider than
+ * the pool becomes failed `agent()` calls, not merely slow ones. Reading the
+ * ceiling here is what lets the request carry it to the script, which then
+ * clamps its own effective width to it.
+ *
+ * The read is defensive because it crosses a bundle boundary: the plugin's own
+ * context cannot see the engine bundle's services (isolate scoping), so the
+ * runtime is reached through the injected engine's context, exactly like the
+ * twin engine's service holder. Anything unavailable, refused, or shaped
+ * unexpectedly reads as "no ceiling published" — undefined, never a guess.
+ *
+ * @param ctx - the plugin context carrying the injected workflow engine.
+ * @param agent - the live parent agent whose subagent tree owns the pool.
+ * @returns the pool ceiling, or undefined when the host publishes none.
+ */
+export function subagentPoolCapacity(ctx: Context, agent: unknown): number | undefined {
+  const injected = (ctx as { workflowEngine?: unknown }).workflowEngine
+  if (injected === null || typeof injected !== 'object') return undefined
+  const engineCtx = (injected as { ctx?: unknown }).ctx as
+    | (Record<string, unknown> & { get?: (name: string) => unknown })
+    | undefined
+  if (engineCtx === undefined || typeof engineCtx !== 'object') return undefined
+  let runtime: unknown
+  try {
+    runtime = engineCtx.subagents
+  } catch {
+    // Property access is isolate-guarded on cordis contexts; ctx.get below is not.
+    runtime = undefined
+  }
+  if ((runtime === undefined || runtime === null) && typeof engineCtx.get === 'function') {
+    runtime = engineCtx.get('subagents')
+  }
+  if (runtime === null || typeof runtime !== 'object') return undefined
+  const capacityOf = (runtime as { capacityOf?: unknown }).capacityOf
+  if (typeof capacityOf === 'function') {
+    try {
+      const observed = (capacityOf as (caller: unknown) => unknown).call(runtime, agent) as
+        | { limit?: unknown }
+        | undefined
+      const limit = observed === undefined ? undefined : observed.limit
+      if (typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0) return limit
+    } catch {
+      // A host with no live manager for this tree refuses the observation; the
+      // configured getter below is still worth reading, so this is not fatal.
+    }
+  }
+  const configured = (runtime as { maxActiveSubagents?: unknown }).maxActiveSubagents
+  return typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0
+    ? configured
+    : undefined
+}
+
 type StartActivation = (spec: ActivationSpecView) => Promise<unknown>
 
 /** The activation receipt the engine's `startChild` keeps, as far as this seam reads it. */

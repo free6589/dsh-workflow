@@ -27,7 +27,9 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session } from '@deepseek-ai/dsh-session'
 import { apply } from '../src/index.js'
-import { previewBlocks, previewById, resetPreviews } from '../src/block/index.js'
+import {
+  previewBlocks, previewById, resetPreviews, rowHashOf, type BlockRow, type BlockStatus,
+} from '../src/block/index.js'
 import { BLOCK_TOOL_NAMES } from '../src/block/tools.js'
 import { setMode } from '../src/mode.js'
 import { closeAllSteering, openSteering, pullSteering } from '../src/steering.js'
@@ -647,7 +649,7 @@ describe('dsh_accept_block: a claim keeps the block open and names its plan', ()
     expect(claimed['status']).toBe('open')
     expect(claimed['writes_paths']).toEqual(['src/block'])
     // Two blocks in the row, both still open: a claim is not a start and not a close.
-    expect(claimed['progress']).toEqual({ total: 2, open: 2, accepted: 0, vetoed: 0 })
+    expect(claimed['progress']).toEqual({ total: 2, open: 2, accepted: 0, legacy: 0 })
     // A claim is a new row version, not a rewrite of the first one.
     expect(ledgerLines()).toHaveLength(2)
   })
@@ -732,7 +734,28 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     const sibling = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: started['block_id'] }, live)
     expect(sibling['title']).toBe('写结论')
     expect(sibling['status']).toBe('open')
-    expect(sibling['progress']).toEqual({ total: 2, open: 1, accepted: 1, vetoed: 0 })
+    expect(sibling['progress']).toEqual({ total: 2, open: 1, accepted: 1, legacy: 0 })
+  })
+
+  it('一条带 status: "vetoed" 的手写行仍能读回，并计在 legacy 桶里', async () => {
+    const mounted = await mount()
+    const live = headed('sess-legacy-vetoed')
+    const started = await startSplit(mounted, live)
+
+    // A row from before the status was retired, hashed the way a writer stamps it: the
+    // reader has to parse it, because a skipped line would hide the block entirely.
+    const [line] = ledgerLines()
+    const row = JSON.parse(line ?? '{}') as BlockRow
+    const blocks = row.blocks.map(block => ({ ...block, status: 'vetoed' as unknown as BlockStatus }))
+    const legacy: BlockRow = { ...row, blocks, rowHash: '' }
+    legacy.rowHash = rowHashOf(legacy)
+    writeFileSync(join(ledgerDir, 'blocks.jsonl'), `${JSON.stringify(legacy)}\n`, 'utf8')
+
+    const read = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: started['block_id'] }, live)
+    expect(read['status']).toBe('vetoed')
+    // Counted once, under a bucket named for where the value came from: `total` stays the
+    // sum, and the answer's own `status` does not contradict the count.
+    expect(read['progress']).toEqual({ total: 2, open: 0, accepted: 0, legacy: 2 })
   })
 
   it('returns the same verdict for the same evidence instead of a second line', async () => {

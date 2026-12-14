@@ -1,5 +1,5 @@
 import type { NamingLanguage } from '../naming.js';
-import type { FailureClass, ModelRoute, NormalizedTask, ResolvedConfig, RoleName, SynthesisPolicy } from '../types.js';
+import type { FailureClass, ModelRoute, NormalizedTask, ResolvedConfig, RoleName, SynthesisPolicy, VerificationLevel } from '../types.js';
 export declare function guestMain(): string;
 /** Assemble the full guest script from its moved blocks (single concatenation order lives here). */
 export declare function assembleWorkflowScript(): string;
@@ -20,7 +20,19 @@ export interface WorkflowRequestPayload {
         maxConcurrency: number;
         maxRetries: number;
         maxTasks: number;
+        /** P1-7: the tier this run declared; `evidence` when the caller did not say. */
+        verificationLevel: VerificationLevel;
         maxTotalAgents: number;
+        /**
+         * P1-5: the host's shared subagent pool ceiling for this run's tree.
+         *
+         * `maxConcurrency` is the plugin's own bound; the pool is the host's, it is
+         * shared by every child in one subagent tree, and it REJECTS a start past
+         * its limit rather than queueing one. The script takes the smaller of the
+         * two as its effective width. Absent when the host publishes no ceiling,
+         * which leaves the run exactly as it was before this key existed.
+         */
+        poolCapacity?: number;
         /**
          * Q6: cooperative per-call timeout in milliseconds. The script races every
          * `agent()` against it and settles a loser as a `timeout` failure of that
@@ -143,5 +155,5 @@ export declare function routeBudgetFor(config: ResolvedConfig): RouteBudget;
  * exactly when the resubmit was recovering the merge.
  */
 export declare function maxTotalAgentsFor(tasks: number, retries: number, budget?: RouteBudget, replans?: number, engineMaxTotalAgents?: number): number;
-export declare function buildWorkflowRequest(objective: string, tasks: NormalizedTask[] | undefined, config: ResolvedConfig, namingLanguage?: NamingLanguage, carryover?: string, busyRoutes?: string[], inheritance?: string, replanToken?: string, captainBrief?: string, engineMaxTotalAgents?: number): WorkflowRequestPayload;
+export declare function buildWorkflowRequest(objective: string, tasks: NormalizedTask[] | undefined, config: ResolvedConfig, namingLanguage?: NamingLanguage, carryover?: string, busyRoutes?: string[], inheritance?: string, replanToken?: string, captainBrief?: string, engineMaxTotalAgents?: number, poolCapacity?: number): WorkflowRequestPayload;
 //# sourceMappingURL=main.d.ts.map

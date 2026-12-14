@@ -142,10 +142,23 @@ window.__ModuleLoader__.load({
       // and only when a message arrives mid-run. Same boolean-switch shape as
       // `loopEnabled`.
       { key: 'replan', group: 'loop', kind: 'boolean', def: true },
+      // Cross-run write overlap (P1-8): off by default, and off is exact — with the
+      // switch unset nothing is recorded or compared. On, a run whose declared write
+      // paths overlap a run still in progress is named in its run view and in the
+      // plugin log; nothing is blocked or queued, and a run that declares no write
+      // paths is never compared. The page only states that; the Host owns the warn.
+      { key: 'warnOnCrossRunWriteOverlap', group: 'loop', kind: 'boolean', def: false },
       // Rate-limit switching (Sec.3-2): the one failure class the operator named,
       // as a checkbox. On = the built-in policy (a 429 advances the chain); off =
       // the six other classes still advance and the 429 keeps its route.
       { key: 'switchOnRateLimit', group: 'roles', kind: 'boolean', def: true },
+      // Verification tier (P1-7): one rule for every criterion was the problem — a typo
+      // fix and a data migration were held to the same standard. `evidence` (the
+      // default) is that old rule: every criterion needs its own verifier evidence.
+      // `structural` lets one distinct passing command the verifier ran (exit 0) stand
+      // in for a narrative it could not inspect, one command per criterion. Neither
+      // value turns verification off: verdict, met, evidence and execution checks stay.
+      { key: 'verificationLevel', group: 'roles', kind: 'enum', options: ['evidence', 'structural'], def: 'evidence' },
       // Repeat runs (the loop keys): one full run per round, so the round cap and
       // the fail streak are the quota envelope. Bounds mirror HARD_LIMITS
       // (loopMaxRounds 100, loopFailStreak 20, loopIntervalMin 10080 = seven days)

@@ -30,6 +30,7 @@ import {
   verdictsFile,
   verdictsFor,
   type BlockRow,
+  type BlockStatus,
   type VerdictRow,
 } from '../src/block/index.js'
 
@@ -290,6 +291,21 @@ describe('appendBlockRow / readBlockRows', () => {
     expect(rows.skipped).toHaveLength(3)
     expect(rows.skipped.map((entry) => entry.line)).toEqual([2, 3, 4])
     for (const entry of rows.skipped) expect(entry.reason.length).toBeGreaterThan(0)
+  })
+
+  it('写入路径拒绝写出一行 vetoed：写侧只留 open / accepted', async () => {
+    const dir = freshDir()
+    const row = sampleRow()
+    // A value only a hand-written line can carry: the fixture forges the status,
+    // because `BlockStatus` no longer admits it.
+    const blocks = row.blocks.map(block => ({ ...block, status: 'vetoed' as unknown as BlockStatus }))
+    const legacy: BlockRow = { ...row, blocks, rowHash: '' }
+    legacy.rowHash = rowHashOf(legacy)
+    const refused = await intakeError(appendBlockRow(legacy, { dir }))
+    expect(refused.code).toBe('invalid')
+    expect(refused.message).toBe('blocks[0].status 必须是 open / accepted')
+    // Nothing landed: the write path refuses before the file is touched.
+    expect(readdirSync(dir)).not.toContain('blocks.jsonl')
   })
 
   it('findBlockBySplit 按 sessionId + splitHash 命中最新版，不命中返回 undefined', async () => {

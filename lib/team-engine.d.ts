@@ -92,6 +92,30 @@ export declare function rewriteActivationLabel<T extends ActivationSpecView>(spe
  */
 export declare function workflowEngineMaxTotalAgents(ctx: Context): number;
 /**
+ * Read the shared subagent pool's ceiling for this run's tree, when the host
+ * publishes one.
+ *
+ * `maxConcurrency` is the plugin's own wave limit; every child it starts is
+ * additionally counted against the host's subagent pool, which meters live
+ * children per subagent tree (`SubagentRuntime.capacityOf` in
+ * `@deepseek-ai/dsh-subagent`). That pool REFUSES a start past its limit
+ * (`ACTIVATION_LIMIT_REACHED`) instead of queueing it, so a fan-out wider than
+ * the pool becomes failed `agent()` calls, not merely slow ones. Reading the
+ * ceiling here is what lets the request carry it to the script, which then
+ * clamps its own effective width to it.
+ *
+ * The read is defensive because it crosses a bundle boundary: the plugin's own
+ * context cannot see the engine bundle's services (isolate scoping), so the
+ * runtime is reached through the injected engine's context, exactly like the
+ * twin engine's service holder. Anything unavailable, refused, or shaped
+ * unexpectedly reads as "no ceiling published" — undefined, never a guess.
+ *
+ * @param ctx - the plugin context carrying the injected workflow engine.
+ * @param agent - the live parent agent whose subagent tree owns the pool.
+ * @returns the pool ceiling, or undefined when the host publishes none.
+ */
+export declare function subagentPoolCapacity(ctx: Context, agent: unknown): number | undefined;
+/**
  * What this seam reads out of an activation spec: the child's title line and the
  * route it asked for.
  *

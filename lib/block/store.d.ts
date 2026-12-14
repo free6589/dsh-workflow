@@ -1,5 +1,5 @@
 /**
- * The block-intake ledger on disk: two append-only JSONL files.
+ * The block-intake ledger on disk: the two append-only JSONL files this module owns.
  *
  * ## Model
  *

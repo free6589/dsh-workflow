@@ -34,6 +34,8 @@ interface RunView {
   objective: string
   report?: { status: string; tasks: { status: string }[] }
   error?: string
+  /** Cross-run write-overlap warning (P1-8); absent unless the switch found one. */
+  warnings?: string[]
 }
 
 class FakeEngine {
@@ -215,5 +217,73 @@ describe('background-only workflow tool', () => {
     apply(ctx as never, { timeoutMs: 3_600_000 })
     expect(ctx.tool?.timeoutMs).toBeUndefined()
     expect(ctx.status?.timeoutMs).toBeUndefined()
+  })
+})
+
+/**
+ * Cross-run write isolation (P1-8), at the tool boundary.
+ *
+ * `mapLimitIsolated` serializes tasks whose declared write paths overlap **inside**
+ * one run. Two runs admitted at the same time shared nothing but the working
+ * directory, so this is the half the registry can see: with the switch on, a new
+ * run whose caller plan declares an overlapping path names the live run it
+ * overlaps, in its own view and in the plugin log. Nothing is blocked, queued or
+ * delayed — and with the switch off (the default) not even the comparison happens,
+ * which is why the first test pins the silence rather than the warning.
+ */
+describe('cross-run write overlap (P1-8)', () => {
+  /** The caller plan's declaration; `callerTask` leaves `writesPaths` out entirely otherwise. */
+  const writes = ['src/feature']
+
+  it('says nothing when the switch is off, even for two overlapping runs', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const first = await ctx.tool!.execute({ objective: 'one', tasks: [callerTask('a', undefined, writes)] }, exec()) as unknown as RunView
+    const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('a', undefined, writes)] }, exec()) as unknown as RunView
+    expect(first.warnings).toBeUndefined()
+    expect(second.warnings).toBeUndefined()
+    // No field, and no log line either: off is exact, not a quiet warning.
+    expect(ctx.warnings.filter(line => line.includes('overlapping run'))).toEqual([])
+    await ctx.dispose()
+  })
+
+  it('names the live overlapping run in the view and in the log when the switch is on', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, { warnOnCrossRunWriteOverlap: true })
+    const first = await ctx.tool!.execute({ objective: 'one', tasks: [callerTask('a', undefined, writes)] }, exec()) as unknown as RunView
+    const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('b', undefined, writes)] }, exec()) as unknown as RunView
+    // The first admission had nothing to overlap with.
+    expect(first.warnings).toBeUndefined()
+    expect(second.warnings).toHaveLength(1)
+    const line = second.warnings![0]!
+    expect(line).toContain(second.runId)
+    expect(line).toContain(first.runId)
+    expect(line).toContain('src/feature')
+    // The view is what the model reads; the log is what the operator reads. One line,
+    // both places, so they cannot disagree about whether a collision happened.
+    expect(ctx.warnings).toContain(line)
+    await ctx.dispose()
+  })
+
+  it('says nothing when the two plans declare paths that do not overlap', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, { warnOnCrossRunWriteOverlap: true })
+    await ctx.tool!.execute({ objective: 'one', tasks: [callerTask('a', undefined, ['src/feature'])] }, exec())
+    const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('b', undefined, ['docs/page.md'])] }, exec()) as unknown as RunView
+    expect(second.warnings).toBeUndefined()
+    expect(ctx.warnings.filter(line => line.includes('overlapping run'))).toEqual([])
+    await ctx.dispose()
+  })
+
+  it('never compares a run whose plan declared no write paths', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, { warnOnCrossRunWriteOverlap: true })
+    // `callerTask('a')` carries no `writesPaths` key at all: silence is not "writes
+    // everything", so this admission neither warns nor becomes a comparison source.
+    await ctx.tool!.execute({ objective: 'one', tasks: [callerTask('a')] }, exec())
+    const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('b', undefined, writes)] }, exec()) as unknown as RunView
+    expect(second.warnings).toBeUndefined()
+    expect(ctx.warnings.filter(line => line.includes('overlapping run'))).toEqual([])
+    await ctx.dispose()
   })
 })

@@ -262,6 +262,13 @@ function verifierPrompt(task, execution, attempt) {
     // surrounding work, they are never evidence for *this* task's criteria.
     lines.push('The context above is earlier work, never evidence for this task: every criterion below must still be verified against this task\'s own result.');
   }
+  if (verificationLevel === 'structural') {
+    // P1-7: the tier's only prompt difference. Without this line the verifier is told
+    // evidence "must be non-empty", so it would always write prose and the structural
+    // tier could never be used; with it, the command it actually ran may be the
+    // evidence — which is the whole point of declaring the tier.
+    lines.push('STRUCTURAL TIER: this run is declared at the structural verification tier. For a criterion you could not inspect directly you may leave evidence empty, but only when a command you actually ran backs it; list that command in commandsRun with status passed. One passing command backs one criterion, never two, and a criterion no passing command backs still needs evidence of its own.');
+  }
   lines.push('', 'Return only the structured verification result.');
   return lines.join('\n');
 }
@@ -298,6 +305,13 @@ function supervisorPrompt(task, execution, verification, attempt) {
     // Supervision is independent like verification: prior rounds explain the
     // surrounding work, they are never evidence for *this* task's criteria.
     lines.push('The context above is earlier work, never evidence for this task: every criterion below must still be checked against this task\'s own result.');
+  }
+  if (verificationLevel === 'structural') {
+    // P1-7: the tier's only prompt difference. Without this line the verifier is told
+    // evidence "must be non-empty", so it would always write prose and the structural
+    // tier could never be used; with it, the command it actually ran may be the
+    // evidence — which is the whole point of declaring the tier.
+    lines.push('STRUCTURAL TIER: this run is declared at the structural verification tier. For a criterion you could not inspect directly you may leave evidence empty, but only when a command you actually ran backs it; list that command in commandsRun with status passed. One passing command backs one criterion, never two, and a criterion no passing command backs still needs evidence of its own.');
   }
   lines.push('', 'Return only the structured supervision result.');
   return lines.join('\n');
@@ -338,6 +352,11 @@ function verifierResubmitPrompt(task, execution, attempt, routeDeath) {
   ];
   lines.push('', 'ATTEMPT: ' + attempt + ' of ' + (maxRetries + 1)
     + (routeDeath === true ? ' (re-fired: same attempt, no retry spent)' : ' (resubmission: same attempt, no retry spent)'));
+  if (verificationLevel === 'structural') {
+    // P1-7: a repeated ask carries the same tier hint as the first one, so no corridor
+    // of the judging call can change what counts as evidence.
+    lines.push('STRUCTURAL TIER: this run is declared at the structural verification tier. For a criterion you could not inspect directly you may leave evidence empty, but only when a command you actually ran backs it; list that command in commandsRun with status passed. One passing command backs one criterion, never two, and a criterion no passing command backs still needs evidence of its own.');
+  }
   lines.push('', 'Return only the structured verification result.');
   return lines.join('\n');
 }
@@ -367,6 +386,11 @@ function supervisorResubmitPrompt(task, execution, verification, attempt, routeD
   ];
   lines.push('', 'ATTEMPT: ' + attempt + ' of ' + (maxRetries + 1)
     + (routeDeath === true ? ' (re-fired: same attempt, no retry spent)' : ' (resubmission: same attempt, no retry spent)'));
+  if (verificationLevel === 'structural') {
+    // P1-7: a repeated ask carries the same tier hint as the first one, so no corridor
+    // of the judging call can change what counts as evidence.
+    lines.push('STRUCTURAL TIER: this run is declared at the structural verification tier. For a criterion you could not inspect directly you may leave evidence empty, but only when a command you actually ran backs it; list that command in commandsRun with status passed. One passing command backs one criterion, never two, and a criterion no passing command backs still needs evidence of its own.');
+  }
   lines.push('', 'Return only the structured supervision result.');
   return lines.join('\n');
 }

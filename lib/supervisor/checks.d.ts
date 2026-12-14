@@ -8,7 +8,7 @@
  * | check | question | why it cannot be a model's job |
  * | --- | --- | --- |
  * | 1 计划覆盖 | was a task split reported at all, and does every acceptance criterion have a task (or a handoff line) answering it? | it is set membership over text the caller already wrote |
- * | 2 证据非空 | is the evidence line real text, not blanks? | a blank is not evidence, and a model asked about blanks writes an opinion |
+ * | 2 证据指得回去 | is the evidence line real text that points back at a file, a command or a checkpoint? | a blank is not evidence and prose is not a pointer; a model asked about either writes an opinion |
  * | 3 产物可解析 | do the declared paths exist and do their pointers parse? | the filesystem is the authority; a model cannot see it |
  * | 4 范围 ⊆ 批准 | is every written path inside the scope the user approved? | this is the approval contract, not a judgement call |
  * | 5 依赖悬空 | does `dependsOn` name a sibling that is really accepted? | the ledger is the authority on what was accepted |
@@ -32,6 +32,16 @@
  * appear in `why` for a scope failure, together with the directory the check read the
  * paths in: a veto that only says "not in scope" cannot be checked by whoever reads it,
  * and "which directory was this relative to" is the first thing a disagreement is about.
+ *
+ * ## The evidence row is judged by the rule the report already uses
+ *
+ * The second row of the four-line handoff used to be checked for length alone, so
+ * `我跑过了` passed as evidence. It is now judged by `judgeEvidenceLine` from
+ * `src/handoff/pointer.ts` — the same rule the report-side contract applies to one
+ * pointer. Only the consequence differs, not the rule: a row that points at nothing is
+ * downgraded with `unverified evidence pointer: …` in `warnings` and the close goes
+ * ahead, because the three rows around it still hold up and the next agent is told
+ * exactly what did not. An empty row still fails: it claims nothing at all.
  */
 import type { BlockEntry, BlockRow, BlockTaskRow, VerdictReason } from '../block/index.js';
 /** The criterion label the scope check uses, so an override can name it exactly. */

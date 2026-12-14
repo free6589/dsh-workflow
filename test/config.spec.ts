@@ -119,17 +119,19 @@ describe('configuration surface', () => {
   })
 
   it('ignores every removed key and hands the load path its name (D-155)', () => {
-    // The surface keeps exactly 21 keys (ten plus childTimeoutMs, the mid-run
-    // replan switch, the four repeat-run keys, the two self-iteration keys, the
-    // Q8 guardianModel single route, the block-intake switch and the forced-team
-    // route switch); the other 26 are removed now, including the two M3.3 deleted
-    // the front desk's routing with (`mode`, `legacyGate`).
+    // The surface keeps exactly 24 keys (ten plus childTimeoutMs, the mid-run
+    // replan switch, the P1-8 cross-run write-overlap warning, the P1-7
+    // verification tier, the four repeat-run keys, the two self-iteration keys, the
+    // Q8 guardianModel single route, the block-intake switch, the forced-team
+    // route switch and the scheduler-verified-work switch); the other 26 are removed
+    // now, including the two M3.3 deleted the front desk's routing with (`mode`,
+    // `legacyGate`).
     expect(CONFIG_KEYS).toEqual([
       'toolName', 'workflowDefault', 'taskTitleLanguage', 'roles', 'guardianModel', 'synthesis',
-      'maxConcurrency', 'maxTasks', 'timeoutMs', 'childTimeoutMs', 'replan', 'switchOnRateLimit',
-      'loopEnabled', 'loopMaxRounds', 'loopFailStreak', 'loopIntervalMin',
+      'maxConcurrency', 'maxTasks', 'timeoutMs', 'childTimeoutMs', 'replan', 'warnOnCrossRunWriteOverlap',
+      'switchOnRateLimit', 'verificationLevel', 'loopEnabled', 'loopMaxRounds', 'loopFailStreak', 'loopIntervalMin',
       'iterateIntervalMin', 'iterateTemplate', 'blockIntake',
-      'forceTeamRouting', 'configVersion',
+      'forceTeamRouting', 'scheduleVerifiedWork', 'configVersion',
     ])
     expect(REMOVED_CONFIG_KEYS).toHaveLength(26)
     for (const key of REMOVED_CONFIG_KEYS) {
@@ -447,6 +449,53 @@ describe('configuration surface', () => {
   })
 })
 
+/**
+ * A Host squad is not a route source.
+ *
+ * The Host's squads (`squads_*` over its own ledger) are reachable only through
+ * those tools and an HTTP route; no cordis service hands this plugin the member
+ * list, so a squad cannot be expanded into `{provider, model}` routes. The reader
+ * refuses the two document shapes that name one, instead of normalizing the key
+ * into a model id that fails later at call time.
+ */
+describe('a Host squad cannot fill a role', () => {
+  it('refuses a squad in a route object, naming the key and the reason', () => {
+    expect(() => resolveConfig({ roles: { worker: [{ squad: 'team-a' }] } } as never))
+      .toThrow(/unknown configuration key "roles\.worker\[0\]\.squad": a squad cannot fill a route here/)
+    // The sentence says why and what works, so the reader does not go hunting for
+    // a leader/squad spelling this build never had.
+    expect(() => resolveConfig({ roles: { verifier: [{ provider: 'p1', model: 'm1', squad: 'team-a' }] } } as never))
+      .toThrow(/not as a service this plugin can read[\s\S]*write the route as \{provider, model\}/)
+    expect(() => resolveConfig({ roles: { worker: [{ squad: 'team-a' }] } } as never))
+      .toThrow(/accepted route keys: provider, model, maxInFlight/)
+  })
+
+  it('refuses a role written as a squad object instead of a chain', () => {
+    expect(() => resolveConfig({ roles: { worker: { squad: 'team-a' } } } as never))
+      .toThrow(/unknown configuration key "roles\.worker\.squad": a role cannot point at a squad here/)
+    expect(() => resolveConfig({ roles: { worker: { squad: 'team-a' } } } as never))
+      .toThrow(/write roles\.worker as an array of \{provider, model\} routes/)
+  })
+
+  it('leaves provider/model routing and route validation exactly as they were', () => {
+    // Both accepted spellings still resolve to the same chains ...
+    const resolved = resolveConfig({
+      roles: {
+        worker: [{ provider: 'p1', model: 'm1' }],
+        verifier: ['v1'],
+      },
+    } as never)
+    expect(resolved.roles.worker).toEqual([{ provider: 'p1', model: 'm1' }])
+    expect(resolved.roles.verifier).toEqual([{ model: 'v1' }])
+    // ... and `validateRoutes` still answers errors/notes exactly as before: a
+    // known provider with no settings service is a note, never an error.
+    const ctx = ctxWith({ llm: { listProviders: () => [{ id: 'p1', name: 'Provider One' }] } })
+    const verdict = validateRoutes(ctx, configWith())
+    expect(verdict.errors).toEqual([])
+    expect(verdict.notes.join(' ')).toContain('exposes no settings service')
+  })
+})
+
 describe('route validation against the runtime', () => {
   const knownProvider = { id: 'p1', name: 'Provider One' }
 
@@ -571,15 +620,17 @@ describe('route validation against the runtime', () => {
     const projected = Object.keys(descriptor.value).sort()
     expect(projected).not.toContain('toolName')   // not volatile => not projected
     expect(projected).not.toContain('configVersion')   // not volatile => not projected
-    // The page is the 17 volatile keys (toolName/configVersion are structural and
+    // The page is the 19 volatile keys (toolName/configVersion are structural and
     // blockIntake is load-time only); replan is the switch in the "自动接着干" group,
-    // switchOnRateLimit the 429 checkbox (Sec.3-2) in the role group.
+    // switchOnRateLimit the 429 checkbox (Sec.3-2) in the role group, and
+    // warnOnCrossRunWriteOverlap the P1-8 cross-run warning.
     expect(projected).toEqual([
       'childTimeoutMs', 'guardianModel', 'iterateIntervalMin', 'iterateTemplate', 'loopEnabled',
       'loopFailStreak', 'loopIntervalMin', 'loopMaxRounds', 'maxConcurrency', 'maxTasks', 'replan',
-      'roles', 'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'workflowDefault',
+      'roles', 'switchOnRateLimit', 'synthesis', 'taskTitleLanguage', 'timeoutMs', 'verificationLevel',
+      'warnOnCrossRunWriteOverlap', 'workflowDefault',
     ])
-    expect(projected).toHaveLength(17)
+    expect(projected).toHaveLength(19)
     const ctx = ctxWith({
       settings: { configure: () => () => {}, describe: () => [descriptor] },
     })
@@ -599,10 +650,10 @@ describe('route validation against the runtime', () => {
     const surface = describeSurface(ctx)
     expect(surface.level).toBe('info')
     expect(surface.text).toContain('identified by value')
-    // The log states both numbers: 17 volatile keys reach the generated page,
-    // 21 are accepted (toolName/configVersion are plain, not volatile, and
+    // The log states both numbers: 19 volatile keys reach the generated page,
+    // 23 are accepted (toolName/configVersion are plain, not volatile, and
     // blockIntake is read at load time only).
-    expect(surface.text).toContain(`17 of ${CONFIG_KEYS.length} field(s) on the page`)
+    expect(surface.text).toContain(`19 of ${CONFIG_KEYS.length} field(s) on the page`)
     // A foreign schema is not ours, and no field list may be invented from it.
     const foreign = ctxWith({
       settings: {

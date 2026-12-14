@@ -161,6 +161,10 @@ export interface ReportCopy {
         stopCause(cause: string): string;
         /** `Guard settlement: …` */
         guardSettlement(findings: number, terminated: number): string;
+        /** `Guardian findings` section heading: the rows behind the settlement count. */
+        guardianFindings: string;
+        /** One finding row: `seq 3 "执行 3" — timeout — rescue — at 1765… ms — reason`. */
+        guardianFindingRow(seq: number, label: string, signal: string, action: string, atMs: number, reason: string): string;
         /** `Tasks (3):` */
         tasks(count: number): string;
         /** `Dead routes` section heading. */

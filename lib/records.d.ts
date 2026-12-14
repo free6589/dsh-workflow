@@ -9,6 +9,8 @@
  */
 import type { Session } from '@deepseek-ai/dsh-session';
 import type { WorkflowAgentOutcome, WorkflowStopReason } from '@deepseek-ai/dsh-workflow';
+import type { UserMessage } from '@deepseek-ai/dsh-llm';
+import type { BackgroundRunStatus, BackgroundRunView } from './background.js';
 import type { WorkflowLogger } from './run.js';
 import type { FinalStatus, RouteTrailEntry, RoleName, SynthesisMode } from './types.js';
 /**
@@ -185,6 +187,8 @@ declare module '@deepseek-ai/dsh-session' {
         'plugin:dsh-workflow/dispose': DisposeRecord;
         /** A turn terminal the transcript could not carry (no open step). */
         'plugin:dsh-workflow/terminal': TerminalRecord;
+        /** One settled background run, as a reader who did not poll can still find it (P1-4). */
+        'plugin:dsh-workflow/run-settled': SettledRecord;
     }
 }
 /**
@@ -711,4 +715,143 @@ export declare function recordTerminal(session: Session | undefined, text: strin
  * session its compaction, permanently.
  */
 export declare function appendUnloadNotice(session: Session | undefined, text: string, logger: WorkflowLogger): boolean;
+/**
+ * Record type owned by this plugin: one background run's settlement.
+ *
+ * The registry keeps a settled run queryable, but a query is a read the caller
+ * has to remember to make, as often as it likes. A record is a fact the
+ * conversation owns instead: it survives a fork, it outlives the registry's
+ * retention window, and a reader of the session log (the progress page, an
+ * operator, the next turn) sees that a run ended without asking the plugin
+ * anything. The payload names the three things such a reader needs — which run,
+ * what verdict, and where the report is — and nothing else.
+ */
+export declare const SETTLED_RECORD = "plugin:dsh-workflow/run-settled";
+/**
+ * How the caller was told about a settlement.
+ *
+ * `wake` means an idle caller was woken with a new turn; `step` means a busy
+ * caller has the notice queued for its next step, so no extra turn was spent;
+ * `none` means nobody was told — no agent, no inbox, a delivery the runtime
+ * refused, or a caller that was already parked on this run with a bounded wait
+ * and received the settlement in its own tool result. Recorded beside the run
+ * because "was this pushed, or is a reader expected to poll" is exactly the
+ * question this record exists to answer.
+ */
+export type SettledNotice = 'wake' | 'step' | 'none';
+/** Payload of {@link SETTLED_RECORD}: one settled background run, as a reader can use it. */
+export interface SettledRecord {
+    /** Record schema version owned by this plugin. */
+    v: 1;
+    /** Run number the admission handed back; the id every later read uses. */
+    runId: string;
+    /** The conversation that owns the run, when the call carried one. */
+    sessionId?: string;
+    /** The run's own verdict. `running` is never a settlement and is never written. */
+    status: Exclude<BackgroundRunStatus, 'running'>;
+    /** ISO 8601 admission time. */
+    startedAt: string;
+    /** Wall-clock milliseconds from admission to settlement. */
+    elapsedMs: number;
+    /** The objective the run was given, redacted and bounded. */
+    objective: string;
+    /** True when the run returned a validated report; the report itself stays in the registry. */
+    report: boolean;
+    /** That report's task tally; absent when the run returned no report at all. */
+    tasks?: {
+        total: number;
+        verified: number;
+    };
+    /** Why the run produced no report; present only when it produced none. */
+    error?: string;
+    /** True when the plugin unloaded while the run was live. */
+    cancelled?: boolean;
+    /** How the caller was told (see {@link SettledNotice}). */
+    notice: SettledNotice;
+}
+/**
+ * The message source a settlement notice carries.
+ *
+ * A producer declares its own kind — the harness has no shared `plugin` kind —
+ * and the chat renders an unknown kind as an ordinary trigger row rather than as
+ * something the human typed. `form: 'notice'` with a one-line `summary` is the
+ * harness's own vocabulary for "a one-off account of something that just
+ * happened", which is exactly what this is.
+ */
+/** How much of the objective a settlement notice quotes back to the caller. */
+export declare const SETTLED_NOTICE_OBJECTIVE_CHARS = 120;
+/**
+ * The party a settlement notice is delivered to: the caller's live agent.
+ *
+ * Structural rather than the `Agent` type on purpose. This plugin is a bundle
+ * that ships against one released host and is loaded by others, so every member
+ * it uses is optional here and checked at the call site: a host whose agent has
+ * no inbox costs the notice, never the run. The two methods mirror
+ * `@deepseek-ai/dsh-agent`'s runtime face (`followup` wakes an idle driver,
+ * `inject` queues for the next pre-step without waking one).
+ */
+export interface SettledNoticeAgent {
+    /** `idle` or `running`; only an idle agent is woken with a new turn. */
+    readonly status?: string;
+    /** Queue the notice as its own follow-up turn and wake the driver. */
+    followup?(message: UserMessage): void;
+    /** Queue the notice for the next pre-step without waking the driver. */
+    inject?(message: UserMessage): void;
+}
+/** Everything one settlement announcement needs; every field is already resolved by the caller. */
+export interface SettledAnnouncement {
+    /** The session the run belongs to; the settlement record is written here. */
+    session: Session | undefined;
+    /** The caller's live agent, or absent when the runtime exposes none. */
+    agent: SettledNoticeAgent | undefined;
+    /** The settled view, read from the registry after the run reached its final state. */
+    view: BackgroundRunView;
+    /** That view's elapsed time, formatted by the caller so one formatter owns the wording. */
+    elapsed: string;
+    /** The query tool's name, so the notice names the read that gets the report. */
+    statusToolName: string;
+    /**
+     * True when a bounded wait was parked on this run when it landed.
+     *
+     * That caller's tool result carries the settlement, so a notice would repeat
+     * it: the record is still written (a reader of the log still learns the run
+     * ended) but nobody is told a second time.
+     */
+    alreadyWatched: boolean;
+    logger: WorkflowLogger;
+}
+/**
+ * The one line a caller reads when its run settles.
+ *
+ * It always names the run id and the read that returns the report, because the
+ * notice's whole job is to replace "call the query tool again and see". The
+ * objective is quoted back, bounded, so a caller holding several live runs knows
+ * which one this is — that correlation used to cost a query per run.
+ * @param view - the settled run.
+ * @param elapsed - its elapsed time, already formatted.
+ * @param statusToolName - the query tool's registered name.
+ * @returns the notice text.
+ */
+export declare function settledNoticeText(view: BackgroundRunView, elapsed: string, statusToolName: string): string;
+/**
+ * The record one settlement writes, or nothing when there was no settlement.
+ *
+ * Pure and exported: the payload is the contract between this plugin and every
+ * reader of the session log, so it can be checked without building a session.
+ * @param view - the settled run.
+ * @param notice - how the caller was told.
+ * @returns the payload, or `undefined` for a run that is still going.
+ */
+export declare function settledRecordOf(view: BackgroundRunView, notice: SettledNotice): SettledRecord | undefined;
+/**
+ * Announce one settled run: tell the caller, then write the fact down.
+ *
+ * Both halves are best effort and independent — a session that refuses the
+ * record still delivers the notice, and an agent that refuses the notice still
+ * leaves the record — so a reader can always find out that the run ended, and
+ * usually also finds out why they were told.
+ * @param input - the announcement.
+ * @returns how the caller was told.
+ */
+export declare function announceSettledRun(input: SettledAnnouncement): SettledNotice;
 //# sourceMappingURL=records.d.ts.map

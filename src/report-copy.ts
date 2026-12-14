@@ -174,6 +174,10 @@ export interface ReportCopy {
     stopCause(cause: string): string
     /** `Guard settlement: …` */
     guardSettlement(findings: number, terminated: number): string
+    /** `Guardian findings` section heading: the rows behind the settlement count. */
+    guardianFindings: string
+    /** One finding row: `seq 3 "执行 3" — timeout — rescue — at 1765… ms — reason`. */
+    guardianFindingRow(seq: number, label: string, signal: string, action: string, atMs: number, reason: string): string
     /** `Tasks (3):` */
     tasks(count: number): string
     /** `Dead routes` section heading. */
@@ -359,6 +363,9 @@ const EN: ReportCopy = {
     synthesis: text => `Synthesis: ${text}`,
     stopCause: cause => `Stop cause: ${cause}`,
     guardSettlement: (findings, terminated) => `Guard settlement: ${findings} finding(s), ${terminated} subagent(s) terminated`,
+    guardianFindings: 'Guardian findings',
+    guardianFindingRow: (seq, label, signal, action, atMs, reason) =>
+      `seq ${seq} "${label}" — ${signal} — ${action} — at ${atMs} ms — ${reason}`,
     tasks: count => `Tasks (${count}):`,
     deadRoutes: 'Dead routes',
     confirmed: 'Confirmed evidence',
@@ -497,6 +504,9 @@ const ZH: ReportCopy = {
     synthesis: text => `汇总：${text}`,
     stopCause: cause => `停下原因：${cause}`,
     guardSettlement: (findings, terminated) => `守卫结论：${findings} 条发现，${terminated} 个子代理被终止`,
+    guardianFindings: '守卫发现',
+    guardianFindingRow: (seq, label, signal, action, atMs, reason) =>
+      `子代理 ${seq}“${label}”— ${signal} — ${action} — 发生在 ${atMs} ms — ${reason}`,
     tasks: count => `任务（${count}）：`,
     deadRoutes: '弃用路由',
     confirmed: '已确认的证据',

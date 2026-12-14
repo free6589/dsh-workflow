@@ -5,12 +5,21 @@
  * report flow. `src/report.ts` calls {@link renderHandoff} (or
  * {@link renderHandoffSection}) to append the contract block when a validated
  * contract is attached to the report.
+ *
+ * A pointer the contract marked `unverified` is printed on the evidence line
+ * with {@link UNVERIFIED_EVIDENCE_MARKER} in front, so the downgrade is visible
+ * in the text the next agent actually reads — and, because the marker is ASCII,
+ * it survives any language choice and can be grepped for. The four-line shape
+ * never changes: an annotation rides inside the evidence row, it does not add a
+ * fifth one.
  */
 import type { HandoffContract } from './contract.js';
 /** Reader's language; picks which heading copy is used. Default `zh`. */
 export type HandoffLang = 'zh' | 'en';
 /** Fixed four-line headings, in output order (conclusion / evidence / open questions / next steps). */
 export declare const HANDOFF_HEADINGS: Record<HandoffLang, [string, string, string, string]>;
+/** The marker every unverified evidence pointer is printed with. */
+export declare const UNVERIFIED_EVIDENCE_MARKER = "unverified evidence pointer:";
 /**
  * Render one validated contract as a fixed four-line block.
  *

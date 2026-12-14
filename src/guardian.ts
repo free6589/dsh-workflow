@@ -82,16 +82,17 @@
  * bound. The guardian never retries, re-plans, or re-drives tasks.
  *
  * Findings are evidence, not task failures. They are kept in the progress
- * journal and Guardian panel, never inserted into the report's `errors` list.
- * Nothing here changes `status` computation: a run with no verified task is still
- * `failed`, a run with kept work is still `partial`/`failed` by the existing
- * rules in `run.ts`.
+ * journal, the Guardian panel and the report's `guardian.findings` as data, and
+ * never in the report's `errors` list. Nothing here changes `status` computation:
+ * a run with no verified task is still `failed`, a run with kept work is still
+ * `partial`/`failed` by the existing rules in `run.ts`.
  */
 
 import type { WorkflowAgentOutcome, WorkflowStopReason } from '@deepseek-ai/dsh-workflow'
 import { redactError } from './redact.js'
 import { GUARDIAN_MAX_WAITS, GUARDIAN_WAIT_MS } from './timeout.js'
 import type { WorkflowLogger } from './run.js'
+import type { GuardianReportFinding } from './types.js'
 
 /** Bounds of the guardian. All counts are per run, never global. */
 export const GUARDIAN_LIMITS = {
@@ -138,6 +139,30 @@ export interface GuardianSettlement {
   findings: GuardianFinding[]
   /** Always false: liveness detection never cancels the workflow. */
   cancelled: boolean
+}
+
+/**
+ * The report-facing projection of one run's findings.
+ *
+ * `WorkflowReport.guardian` carries exactly these six fields and nothing else.
+ * The live `GuardianFinding` happens to have the same shape today, and this
+ * function is what keeps the *report* from acquiring the guardian's internals by
+ * accident: a field added here is a decision, not a leak. The list is bounded the
+ * way the guardian bounds its own journal, so a report built from a settlement
+ * stays bounded even if that bound is ever raised.
+ *
+ * @param findings - the guardian's findings, in the order it recorded them.
+ * @returns plain objects fit for the validated report.
+ */
+export function guardianReportFindings(findings: readonly GuardianFinding[]): GuardianReportFinding[] {
+  return findings.slice(0, GUARDIAN_LIMITS.maxFindings).map(finding => ({
+    seq: finding.seq,
+    label: finding.label,
+    signal: finding.signal,
+    action: finding.action,
+    reason: finding.reason,
+    atMs: finding.atMs,
+  }))
 }
 
 /** The run handle the guardian may cancel (structural subset of `WorkflowRun`). */
