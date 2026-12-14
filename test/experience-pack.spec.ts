@@ -366,15 +366,15 @@ describe('4 — /workflow status answers from the session journal and the checkp
     return Session.create(id as never)
   }
 
-  it('reports an empty session honestly instead of guessing', () => {
-    const result = workflowCommand().handler({ agent: { session: realSession('status-empty') }, rawInput: 'status' })
+  it('reports an empty session honestly instead of guessing', async () => {
+    const result = await workflowCommand().handler({ agent: { session: realSession('status-empty') }, rawInput: 'status' })
     expect(result.kind).toBe('success')
     expect(result.text).toContain('DSH Workflow status:')
     expect(result.text).toContain('- Toggle: never set in this session')
     expect(result.text).toContain('Last run: none recorded in this session')
   })
 
-  it('reports the run state, the guard conclusion and the in-flight child', () => {
+  it('reports the run state, the guard conclusion and the in-flight child', async () => {
     const session = realSession('status-run')
     // The plugin's own record types, written through the real session so the fold
     // reads exactly what a live run leaves behind.
@@ -388,7 +388,7 @@ describe('4 — /workflow status answers from the session journal and the checkp
     appendLegacy('tool-workflow/guardian-end', { runId: 'run-exp-1', cancelled: false, findingCount: 2 })
     appendPluginRecord(session, PROGRESS_GUARDIAN_END, { runId: 'run-exp-1', cancelled: false, findingCount: 2 })
     appendPluginRecord(session, PROGRESS_RUN_END, { runId: 'run-exp-1', stopReason: 'cancelled' })
-    const result = workflowCommand().handler({ agent: { session }, rawInput: 'status' })
+    const result = await workflowCommand().handler({ agent: { session }, rawInput: 'status' })
     expect(result.text).toContain('Last run: 天气与酒店 (run-exp-1)')
     expect(result.text).toContain('- State: cancelled')
     expect(result.text).toContain('- Guard: 2 finding(s); it never terminated a subagent')
@@ -413,7 +413,7 @@ describe('4 — /workflow status answers from the session journal and the checkp
       time: sealed.time,
     })
     const session = realSession('status-resume')
-    const result = workflowCommand().handler({ agent: { session }, rawInput: 'status' })
+    const result = await workflowCommand().handler({ agent: { session }, rawInput: 'status' })
     expect(result.text).toContain('- Checkpoint: cancelled at ')
     expect(result.text).toContain('Checkpointed in-flight calls: child-42 — 执行')
     expect(result.text).toContain('- Unfinished (1): b')
@@ -424,7 +424,7 @@ describe('4 — /workflow status answers from the session journal and the checkp
     expect(sealedText).toContain('"inFlight"')
   })
 
-  it('never writes the toggle', () => {
+  it('never writes the toggle', async () => {
     const session = realSession('status-nowrite')
     const before = session.ownEvents().length
     workflowCommand().handler({ agent: { session }, rawInput: 'status' })

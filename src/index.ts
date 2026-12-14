@@ -18,7 +18,7 @@ import { installForceTeam } from './force-team.js'
 import { installHouseRules } from './house-rules.js'
 import { installHeartbeatListen } from './heartbeat-listen.js'
 import { installScheduleVerified } from './schedule-verified.js'
-import { createLoopBrakes } from './loop-brakes.js'
+import { createLoopBrakes, loopStopFiles } from './loop-brakes.js'
 import { ITERATE_TASK_TITLE, createLoopService, loopPolicyFromConfig, scheduleServiceOf } from './loop.js'
 import { installLoop } from './loop-surface.js'
 import type { LoopHostContext } from './loop-surface.js'
@@ -411,7 +411,41 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
   // `/workflow [on|off]`: the per-session toggle command. Lazy `commands` mount,
   // exactly like plan-mode's `/plan` — interactive UIs only; headless surfaces
   // compose no commands service and stay governed by `workflowDefault`.
-  registerWorkflowCommand(ctx, logger, { deploymentDefault: () => readConfig().workflowDefault })
+  registerWorkflowCommand(ctx, logger, {
+    deploymentDefault: () => readConfig().workflowDefault,
+    // The one thing `/workflow status` never said is that a heartbeat may be firing rounds
+    // on its own. Two services own the two slots, so both are asked; a line per armed beat,
+    // and the stop marker path with it, because that is the question right after "what is
+    // this doing".
+    heartbeats: async (session) => {
+      const lines: string[] = []
+      const sessionId = typeof (session as { id?: unknown } | undefined)?.id === 'string'
+        ? (session as { id: string }).id
+        : ''
+      const stopPath = loopStopFiles(session?.header?.cwd)[0]
+      for (const [name, service] of [['auto-continue', loop], ['auto-iterate', iterate]] as const) {
+        let open = false
+        let interval: number | undefined
+        let rounds: number | undefined
+        try {
+          const snapshot = await service.status({ sessionId })
+          open = snapshot.open === true
+          interval = snapshot.intervalMinutes
+          rounds = snapshot.rounds
+        } catch (error) {
+          lines.push(`${name}: unknown (the scheduler did not answer: ${redactError(error)})`)
+          continue
+        }
+        if (!open) continue
+        const every = interval === undefined ? 'every ??? min' : `every ${interval} min`
+        const cap = rounds === undefined ? '' : `, at most ${rounds} rounds`
+        // "create this file" rather than `touch`: the answer is read by an operator who does
+        // not live in a shell, and a path is enough for anyone who does.
+        lines.push(`${name} on, ${every}${cap}${stopPath === undefined ? '' : ` · stop it by creating this file: ${stopPath}`}`)
+      }
+      return lines.length === 0 ? ['none armed for this session'] : lines
+    },
+  })
 
   const parameters = {
     objective: {

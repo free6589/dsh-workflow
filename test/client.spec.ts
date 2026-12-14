@@ -5540,7 +5540,7 @@ describe('client model menu: the workflow switch against the real Host route', (
 
       // The command is the other caller of that record. Its `off` is what the menu row must
       // show next: a fresh read through the row's verb, not a cached click.
-      const answered = workflowCommand().handler({ agent: { session, turn: 4 }, rawInput: 'off' })
+      const answered = await workflowCommand().handler({ agent: { session, turn: 4 }, rawInput: 'off' })
       expect(answered.kind).toBe('success')
       expect(readModeRecord(session)).toMatchObject({ v: 1, enabled: false, setBy: 'command:/workflow off' })
       expect(await verbs['switchRead']!()).toMatchObject({ ok: true, mode: { enabled: false, source: 'record' } })
