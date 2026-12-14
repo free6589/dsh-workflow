@@ -263,14 +263,14 @@ describe('2 — the guard conclusion is a fixed line in the report body', () => 
     const zh = guardLine({ findings: 0, terminated: 0, by: 'none' }, 'zh')
     expect(zh).toBe('守卫：0 条发现，未终止任何子代理；本轮无人取消（正常跑完）。')
     const en = guardLine({ findings: 3, terminated: 0, by: 'deadline' }, 'en')
-    expect(en).toBe('Guard: 3 finding(s), no subagent was terminated; cancelled by the deadline.')
+    expect(en).toBe('Guard: 3 findings, no subagent was terminated; cancelled by the deadline.')
   })
 
   it('renders off the report itself, so a later reader prints the same line', () => {
     const report: WorkflowReport = { ...completedReport(), guard: { findings: 1, terminated: 0 } }
     expect(renderReport(report).split('\n').at(-1))
-      .toBe('Guard: 1 finding(s), no subagent was terminated; nobody cancelled this round (it finished on its own).')
-    expect(machineLedger(report)).toContain('Guard: 1 finding(s)')
+      .toBe('Guard: 1 finding, no subagent was terminated; nobody cancelled this round (it finished on its own).')
+    expect(machineLedger(report)).toContain('Guard: 1 finding')
   })
 
   it('does not invent a guard line for a report that carries no settlement', () => {
@@ -391,7 +391,7 @@ describe('4 — /workflow status answers from the session journal and the checkp
     const result = await workflowCommand().handler({ agent: { session }, rawInput: 'status' })
     expect(result.text).toContain('Last run: 天气与酒店 (run-exp-1)')
     expect(result.text).toContain('- State: cancelled')
-    expect(result.text).toContain('- Guard: 2 finding(s); it never terminated a subagent')
+    expect(result.text).toContain('- Guard: 2 findings; it never terminated a subagent')
     expect(result.text).toContain('child-42 (执行)')
   })
 

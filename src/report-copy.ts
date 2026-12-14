@@ -27,6 +27,7 @@
  * @see renderAuditTrail in `src/report-audit.ts`
  */
 
+import { countOf } from './plural.js'
 import type { FailureCategory, FailureClass, FinalStatus, PlanReport, StopCause } from './types.js'
 
 /** Language a rendered report is written in. */
@@ -58,7 +59,7 @@ export interface ReportCopy {
   header(status: FinalStatus): string
   /** `Objective: …` */
   objective(text: string): string
-  /** `Plan: caller; 3 task(s); 2 verified` */
+  /** `Plan: caller; 3 tasks; 2 verified` (singular at one) */
   plan(source: PlanReport['source'], tasks: number, verified: number): string
   /** `Wave reason: …` */
   waveReason(reason: string): string
@@ -308,7 +309,8 @@ export interface ReportCopy {
 const EN: ReportCopy = {
   header: status => `DSH Workflow: ${status.toUpperCase()}`,
   objective: text => `Objective: ${text}`,
-  plan: (source, tasks, verified) => `Plan: ${source}; ${tasks} task(s); ${verified} verified`,
+  // "verified" is a participle, so it reads the same at any count; the noun needs a form.
+  plan: (source, tasks, verified) => `Plan: ${source}; ${countOf(tasks, 'task')}; ${verified} verified`,
   waveReason: reason => `Wave reason: ${reason}`,
   failures: entries => `Failures: ${entries}`,
   failureEntry: (count, category) => `${count} ${category}`,
@@ -368,7 +370,7 @@ const EN: ReportCopy = {
     calls: count => `Calls (${count} recorded child calls, in order):`,
     synthesis: text => `Synthesis: ${text}`,
     stopCause: cause => `Stop cause: ${cause}`,
-    guardSettlement: (findings, terminated) => `Guard settlement: ${findings} finding(s), ${terminated} subagent(s) terminated`,
+    guardSettlement: (findings, terminated) => `Guard settlement: ${countOf(findings, 'finding')}, ${countOf(terminated, 'subagent')} terminated`,
     guardianFindings: 'Guardian findings',
     guardianFindingRow: (seq, label, signal, action, atMs, reason) =>
       `seq ${seq} "${label}" — ${signal} — ${action} — at ${atMs} ms — ${reason}`,

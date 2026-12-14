@@ -689,7 +689,7 @@ describe('guardian findings: evidence in the record, nothing in the answer', () 
     expect(renderReport(withFindings(), { lang: 'zh' })).toBe(renderReport(countOnly(), { lang: 'zh' }))
     expect(renderReport(withFindings(), { auditTrail: false })).toBe(renderReport(countOnly(), { auditTrail: false }))
     // The one line that already reported this run is the count, and it is unchanged.
-    expect(renderReport(withFindings())).toContain('Guard: 2 finding(s), no subagent was terminated;')
+    expect(renderReport(withFindings())).toContain('Guard: 2 findings, no subagent was terminated;')
   })
 
   it('the audit tail names every finding, under its own section', () => {
@@ -698,7 +698,7 @@ describe('guardian findings: evidence in the record, nothing in the answer', () 
     expect(trail).toContain('seq 3 "执行 3" — timeout — rescue — at 1765000000000 ms')
     expect(trail).toContain('seq 4 "worker 4" — heartbeat-loss — observe — at 1765000060000 ms')
     // The settlement line stays the summary; these rows are the evidence behind it.
-    expect(trail).toContain('Guard settlement: 2 finding(s), 0 subagent(s) terminated')
+    expect(trail).toContain('Guard settlement: 2 findings, 0 subagents terminated')
     // Nothing to say means no section at all, not an empty one.
     expect(renderReport(countOnly(), { auditTrail: true })).not.toContain('Guardian findings')
   })

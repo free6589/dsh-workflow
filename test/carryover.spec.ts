@@ -260,14 +260,14 @@ describe('carry-over: the digest is hard-capped', () => {
     // Newest first: the newest objective is inside, the oldest is not.
     expect(digest).toContain('Round -1 [completed] Round 40 objective')
     expect(digest).not.toContain('Round 1 objective')
-    expect(digest).toMatch(/truncated: \d+ earlier round\(s\) omitted/)
+    expect(digest).toMatch(/truncated: \d+ earlier rounds omitted/)
   })
 
   it('honours the round cap as well as the character cap', () => {
     const digest = buildCarryoverDigest(manyRounds(10), { rounds: 3, chars: 12_000 })
     expect(digest).toContain('Round -3 ')
     expect(digest).not.toContain('Round -4 ')
-    expect(digest).toMatch(/truncated: 7 earlier round\(s\) omitted/)
+    expect(digest).toMatch(/truncated: 7 earlier rounds omitted/)
   })
 
   it('marks lines dropped inside a kept round instead of cutting them silently (round 62)', () => {

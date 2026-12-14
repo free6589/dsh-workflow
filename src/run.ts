@@ -52,6 +52,7 @@ import { RELAY_SOURCE_KIND } from './answer.js'
 import { redactDeep, redactError, redactSecrets } from './redact.js'
 import { closeSteering, mintSteeringToken, openSteering } from './steering.js'
 import type { FailureCategory, FinalStatus, GuardianReportFinding, IncompleteItem, NormalizedTask, ResolvedConfig, StopCause, WorkflowReport } from './types.js'
+import { countOf } from './plural.js'
 
 /**
  * Arm a run deadline without passing an overflowing delay to Node's timer API.
@@ -332,8 +333,8 @@ function unloadNoticeText(record: DisposeRecord, interrupted: number): string {
   const drained = record.drain === undefined
     ? ''
     : ` Before cancelling, it waited ${formatElapsed(record.drain.waitedMs)} for ${record.drain.openAtStart} `
-      + `subagent call(s) in flight (${record.drain.openAtEnd} were still open when the window closed`
-      + (record.drain.runsSettled === 0 ? '' : `, and ${record.drain.runsSettled} run(s) finished inside it`)
+      + `${countOf(record.drain.openAtStart, 'subagent call')} in flight (${record.drain.openAtEnd} ${record.drain.openAtEnd === 1 ? 'was' : 'were'} still open when the window closed`
+      + (record.drain.runsSettled === 0 ? '' : `, and ${countOf(record.drain.runsSettled, 'run')} finished inside it`)
       + ').'
   return [
     `[dsh-workflow] The plugin was unloaded while this session had ${runs} in flight, so that work was cancelled.`,

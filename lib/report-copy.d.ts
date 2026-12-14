@@ -48,7 +48,7 @@ export interface ReportCopy {
     header(status: FinalStatus): string;
     /** `Objective: …` */
     objective(text: string): string;
-    /** `Plan: caller; 3 task(s); 2 verified` */
+    /** `Plan: caller; 3 tasks; 2 verified` (singular at one) */
     plan(source: PlanReport['source'], tasks: number, verified: number): string;
     /** `Wave reason: …` */
     waveReason(reason: string): string;
