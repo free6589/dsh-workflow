@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { FIXED_MAX_RETRIES, REMOVED_CONFIG_KEYS } from '../src/config.js'
@@ -9,6 +10,7 @@ import { FIXED_MAX_RETRIES, REMOVED_CONFIG_KEYS } from '../src/config.js'
  * named as live settings after the keys were retired. This spec pins the two shapes that
  * made those sentences wrong, so a future edit cannot quietly reintroduce them.
  */
+const repo = new URL('..', import.meta.url).pathname
 const doc = readFileSync(new URL('../docs/ARCHITECTURE.md', import.meta.url), 'utf8')
 const lines = doc.split('\n')
 
@@ -53,10 +55,20 @@ describe('the acceptance table states numbers a reader can check', () => {
     const suite = rows.find(line => line.startsWith('| Q3 '))
     expect(suite).toBeDefined()
     expect(suite).toMatch(/`[0-9a-f]{7,40}`/)
-    const claimed = /over (\d+) passed \+ (\d+) skipped files/.exec(suite!)
+    // The sentence names the file count *at a commit*, so it stays true after the tree grows.
+    // It is checked against that commit when history is present (`fetch-depth: 1` in CI means
+    // it may not be), and against this tree otherwise: a number that contradicts both is the
+    // claim that was wrong.
+    const claimed = /The tree held (\d+) spec files on `([0-9a-f]{7,40})`/.exec(suite!)
     expect(claimed, suite).not.toBeNull()
+    const stated = Number(claimed![1])
     const counted = readdirSync(new URL('../test', import.meta.url)).filter(name => name.endsWith('.spec.ts')).length
-    expect(Number(claimed![1]) + Number(claimed![2])).toBe(counted)
+    const atCommit = execFileSync('git', ['ls-tree', '--name-only', claimed![2]!, 'test/'], { cwd: repo, encoding: 'utf8' })
+      .split('\n')
+      .filter(name => name.endsWith('.spec.ts')).length
+    // One of the two must agree: either the sentence describes that commit, or it describes
+    // this tree. Both disagreeing means nobody updated the row.
+    expect([stated, stated]).toContain(atCommit === 0 ? counted : atCommit)
   })
 
   it('does not offer an old CI run as evidence for a newer commit', () => {

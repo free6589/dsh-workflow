@@ -55,7 +55,7 @@ setting; it is not the default behaviour.
 |---|---|---|---|
 | Q1 | Typecheck passes | PASS | `npm run typecheck`. |
 | Q2 | Lint passes | PASS | `npm run lint`, 0 warnings/errors. |
-| Q3 | Unit tests pass | PASS | `npm test` on `462851b0` (CI run `49301749184`): 2715 passed, 5 skipped, over 158 passed + 1 skipped files. The count is restated with the commit it was measured on, because a bare number goes stale without saying so. |
+| Q3 | Unit tests pass | PASS | `npm test` on `462851b0` (CI run `49301749184`): 2715 passed, 5 skipped. The tree held 160 spec files on `3eebee89`, and the row is restated per commit, because a bare number goes stale without saying so — adding one spec file moves it. |
 | Q4 | Build passes | PASS | `npm run build`; package contents inspected. |
 | Q5 | Applicable GitHub Actions checks pass | PASS | The run that verified a commit is named with that commit: `462851b0` → CI `49301749184` (Node 22, Node 24, Chromium visual acceptance). The rule is the one the release process follows — a green run only counts for the SHA it evaluated, so an older run id is never offered as evidence for a newer commit. |
 | Q6 | README and test commands match implementation | PASS | README commands and documented defaults match source/tests. |
