@@ -927,6 +927,7 @@
               label: t(draft.loopEnabled === true ? 'option.loopEnabled.on' : 'option.loopEnabled.off'),
             }),
           }),
+          h('p', { style: styles.hint, 'data-gw-loop-default-hint': true }, t('field.loopEnabled.hint')),
           h(FieldRow, {
             key: 'replan', fieldKey: 'replan',
             title: t('field.replan'),
