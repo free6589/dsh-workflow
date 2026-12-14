@@ -221,6 +221,37 @@ export function criteriaFromPrompt(prompt: string): string[] {
 }
 
 /** The first paragraph of a block: its meaningful lines up to the first blank one. */
+/**
+ * Lines that are a field of the card, not the thing the card asks for.
+ *
+ * The objective reader falls back to the prompt when the description states none, and the
+ * prompt's opening line is often one of these — an exported card starts some of its
+ * sections with a label, and the importer's own provenance block starts with one too. A
+ * fallback that took `Expected output: e` as the objective would hand the worker a
+ * sentence that names a different field, which is the same failure as inventing a
+ * criterion: the task would be held to something nobody asked for.
+ */
+const LABELLED_FIELD = /^(?:objective|expected output|why it is back|card title|card goal|card progress|acceptance criteria read from|from task-board card|constraints|already verified|write only these paths|the plan declared no write paths)(?:\b|:)/i
+
+/**
+ * The first paragraph of a prompt that is not a labelled field or a list.
+ * @param value - the prompt text.
+ * @returns the paragraph, or an empty string when every paragraph is a field.
+ */
+function firstUnlabelledParagraph(value: string): string {
+  for (const block of value.split(/\n\s*\n/)) {
+    const paragraph = firstParagraph(block)
+    if (paragraph === '') continue
+    // Judged by its first line: a paragraph is one field or one list, so the line that
+    // opens it decides what the whole block is. Testing the joined text would read
+    // "Every item below …: - a - b" as prose and hand it back as an objective.
+    const opening = linesOf(block).find(line => line !== '') ?? ''
+    if (LABELLED_FIELD.test(opening) || BULLET.test(opening) || CRITERIA_HEADER.test(opening)) continue
+    return paragraph
+  }
+  return ''
+}
+
 function firstParagraph(value: string): string {
   const kept: string[] = []
   for (const line of linesOf(value)) {
@@ -253,11 +284,14 @@ function objectiveOf(card: BoardCard): string {
     const lines = linesOf(description)
     const cut = lines.findIndex(line => WHY_BACK_LINE.test(line))
     const head = (cut === -1 ? lines : lines.slice(0, cut)).join('\n').trim()
-    if (head !== '') return head
+    // A description that opens with a field label carries no objective of its own: the
+    // provenance block this plugin itself writes is such a text, and taking it would hand
+    // the worker a paragraph about the card instead of what the card asks for.
+    if (head !== '' && !LABELLED_FIELD.test(lines[0] ?? '')) return head
   }
   const stated = labelled(card.prompt, OBJECTIVE_LINE)
   if (stated !== '') return stated
-  return firstParagraph(card.prompt)
+  return firstUnlabelledParagraph(card.prompt)
 }
 
 /**
