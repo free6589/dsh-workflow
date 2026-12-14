@@ -51,5 +51,10 @@ export declare function singleWaveReason(cause: SingleWaveCause, language?: 'zh'
  * @param language - copy language.
  * @returns the sentence, or undefined for a multi-wave plan.
  */
-export declare function planWaveReason(tasks: readonly WaveReasonTask[], waveCount: number | undefined, language?: 'zh' | 'en'): string | undefined;
+export declare function planWaveReason(tasks: readonly WaveReasonTask[], waveCount: number | undefined, language?: 'zh' | 'en', 
+/**
+ * Where the plan came from. `unavailable` is accepted and treated as "not a planner's
+ * measurement", because that is exactly what it is.
+ */
+source?: 'planner' | 'caller' | 'fallback' | 'unavailable'): string | undefined;
 //# sourceMappingURL=waves.d.ts.map

@@ -574,3 +574,29 @@ describe('a caller plan keeps the pre-wave behaviour', () => {
     expect(renderReport(run.report)).toContain('Wave reason:')
   })
 })
+
+describe('the wave sentence names who made the plan', () => {
+  const independent = [
+    { id: 'a', writesPaths: ['src/a/x.ts'], dependsOn: [] },
+    { id: 'b', writesPaths: ['src/b/x.ts'], dependsOn: [] },
+  ]
+
+  it('says the caller supplied it, not that a planner looked and found nothing', () => {
+    // A caller-supplied plan never had a planner: the catch-all told the reader one ran.
+    const text = planWaveReason(independent, 1, 'en', 'caller')
+    expect(text).toBe('Single wave because the caller supplied the whole plan as one wave.')
+    expect(text).not.toContain('planner')
+  })
+
+  it('says a fallback is not a measured split', () => {
+    expect(planWaveReason(independent, 1, 'en', 'fallback'))
+      .toBe('Single wave because the plan is a degraded fallback, not a measured split.')
+  })
+
+  it('keeps the planner sentence only where a planner actually decided', () => {
+    expect(planWaveReason(independent, 1, 'en', 'planner'))
+      .toBe('Single wave because the planner found no honest independent split for this objective.')
+    // No source stated: the historical default stands, so existing callers are unchanged.
+    expect(planWaveReason(independent, 1, 'en')).toBe('Single wave because the planner found no honest independent split for this objective.')
+  })
+})
