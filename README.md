@@ -122,6 +122,22 @@ Block intake is separate from the main `dsh_workflow` tool:
 
 You do **not** need `/workflow on` to use the main workflow tool.
 
+### Related tools
+
+Three read-mostly tools sit beside the main one. Each is registered only when its own
+name fits the host's tool-name limit, and none of them changes a run's verdict:
+
+| Tool | What it does |
+|---|---|
+| `<toolName>_status` | Read one background run: status, report, tasks. Optional `wait_ms` blocks for a bounded time instead of polling. |
+| `<toolName>_overview` | One read-only view of what is running and what is waiting: this plugin's runs and the task board's cards, counted separately and never summed. Starts nothing, changes nothing. |
+| `<toolName>_export_cards` | Put a settled run's unfinished work on the task board as cards — blocked tasks first, then failed ones. Re-exporting the same run lands on the board's own de-duplication instead of making a second card. |
+| `<toolName>_run_cards` | The inverse: take `todo` cards off the board and run them as one verified workflow. A card whose acceptance criteria cannot be read is left on the board with the reason; nothing is invented for it. |
+
+`<toolName>` is the configured `toolName`, `dsh_workflow` unless you changed it. Two narrower
+surfaces exist for the same reason: `_run_cards` refuses more cards than the configured
+`maxTasks`, and `_export_cards` stops at eight cards unless the caller asks for up to sixteen.
+
 ## Architecture
 
 <p align="center"><img src="docs/images/architecture-overview.svg" alt="DSH Workflow architecture" width="100%"></p>

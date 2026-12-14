@@ -62,6 +62,18 @@ export declare const DEFAULT_MAX_CARDS = 8;
 /** Ceiling no caller can raise: one run must not flood a board. */
 export declare const HARD_MAX_CARDS = 16;
 /**
+ * Ceiling for one `freeze` field.
+ *
+ * The board refuses a freeze field over 8 KiB, and a task can carry twenty criteria of a
+ * thousand characters each, so a list that is copied whole can make the card itself
+ * unacceptable — the run would export nothing for a task it had a great deal to say about.
+ * Cutting here keeps the card applicable; the cut names itself so the reader is never told
+ * that a partial list is the whole definition of done.
+ */
+export declare const FREEZE_MAX = 2000;
+/** The words a cut `freeze.next` uses, so the importer can tell the list is partial. */
+export declare const CRITERIA_OMITTED_MARKER = "criteria were not listed here";
+/**
  * Build the cards one report earns.
  *
  * Blocked tasks come first: they never ran, so nothing about them has been disproven yet.

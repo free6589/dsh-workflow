@@ -130,8 +130,8 @@ export function loadHarness(root, overrides = {}) {
   const merged = {
     ...DEFAULT_HARNESS,
     ...stored,
-    stop: { ...DEFAULT_HARNESS.stop, ...(stored.stop ?? {}) },
-    envelope: { ...DEFAULT_HARNESS.envelope, ...(stored.envelope ?? {}) },
+    stop: { ...DEFAULT_HARNESS.stop, ...stored.stop },
+    envelope: { ...DEFAULT_HARNESS.envelope, ...stored.envelope },
     ...overrides,
   }
   return validateHarness(merged)

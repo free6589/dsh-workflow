@@ -65,6 +65,48 @@ const TITLE_MAX = 120
 const REFERENCE_MAX = 32
 const PROMPT_MAX = 6000
 
+/**
+ * Ceiling for one `freeze` field.
+ *
+ * The board refuses a freeze field over 8 KiB, and a task can carry twenty criteria of a
+ * thousand characters each, so a list that is copied whole can make the card itself
+ * unacceptable — the run would export nothing for a task it had a great deal to say about.
+ * Cutting here keeps the card applicable; the cut names itself so the reader is never told
+ * that a partial list is the whole definition of done.
+ */
+export const FREEZE_MAX = 2000
+
+/** The words a cut `freeze.next` uses, so the importer can tell the list is partial. */
+export const CRITERIA_OMITTED_MARKER = 'criteria were not listed here'
+
+/** Room kept for the trailer a cut list appends to itself. */
+const OMIT_TRAILER_ROOM = 160
+
+/**
+ * Join whole lines while they fit, then say how many were left out.
+ *
+ * Whole lines only: half a criterion reads like a criterion, and the reader has no way to
+ * tell it was cut. When even the first line does not fit it is clipped, because a card with
+ * a shortened list beats a card the board refuses.
+ * @param lines - one line per item, in order.
+ * @param max - ceiling for the result, trailer included.
+ * @returns the joined lines, cut and labelled if they did not all fit.
+ */
+function joinedWithin(lines: string[], max: number): string {
+  let kept = ''
+  let count = 0
+  for (const line of lines) {
+    const candidate = kept === '' ? line : kept + '\n' + line
+    if (candidate.length > max - OMIT_TRAILER_ROOM) break
+    kept = candidate
+    count += 1
+  }
+  if (count === lines.length) return kept
+  if (count === 0) kept = clip(lines[0] ?? '', max - OMIT_TRAILER_ROOM)
+  const omitted = lines.length - (count === 0 ? 1 : count)
+  return kept + '\n\u2026' + String(omitted) + ' more ' + CRITERIA_OMITTED_MARKER + '; this card\u2019s prompt carries them.'
+}
+
 /** Flatten to one paragraph and cut at a word-ish boundary, so a title stays a title. */
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
@@ -115,34 +157,56 @@ function doneCriteria(report: WorkflowReport, task: TaskReport): ConfirmedEviden
 }
 
 function promptFor(task: TaskReport, why: string, unmet: CriterionVerification[], done: ConfirmedEvidence[]): string {
-  const lines: string[] = []
-  lines.push('Exported by a dsh_workflow run: task ' + task.id + ' ("' + task.title + '") did not pass acceptance.')
-  lines.push('')
-  lines.push('Objective: ' + task.objective)
-  lines.push('Expected output: ' + task.expectedOutput)
-  if (why !== '') lines.push('Why it did not pass last time: ' + why)
-  if (unmet.length > 0) {
-    lines.push('')
-    lines.push('Every item below must be satisfied with evidence of its own:')
-    for (const criterion of unmet) {
-      lines.push('- ' + criterion.criterion + (criterion.evidence === '' ? '' : ' (last evidence: ' + criterion.evidence + ')'))
-    }
-  }
+  const head: string[] = []
+  head.push('Exported by a dsh_workflow run: task ' + task.id + ' ("' + task.title + '") did not pass acceptance.')
+  head.push('')
+  head.push('Objective: ' + task.objective)
+  head.push('Expected output: ' + task.expectedOutput)
+  if (why !== '') head.push('Why it did not pass last time: ' + why)
   if (done.length > 0) {
-    lines.push('')
-    lines.push('Already verified in that run — do not redo:')
-    for (const item of done) lines.push('- ' + item.criterion + ': ' + item.evidence)
+    head.push('')
+    head.push('Already verified in that run \u2014 do not redo:')
+    for (const item of done) head.push('- ' + item.criterion + ': ' + item.evidence)
   }
   if (task.constraints.length > 0) {
-    lines.push('')
-    lines.push('Constraints:')
-    for (const constraint of task.constraints) lines.push('- ' + constraint)
+    head.push('')
+    head.push('Constraints:')
+    for (const constraint of task.constraints) head.push('- ' + constraint)
   }
-  lines.push('')
-  lines.push(task.writesPaths === null
-    ? 'The plan declared no write paths; keep the change as narrow as the objective.'
-    : 'Write only these paths: ' + task.writesPaths.join(', '))
-  return clipBlock(lines.join('\n'), PROMPT_MAX)
+
+  const criteria: string[] = []
+  if (unmet.length > 0) {
+    criteria.push('')
+    criteria.push('Every item below must be satisfied with evidence of its own:')
+    for (const criterion of unmet) {
+      criteria.push('- ' + criterion.criterion + (criterion.evidence === '' ? '' : ' (last evidence: ' + criterion.evidence + ')'))
+    }
+  }
+
+  const tail: string[] = [
+    '',
+    task.writesPaths === null
+      ? 'The plan declared no write paths; keep the change as narrow as the objective.'
+      : 'Write only these paths: ' + task.writesPaths.join(', '),
+  ]
+
+  // The criteria are dropped as whole items, never cut mid-sentence, and the cut says how
+  // many were left out. Clipping the assembled block instead would turn the last criterion
+  // into half a sentence, which reads like a criterion and cannot be judged.
+  const budget = PROMPT_MAX - head.join('\n').length - tail.join('\n').length - OMIT_TRAILER_ROOM
+  const kept: string[] = []
+  let length = 0
+  let dropped = 0
+  for (const line of criteria) {
+    if (line === '' || line.startsWith('- ') === false) { kept.push(line); length += line.length + 1; continue }
+    if (length + line.length + 1 > budget) { dropped += 1; continue }
+    kept.push(line)
+    length += line.length + 1
+  }
+  if (dropped > 0) {
+    kept.push('\u2026' + String(dropped) + ' more ' + CRITERIA_OMITTED_MARKER + '; the run report holds them.')
+  }
+  return clipBlock([...head, ...kept, ...tail].join('\n'), PROMPT_MAX)
 }
 
 function statusTally(task: TaskReport): string {
@@ -161,7 +225,7 @@ function statusTally(task: TaskReport): string {
  * that "no criterion passed" there would be false, so each case gets its own sentence.
  */
 function nextStepFor(task: TaskReport, unmet: CriterionVerification[]): string {
-  if (unmet.length > 0) return unmet.map(criterion => '- ' + criterion.criterion).join('\n')
+  if (unmet.length > 0) return joinedWithin(unmet.map(criterion => '- ' + criterion.criterion), FREEZE_MAX)
   const last = task.attempts.length === 0 ? undefined : task.attempts[task.attempts.length - 1]
   const checked = last?.verification ?? null
   if (checked === null || checked.criteria.length === 0) {
