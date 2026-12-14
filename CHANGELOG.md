@@ -7,6 +7,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.19] - 2026-12-14
+
+### Fixed / 修复
+
+- **卡住的运行不再承诺「还剩约 N 分钟」/ A held run stops promising time left** — 进度面板顶上过去写「第 5 步，共 7 步 · 还剩约 1 分 20 秒」，两行下面却写「卡在第 5 步：汇总的第 1 稿没通过」。一句话说还有时间，另一句话说不走了。现在只要运行已经结束或卡住，就不给估算。 / The headline promised a remainder while the sentence below said the run was held. The estimate is only built while the run is still moving.
+- **单任务运行不再写「1 tasks」/ A one-task run does not say "1 tasks"** — 英文文案在只有 1 个任务时印 `1 tasks in the figure`，就在估算提示的正上方。现在单独有一条单数句。 / Plural shapes got a singular one: `tasks` and the estimate's basis both.
+
 ## [1.3.18] - 2026-12-14
 
 ### Fixed / 修复
