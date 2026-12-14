@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.18] - 2026-12-14
+
+### Fixed / 修复
+
+- **打开时的回执说少了 / The ON receipt understated what the switch does** — 过去写「模型**可以**委托」；实际上打开之后，每一条消息都会带上家规，要求必须走工作流。「可以」是许可，「每轮都要过自查并照做」是要求，两者不是一回事。 / It said the model *may* commission work; the house rules injected from the next turn make routing a requirement.
+- **关闭时的回执说错了产品 / The OFF receipt described a different product** — 过去只写「正常聊天」，可从这个版本起工具在关掉的会话里是**拒绝**的。现在写明「这里会被拒绝，以及怎么打开回来」。 / It said "normal chat" while the tool refuses in that session; it now says so, with the way back.
+- **并发写入不再被读成「开关没变」/ A concurrent writer is no longer a false failure** — 回读过去要求「值 + 写入者 + 轮次」三项都对；另一个标签页的开关恰好写下同一个值时，命令会说「开关没变」，其实状态正是你要的。现在判据是那句 `toggleApplied`：值才是承诺，写入者只是出处。 / The read-back demanded our own `setBy`/`turn` too, so a second writer landing over the same value produced "toggle not changed" while the state was right.
+
 ## [1.3.17] - 2026-12-14
 
 ### Fixed / 修复
