@@ -7,6 +7,17 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.2] - 2026-12-14
+
+### Fixed / 修复
+
+- **证据行不再把日期和数字当成 checkpoint / A date is not an id, and a number is not a pointer** — 接单台把证据行当句子读，于是句中每一个「像标识」的片段都成了候选：`证据：117 tests passed` 被当成 checkpoint `117`，`证据：2026-12-14 的日志` 被当成 checkpoint `2026-12-14`。这两个都指不回去。现在标识必须同时含数字与分隔符，或者足够长；纯日期一律拒绝。`run-7`、`wf-12`、`12ab0ee9cb9d50`、`deadbeef`、`v1.3.0` 照旧合格。 / The desk reads its evidence row as a sentence, so every id-shaped piece of it was a candidate: `117 tests passed` became checkpoint `117` and `2026-12-14 的日志` became checkpoint `2026-12-14`. Neither leads anywhere. An identifier now needs a digit and a separator, or to be long enough, and a bare day is refused; `run-7`, `wf-12`, `12ab0ee9cb9d50`, `deadbeef` and `v1.3.0` still pass.
+- **「提到」验收标准不再被当成「列出」/ A mention of the acceptance criteria is not a list of them** — 卡片提示词里只要出现「acceptance criteria」这几个词，紧跟其后的项目符号列表就会被当成验收标准——那是在替这张卡编造「什么算做完」。现在标题行必须以冒号结尾（中英文的真实标题本来都这样）。 / A prompt that merely says "The acceptance criteria are described in the run report." had the bullet list underneath taken as its definition of done, which invents work. A header line now has to end with a colon, as every real header already did.
+
+### Changed / 变更
+
+- **lint 现在也检查 `scripts/`** — 之前漏掉 7 个脚本（263 → 270 个文件），补上后查出两处并已修：一个冒烟脚本里没用的 `createRequire`，一处看起来像多余展开、实际是「先快照再遍历」的防御性拷贝（改成 `Array.from` 让意图可读）。 / The lint target now covers `scripts/` (263 → 270 files). It surfaced two findings, both fixed: a dead `createRequire` in a smoke script, and a defensive copy that looked like a useless spread (now `Array.from`, which states the intent).
+
 ## [1.3.1] - 2026-12-14
 
 ### Fixed / 修复
