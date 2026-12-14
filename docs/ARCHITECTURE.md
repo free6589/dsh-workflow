@@ -203,7 +203,7 @@ entry can only ever describe yielding inside the run that produced it. Blank =
 unlimited = never yields: a chain whose routes are all blank can never overflow.
 
 A full lane is never a failure: it advances no fallback, costs no retry attempt,
-and leaves the failure policy (`switchOn`) untouched. The distinction is visible
+and leaves the failure policy (`switchOnRateLimit`) untouched. The distinction is visible
 where it matters — the child's trail entry carries `skippedBusy` (which lanes
 were yielded) and `queuedMs`, rendered as `Route overflows …` (separate from
 `Route switches:`) and kept in the routing ledger — so "used route B because
@@ -319,8 +319,9 @@ answers "is the work still alive".
 
 ### Retry
 
-Each task has at most `maxRetries` retries after the initial attempt (default 1,
-hard maximum 3). Retry attempts receive the prior result and verifier issues.
+Each task has at most one retry after the initial attempt: `maxRetries` is fixed at 1
+(`FIXED_MAX_RETRIES` in `src/config.ts`) and a stored value is ignored — the key is retired,
+and the load log names it. Retry attempts receive the prior result and verifier issues.
 Attempt counts are reported; failures are never collapsed into success.
 
 ### Synthesize
@@ -1074,8 +1075,10 @@ When the bundle is not installed or its row is disabled:
 - no workflow runs exist;
 - ordinary DSH sessions behave exactly as before.
 
-Setting `enforceGate: false` keeps the tool and drops the listener, which is the
-`0.1.0` behaviour.
+There is no switch that keeps the tool and drops the listener: `enforceGate` was retired
+along with the rest of the front desk, and setting it does nothing (the load log names it).
+The only ways to narrow the surface are `mode.enabled` for a session and `blockIntake` at load
+time for the six block tools.
 
 ## CI versus local-only tests
 
@@ -1110,8 +1113,8 @@ the pre-step composition audit after a DSH upgrade.
 Those must be run locally with a real DSH profile and are recorded separately
 as local runtime evidence.
 
-For the delivery path there is one local check worth running after any change to
-`answerStrategy` or the DSH version:
+For the delivery path there is one local check worth running after any change to the
+synthesis settings (`synthesis`) or the DSH version:
 
 ```bash
 npm run build
@@ -1215,8 +1218,8 @@ hostile or torn file is never parsed (`src/checkpoint/writer.ts:75`, `:132`).
 Limits *observed in a run* are recorded, not policed: the schema stores whatever `limits`
 the run actually used, and `limitContractViolations` reports values outside the
 configured engine-hook envelope (`src/checkpoint/schema.ts`). The current contract is
-`maxConcurrency` default 10 / hard maximum 100 and `maxRetries` default 1 / hard maximum
-3, with the limits derived from `src/config.ts`; a checkpoint of a default run therefore
+`maxConcurrency` default 10 / hard maximum 100 and `maxRetries` fixed at 1, with the limits
+derived from `src/config.ts`; a checkpoint of a default run therefore
 records no violation. The former wider defaults (`4` / `2`, caps `1_000_000` / `10`)
 are why the read side stays lenient: a file written by an older build must still load,
 and `limitContractViolations` is how a caller reports one that is out of envelope.
