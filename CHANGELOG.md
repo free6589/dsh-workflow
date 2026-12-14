@@ -7,6 +7,13 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.16] - 2026-12-14
+
+### Fixed / 修复
+
+- **失败的任务不再用「本该产出什么」当失败原因 / A failed row stops quoting the plan as the reason** — 过去任务失败且没写错误时，报告会把**计划里说它应该产出什么**印成失败原因：`incomplete: a table of prices`。现在先看任务自己的错误，再看清单里已经记下的原因（同一个问题只给一个答案），两者都没有才写「（没有记录失败原因）」。 / An empty `error` fell back to `expectedOutput`, so the row described a failure by quoting the thing it failed to do. The reason now comes from the row, then the ledger, and only then says none was recorded.
+- **「单线原因」不再替你的计划编一个没发生过的判断 / The wave reason names who made the plan** — 计划是你直接给的，或规划失败后的降级计划时，过去一律说「规划时找不到既独立又诚实的拆法」——并没有任何规划跑过。现在分别写成「这一波的任务是调用方直接给的」「这是规划失败后的降级计划，不是量出来的拆法」。 / It said "the planner found no honest independent split" for a caller-supplied plan and for a fallback alike — no planner ran. Each source now gets its own sentence.
+
 ## [1.3.15] - 2026-12-14
 
 ### Added / 新增
