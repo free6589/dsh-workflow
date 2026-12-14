@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.13] - 2026-12-14
+
+### Fixed / 修复
+
+- **停止标记现在会在你干活的目录里找 / The stop brake reads the directory the operator works in** — 文档让人在项目里放 `.rsi/STOP`，而守护检查只看**启动 DSH 的那个目录**。这台机器实测：DSH 的当前目录是 `/home/fish`，工作区在挂载盘上——你在项目里放标记，它根本不读，续跑照跑、照烧额度。现在先看会话自己的目录，再看进程目录；`DSH_WORKFLOW_STOP_FILE` 仍然只认你指定的那一个路径。 / The brake looked beside `process.cwd()` only; the Host's cwd here is `/home/fish` while the workspace is a mounted project, so the marker was never read. Stashing the fix proves it: `expected 'continue' to be 'stop'`.
+- **刹车说的话对得上它读的路径 / The stop explanation names the path that fired** — 过去它重新算一遍「默认路径」,在会话目录命中时会指向一个根本没读过的文件。 / It used to recompute the default path, which could point at a file it never read.
+- **两个开关都不再说「还剩几轮」/ Neither switch claims a remaining count** — 目录里存的是规则的**上限**，不是剩余，第一次心跳之后这个数字就是假的。改成「最多 N 轮」。 / The catalog holds the rule's `COUNT`, not what remains, so "N rounds left" was stale after the first beat. Both switches say "at most N rounds" now.
+
 ## [1.3.12] - 2026-12-14
 
 ### Fixed / 修复
