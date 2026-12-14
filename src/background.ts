@@ -125,7 +125,15 @@ interface BackgroundRecord {
   /** The admission's one settlement listener; absent when it named none. */
   readonly settle?: BackgroundSettlement
   /** True once a bounded wait parked on this run: that caller receives the settlement itself. */
-  watched?: boolean
+  /**
+   * How many bounded waits are parked on this run right now.
+   *
+   * A count, not a flag: a flag set once and never cleared says "somebody is holding the
+   * settlement" long after that somebody gave up. The case that matters is a `wait_ms`
+   * that times out — the caller's tool result said "still running", so it is holding
+   * nothing, and a later settlement has to be announced or nobody is told at all.
+   */
+  watchers?: number
   /** Resolves when the record settles, so a query can wait without polling. */
   readonly done: Promise<void>
   resolveDone: () => void
@@ -223,7 +231,7 @@ export class BackgroundRuns {
     // recorded elsewhere (plugin:dsh-workflow/dispose).
     if (record.cancelled) return
     try {
-      settle(this.viewOf(record), record.watched === true)
+      settle(this.viewOf(record), (record.watchers ?? 0) > 0)
     } catch {
       // Nothing to say here: this registry has no logger, and the run is already final.
     }
@@ -314,8 +322,10 @@ export class BackgroundRuns {
     if (record === undefined) return undefined
     if (record.settled || waitMs <= 0) return this.viewOf(record)
     // A caller parked here receives the settlement in its own tool result, so the
-    // announcement is suppressed for this run: one settlement, one delivery.
-    record.watched = true
+    // announcement is suppressed for this run: one settlement, one delivery. The count
+    // comes back off in the `finally`, whether the run settled or the wait timed out: a
+    // caller whose wait timed out was told "still running" and is holding nothing.
+    record.watchers = (record.watchers ?? 0) + 1
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([
@@ -327,6 +337,7 @@ export class BackgroundRuns {
       ])
     } finally {
       if (timer !== undefined) clearTimeout(timer)
+      record.watchers = Math.max(0, (record.watchers ?? 1) - 1)
     }
     return this.viewOf(record)
   }

@@ -275,6 +275,26 @@ describe('the caller is told, instead of having to ask', () => {
     await ctx.dispose()
   })
 
+  it('still announces the settlement when the bounded wait timed out first', async () => {
+    const session = Session.create('settle-wait-timeout' as never)
+    const agent = wokenCaller(session)
+    const ctx = new FakeContext()
+    ctx.engine.autoRun = true
+    let release!: () => void
+    ctx.engine.startGate = new Promise<void>(resolve => { release = resolve })
+    apply(ctx as never, {})
+    const started = await ctx.tool!.execute({ objective: 'do the thing', tasks: [callerTask('a')] }, exec(agent)) as unknown as { runId: string }
+    // The wait gives up first: the caller is told "still running", so it is holding nothing
+    // and the settlement still has to reach it.
+    const view = await (ctx.status!.execute({ run_id: started.runId, wait_ms: 1 }, exec(agent)) as Promise<{ status: string }>)
+    expect(view.status).toBe('running')
+    release()
+    const record = await settled(session)
+    expect(record.notice).not.toBe('none')
+    expect(vi.mocked(agent.followup).mock.calls.length + vi.mocked(agent.inject).mock.calls.length).toBeGreaterThan(0)
+    await ctx.dispose()
+  })
+
   it('finishes the run when nobody can be told, and still leaves the record', async () => {
     const session = Session.create('settle-no-consumer' as never)
     const bare: CallerAgent = { session }

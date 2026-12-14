@@ -287,3 +287,32 @@ describe('cross-run write overlap (P1-8)', () => {
     await ctx.dispose()
   })
 })
+
+describe('an answer about a run that is still going', () => {
+  const runningView = { runId: 'rw-still', status: 'running', elapsedMs: 12_000 }
+
+  it('says the wait ended, so "still running" is not read as "stuck"', () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const text = ctx.status!.output.render({ run_id: 'rw-still', wait_ms: 60_000 }, runningView)[0]!.text
+    expect(text).toContain('还在跑')
+    expect(text).toContain('已经等满 1m00s')
+    expect(text).toContain('再查一次')
+  })
+
+  it('says when the number asked for was cut to the cap', () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const text = ctx.status!.output.render({ run_id: 'rw-still', wait_ms: 3_600_000 }, runningView)[0]!.text
+    expect(text).toContain('你要等 1h00m')
+    expect(text).toContain('实际等了 10m00s')
+  })
+
+  it('says nothing extra when the caller did not ask to wait', () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const text = ctx.status!.output.render({ run_id: 'rw-still' }, runningView)[0]!.text
+    expect(text).not.toContain('等满')
+    expect(text).not.toContain('等')
+  })
+})
