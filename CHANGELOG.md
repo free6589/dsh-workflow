@@ -7,6 +7,14 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [1.3.10] - 2026-12-14
+
+### Fixed / 修复
+
+- **`/workflow status` 不再把「续跑」说成一定会发生的事 / The status line asks what a resume would actually do** — 它过去给每个存档点都贴「Resumable」，末尾还说「再发一次同样的请求，下次运行会从这个存档点接着跑」。而真正决定续跑的那段逻辑对三种情况是拒绝的：**已完成的运行**（重跑会把已验证的活重做一遍）、**刚刚写下的存档点**（写它的进程可能还活着）、**被本人取消的运行**（会把一个人主动停下的事重开）。于是用户在「下一步该干什么」这一行得到的是一个不会发生的承诺。 / Every checkpoint was labelled "Resumable" and followed by "send the same request again; the next run starts from this checkpoint" — while the resume decision refuses a completed run, a checkpoint whose writer may still be alive, and a run its caller cancelled.
+- **续跑到底是什么，现在说清楚了 / What a resume really is** — 引擎不做任务级续跑（它不记账）。真正发生的是：新运行**带着**存档点里的进度摘要去**重新规划**，把已经验证过的活绕过去。原来那句「从这个存档点接着跑」说大了。 / The engine journals nothing, so the new run carries the checkpoint's progress digest into a new plan. "Starts from this checkpoint" overstated it.
+- **三种结论各自给出理由与下一步 / Each verdict carries its reason and its next step** — 可续跑 / 暂不可续跑 / 不必续跑，运行的状态词仍然保留在同一行，没有丢信息。 / Resumable / not yet / not a resume point, each with its reason; the run's status word stays on the line.
+
 ## [1.3.9] - 2026-12-14
 
 ### Fixed / 修复
