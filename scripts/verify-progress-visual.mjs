@@ -292,8 +292,6 @@ class DevTools {
         return
       }
       if (message.method !== undefined) {
-        // Snapshot first: a callback is allowed to unsubscribe itself, and iterating the
-        // live set while that happens would skip the listener after it.
         const callbacks = Array.from(this.listeners.get(message.method) ?? [])
         for (const callback of callbacks) callback(message.params ?? {})
       }
@@ -419,15 +417,6 @@ async function startBrowser() {
   }
 }
 
-/**
- * Remove a throwaway Chromium profile, retrying the way its writer demands.
- *
- * The browser keeps writing under this directory while it shuts down, so a directory that
- * was empty when it was listed can gain a file before `rmdir` runs: the delete then fails
- * with ENOTEMPTY and turns a green visual run into a red job. `maxRetries` is Node's own
- * answer to exactly that race, and it only applies to recursive removals.
- * @param dir - the temporary profile directory.
- */
 async function removeProfile(dir) {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }

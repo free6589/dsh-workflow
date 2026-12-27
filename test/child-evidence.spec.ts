@@ -2,15 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { failureFact, sessionPosition, sessionVerdict } from '../src/child-evidence.js'
 import { CHILD_CAUSE_UNKNOWN, childStopPhrase, failureClassForCode } from '../src/child-outcomes.js'
 
-/**
- * The child's own log, as the runtime commits it.
- *
- * These cases are the shapes `@deepseek-ai/dsh-session` and
- * `@deepseek-ai/dsh-subagent` actually produce: a `turn/end` whose reason is the
- * provider's `LlmFailure` verbatim, and an `assistant/attempt` whose stream ends
- * in a `finish` chunk carrying the same facts. They are written out here rather
- * than derived from a fake so a reviewer can compare them with the runtime.
- */
 function turnEnd(error: unknown, kind = 'error'): unknown {
   return { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind, error } } }
 }
@@ -30,7 +21,6 @@ function attempt(failure: unknown, seq = 2): unknown {
   }
 }
 
-/** A session object exposing the two reads the real one exposes. */
 function session(events: readonly unknown[]): unknown {
   return {
     seq: events.length,
@@ -80,14 +70,8 @@ describe('sessionVerdict', () => {
 
   it('takes the mark when it can, and falls back to the whole log when the window is empty', () => {
     const events = [turnEnd({ message: 'earlier failure', code: 'SERVER' }), { type: 'step/end', seq: 4, data: {} }]
-    // The mark lands after the only turn closer, so the bounded window says nothing.
-    // The fallback is deliberate: a child whose events all landed before the seam
-    // could take its mark (a fake provider that answers inline, a resumed child)
-    // would otherwise be reported as "cause unknown" with its cause in the log.
     expect(sessionVerdict(session(events), 2)?.failure?.message).toBe('earlier failure')
-    // From the start, the same log answers the same thing.
     expect(sessionVerdict(session(events), 0)?.failure?.message).toBe('earlier failure')
-    // An empty log answers nothing at all.
     expect(sessionVerdict(session([]), 0)).toBeUndefined()
   })
 

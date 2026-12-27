@@ -187,8 +187,8 @@ Use the repository's actual workflow definitions as the source of truth:
 
 The CI workflow currently checks the project using:
 
-- Node.js 22
-- Node.js 24
+ - Node.js 24
+ - Node.js 26
 - Dependency installation with `npm ci`
 - TypeScript type checking
 - Lint
@@ -281,10 +281,10 @@ The following constraints must be preserved.
 
 ### 5.2 Execution architecture
 
-- The primary execution path is a workflow script executed through the DSH workflow engine.
-- Child work must be created through the workflow engine's `agent()` hook.
-- Child execution must use the supported subagent capability.
-- Preserve the responsibilities of the DSH runtime and workflow engine.
+ - The primary execution path is a workflow script executed through the plugin's in-process workflow engine (`src/workflow-engine.ts`); if the host injects an old-style `workflowEngine` service, that compatibility seam takes priority.
+ - Child work must be created through the orchestration script's `agent()` hook via this engine, dispatching child agents through DSH 0.4 subagent activation (`ctx.subagents.startActivation`, `delivery: 'caller'`); child agents must not implement their own agent loops or bypass DSH permissions.
+ - Child execution must use the supported subagent capability.
+ - Preserve the boundary between the DSH runtime (sessions, agents, subagents, tools, permissions) and the plugin (orchestration, progress, reporting, persistence).
 
 ### 5.3 Resource limits
 
@@ -546,12 +546,36 @@ Every report, verdict, confirmation, and failure message must allow the operator
 
 ---
 
-## 10. Final Session Checklist
+## 10. Code Comments
+
+Code and configuration files must not contain human-readable comments. This includes:
+
+- JSDoc and TSDoc blocks.
+- Section banners and divider comments.
+- `TODO`, `FIXME`, `NOTE`, and similar markers.
+- Commented-out code.
+- Inline and block comments that explain behavior.
+
+The only allowed comments are machine directives that a tool needs, and they must be kept minimal:
+
+- Shebang line (`#!...`).
+- `eslint-disable`, `eslint-disable-next-line`, `eslint-enable`, and the `oxlint` equivalents.
+- `@ts-expect-error`, `@ts-ignore`, `@ts-nocheck`, and `/// <reference ... />`.
+- `@vitest-environment`.
+- `istanbul ignore`, `v8 ignore`, `c8 ignore`.
+- `sourceMappingURL` and `@__PURE__`.
+
+Do not add new comments to explain code. Put durable explanations in documentation or Git commit messages instead. Existing comments were removed on 2026-12-19. Do not reintroduce them.
+
+`npm run check:comments` enforces this rule locally, in `npm run ci`, and in the GitHub Actions CI and Release workflows.
+
+## 11. Final Session Checklist
 
 Before completing a task, verify the following:
 
 - [ ] The requested changes have been implemented.
 - [ ] No unrelated changes were introduced.
+- [ ] `npm run check:comments` passes.
 - [ ] Architecture and security invariants remain intact.
 - [ ] Relevant local checks have been executed, or explicitly marked `NOT_RUN`.
 - [ ] Full CI has been verified remotely when required.

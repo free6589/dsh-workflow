@@ -27,9 +27,6 @@ describe('caller task validation', () => {
   })
 
   it('accepts write paths, normalizes them, and refuses malformed ones', () => {
-    // U-4, caller side: a caller states its write paths explicitly, so a malformed
-    // declaration is an input error (a planner answer degrades to "unknown"
-    // instead, because losing a task is worse than serializing it).
     const ok = normalizeCallerTasks([{
       title: 'Doc', objective: 'Write it', expectedOutput: 'File',
       acceptanceCriteria: ['exists'], writesPaths: ['docs/A.md', './docs/a.md', 'lib'],
@@ -155,8 +152,6 @@ describe('configuration limits', () => {
 
   it('rejects values above the hard cap', () => {
     expect(() => resolveConfig({ maxConcurrency: HARD_LIMITS.maxConcurrency + 1 })).toThrow(/maxConcurrency/)
-    // T4: maxRetries is fixed at 1 and not configurable; the key is removed, so a stored
-    // value is ignored rather than fatal (D-155) and the load names it once.
     expect(resolveConfig({ maxRetries: 2 } as never).maxRetries).toBe(FIXED_MAX_RETRIES)
     expect(takeRemovedKeys()).toEqual(['maxRetries'])
     expect(takeRemovedKeys()).toEqual([])

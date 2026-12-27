@@ -1,13 +1,3 @@
-/**
- * 账本面（`src/block/paths.ts` + `src/block/store.ts`）的不变量：
- *
- * - 一行一版：同一个块 id 每写一次追加一行，版本号只能等于「上一版 + 1」；
- * - 原子替换：隐藏 `*.tmp` 写 → fsync → rename，写失败时原文件一字节不变、不留临时文件；
- * - 坏行只跳过：一个坏行不能让人读不到整本账，但写入路径必须严格校验；
- * - verdicts 只追加：两次写入读回两行，首行字节不变。
- *
- * 每个用例都在 `.tmp/` 下的临时目录里跑，绝不碰真实 `$DSH_HOME`。
- */
 
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -101,11 +91,6 @@ function sampleVerdict(over: Partial<VerdictRow> = {}): VerdictRow {
   return { ...base, ...over }
 }
 
-/**
- * Await a promise that must fail with a `BlockIntakeError`, and hand the error
- * back so the assertion reads as one line. A resolved promise is a test bug, so
- * it throws instead of silently passing.
- */
 async function intakeError(work: Promise<unknown>): Promise<BlockIntakeError> {
   try {
     await work
@@ -296,15 +281,12 @@ describe('appendBlockRow / readBlockRows', () => {
   it('写入路径拒绝写出一行 vetoed：写侧只留 open / accepted', async () => {
     const dir = freshDir()
     const row = sampleRow()
-    // A value only a hand-written line can carry: the fixture forges the status,
-    // because `BlockStatus` no longer admits it.
     const blocks = row.blocks.map(block => ({ ...block, status: 'vetoed' as unknown as BlockStatus }))
     const legacy: BlockRow = { ...row, blocks, rowHash: '' }
     legacy.rowHash = rowHashOf(legacy)
     const refused = await intakeError(appendBlockRow(legacy, { dir }))
     expect(refused.code).toBe('invalid')
     expect(refused.message).toBe('blocks[0].status 必须是 open / accepted')
-    // Nothing landed: the write path refuses before the file is touched.
     expect(readdirSync(dir)).not.toContain('blocks.jsonl')
   })
 

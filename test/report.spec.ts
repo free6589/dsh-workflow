@@ -13,7 +13,6 @@ interface ReportTask {
   status?: 'verified' | 'failed'
   passed?: boolean
   evidence?: string
-  /** Task objective; defaults to `Do <id>`. A fallback plan carries the request objective. */
   objective?: string
   verification?: Record<string, unknown> | null
   execution?: Record<string, unknown> | null
@@ -87,11 +86,8 @@ interface ReportSpec {
   errors?: unknown[]
   maxTotalAgents?: number
   objective?: string
-  /** t47: which chains the script reported it was given. */
   routing?: Record<string, string[]>
-  /** t47: the deadline the run says it ran under (omitted = legacy result). */
   timeoutMs?: number
-  /** t47: the child-call trail, so a switch can be rendered from a fixture. */
   routes?: unknown[]
 }
 
@@ -139,29 +135,19 @@ describe('workflow report semantic contract', () => {
   })
 
   it('carries the summary gate’s verdict into the report (Sec.3-3)', () => {
-    // "汇总环节也要「检查 + 复核」": both gates already ran; the report now states
-    // that they did, so a checked summary is distinguishable from a single-shot one.
     const withReview = { ...report(), synthesis: { mode: 'model', summary: 'ship it', review: 'check=pass verify=pass drafts=1' } }
     const accepted = assertWorkflowReport(withReview, OBJECTIVE, config)
     expect(accepted.synthesis.review).toBe('check=pass verify=pass drafts=1')
-    // The machine string is untouched; the ledger adds which draft shipped, on the
-    // same line, so a reader learns it without a second heading.
     expect(renderReport(accepted)).toContain('Summary review: check=pass verify=pass drafts=1 · final: draft 1')
-    // Only a passing verdict names a shipped draft: the host uses this to mark the
-    // panel row, so a rejected draft must read as "no final draft".
     expect(shippedSummaryDraft('check=pass verify=pass drafts=2')).toBe(2)
     expect(shippedSummaryDraft('check=fail verify=pass drafts=3')).toBeUndefined()
     expect(shippedSummaryDraft('check=pass verify=fail drafts=3')).toBeUndefined()
     expect(shippedSummaryDraft('drafts=3')).toBeUndefined()
     expect(shippedSummaryDraft(undefined)).toBeUndefined()
-    // A rejected draft keeps its reason and its stage verdict in one line, and the ledger
-    // adds the same reading the host takes off it: which stage stopped the run and why.
     const rejected = { ...report({ status: 'completed' }), synthesis: { mode: 'model', summary: 'ship it', review: 'check=fail verify=pass drafts=3 reason=cites "x", which the report lacks' } }
     expect(renderReport(assertWorkflowReport(rejected, OBJECTIVE, config)))
       .toContain('Summary review: check=fail verify=pass drafts=3 reason=cites "x", which the report lacks · rejected: draft 3 (check: cites "x", which the report lacks)')
     expect(renderReport(assertWorkflowReport(rejected, OBJECTIVE, config))).not.toContain('final: draft')
-    // The verify stage reads the same way, and a marker without a reason states no
-    // outcome at all — so the ledger line stays exactly what it was.
     const verifyRejected = { ...report(), synthesis: { mode: 'model', summary: 'ship it', review: 'check=pass verify=fail drafts=2 reason=the answer omits incomplete task b' } }
     expect(renderReport(assertWorkflowReport(verifyRejected, OBJECTIVE, config)))
       .toContain('· rejected: draft 2 (verify: the answer omits incomplete task b)')
@@ -169,17 +155,12 @@ describe('workflow report semantic contract', () => {
     expect(renderReport(assertWorkflowReport(bare, OBJECTIVE, config)))
       .toContain('Summary review: check=fail verify=pass drafts=3')
     expect(renderReport(assertWorkflowReport(bare, OBJECTIVE, config))).not.toContain('rejected:')
-    // A reason longer than the rendered review's own bound still reaches the suffix: the
-    // suffix reads the parsed reason, not the cut string.
     const longReason = 'cites ' + 'something '.repeat(60) + 'tail-marker'
     const bounded = { ...report(), synthesis: { mode: 'model', summary: 'ship it', review: `check=fail verify=pass drafts=2 reason=${longReason}` } }
     const boundedLine = renderReport(assertWorkflowReport(bounded, OBJECTIVE, config))
       .split('\n').find(line => line.startsWith('Summary review:')) ?? ''
     expect(boundedLine).toContain('· rejected: draft 2 (check: cites')
-    // The review string itself is not length-capped by the schema: a longer marker is a
-    // longer marker, not an invalid report.
     expect(assertWorkflowReport(bounded, OBJECTIVE, config).synthesis.review).toContain('tail-marker')
-    // A non-string is refused, like every other report field.
     expect(() => assertWorkflowReport(
       { ...report(), synthesis: { mode: 'model', review: 7 } } as never, OBJECTIVE, config,
     )).toThrow(/synthesis.review/)
@@ -240,8 +221,6 @@ describe('workflow report semantic contract', () => {
   })
 
   it('accepts the script normalization fallbacks for every closed union', () => {
-    // `partial`, `not_run` and `low` are legal normalization *values*, not a legal
-    // pass: an executor that reports partial can only produce a failed task.
     const value = report({ status: 'failed', tasks: [{ id: 'a', criteria: ['a works'], status: 'failed' }] })
     ;(value.tasks as Record<string, unknown>[])[0]!.attempts = [{
       attempt: 1,
@@ -408,10 +387,6 @@ describe('workflow report semantic contract', () => {
   })
 
   it('rejects a summary-only answer when the root objective asks for a change', () => {
-    // A-01 target drift: the planner softens "write the file / run the tests"
-    // into "explain the attempt". The task text has no change keyword and no
-    // writesPaths, but the original objective still forbids the summary-only
-    // exemption.
     const value = report({ tasks: [{ id: 'a', criteria: ['the attempt is explained'] }] })
     for (const task of [value.tasks, (value.plan as { tasks: Record<string, unknown>[] }).tasks]) {
       ;(task as Record<string, unknown>[])[0]!.expectedOutput = 'Explain the attempt'
@@ -577,8 +552,6 @@ describe('workflow report semantic contract', () => {
       ],
       confirmed: [
         { taskId: 'a', criterion: 'a works', evidence: 'verified a works' },
-        // The failed task's last verifier payload still says this criterion was met.
-        // That must not promote its evidence into the confirmed ledger.
         { taskId: 'b', criterion: 'b works', evidence: 'verified b works' },
       ],
     })
@@ -587,8 +560,6 @@ describe('workflow report semantic contract', () => {
   })
 
   it('matches confirmed evidence against a formatting-different verifier criterion', () => {
-    // The verifier may copy a criterion with different spacing/case/punctuation;
-    // the report keeps the task's own text, so the cross-check must normalize.
     const value = report()
     ;(value.tasks as Record<string, unknown>[])[0]!.attempts = [{
       attempt: 1,
@@ -662,10 +633,6 @@ describe('workflow report semantic contract', () => {
   })
 
   it('still accepts a verified fallback plan as partial with no failed task', () => {
-    // A degraded fallback plan whose single task verified is a legitimate
-    // partial: its provenance is plan.error, not an incomplete entry.
-    // A fallback plan is the request objective split up, so its one task carries
-    // the whole objective here.
     const fallback = report({
       status: 'partial',
       planSource: 'fallback',
@@ -680,8 +647,6 @@ describe('workflow report semantic contract', () => {
   })
 
   it('rejects a fallback plan whose tasks do not carry the request objective', () => {
-    // A fallback plan is not free-form: it is the objective, segmented. A report
-    // that calls itself a fallback while carrying unrelated task text is invalid.
     const fallback = report({
       status: 'partial',
       planSource: 'fallback',
@@ -694,23 +659,13 @@ describe('workflow report semantic contract', () => {
   })
 })
 
-/* ------------------------------------------------------------------ t47 -- */
-/**
- * The t46 acceptance round left two report observations unfixed: `Model routes:`
- * appeared only for some runs (so "no chain configured" and "the line is missing"
- * looked identical), and the deadline the run actually ran under never left the
- * process (`timeoutMs` was not in the report at all). Both are contract now.
- */
 describe('t47: the report states its routes and its deadline', () => {
-  // B plan: these ledger lines are opt-in (`showDiagnostics`), so every assertion
-  // about them asks for the ledger explicitly; the default view is pinned below.
   const diag = { showDiagnostics: true }
 
   it('keeps the ledger out of the default view (B plan)', () => {
     const text = renderReport(assertWorkflowReport(report({ timeoutMs: FIXED_TIMEOUT_MS }), OBJECTIVE, config))
     expect(text).not.toContain('Model routes:')
     expect(text).not.toContain('Deadline:')
-    // The reader-facing parts stay: they are the report, not the ledger.
     expect(text).toContain('DSH Workflow:')
     expect(text).toContain('Objective:')
   })
@@ -737,8 +692,6 @@ describe('t47: the report states its routes and its deadline', () => {
   })
 
   it('carries the deadline the run actually ran under', () => {
-    // Default 0 = unlimited: no deadline row is carried. An explicit deadline
-    // still round-trips below (see timeout-config coverage).
     const accepted = assertWorkflowReport(report({ timeoutMs: FIXED_TIMEOUT_MS }), OBJECTIVE, config)
     expect(accepted.limits.timeoutMs).toBeUndefined()
     expect(renderReport(accepted, diag)).not.toContain('Deadline:')
@@ -760,11 +713,8 @@ describe('t47: the report states its routes and its deadline', () => {
   it('names the configured chains in a failure report too, instead of all-empty', () => {
     const configured = resolveConfig({ roles: { worker: [{ provider: 'bifrost-completions', model: 'wb/cn:deepseek-v4.1-flash' }] } })
     const text = renderReport(failureReport(OBJECTIVE, configured, 'Timeout', 'the deadline fired'), diag)
-    // A timeout report is still a report about this configuration: printing the
-    // all-empty default made "no chain" and "chain unknown here" look the same (t46).
     expect(text).toContain('worker=bifrost-completions/wb/cn:deepseek-v4.1-flash')
     expect(text).toContain('planner=inherit')
-    // Default 0 = unlimited carries no deadline row; an explicit deadline still renders.
     expect(text).not.toContain('Deadline:')
   })
 
@@ -776,15 +726,8 @@ describe('t47: the report states its routes and its deadline', () => {
 })
 
 describe('t47: a route switch is visible in the report', () => {
-  // B plan: switch/overflow lines belong to the opt-in ledger, so ask for it.
   const diag = { showDiagnostics: true }
-  // t46 wrote a deliberately broken first worker route and saw no `Route switches:`
-  // line. The reason is not the renderer: a model the provider does not enumerate
-  // is rejected at load (`validateRoutes`), so that configuration never ran. The
-  // line itself had no test until now, which is why nobody could tell.
   it('renders the failed attempt that caused the switch', () => {
-    // The trail is checked against the configured chain, so the fixture needs a
-    // two-route worker chain — which is also what makes the switch reachable.
     const twoRoutes = resolveConfig({
       maxConcurrency: 2,
       maxTasks: 6,
@@ -837,8 +780,6 @@ describe('t47: a route switch is visible in the report', () => {
   })
 
   it('marks truncated confirmed/incomplete rows in both dialects instead of dropping them silently (round 44)', () => {
-    // 13 confirmed + 13 incomplete rows: both renderers show the first 12 and
-    // one `+1 more` marker line, and the 13th detail row stays hidden in both.
     const spec = report({
       tasks: [
         { id: 'ok', criteria: ['ok works'] },
@@ -895,19 +836,12 @@ describe('a failed row states a reason, or says it has none', () => {
   }
 
   it('never quotes the plan expectation as the failure', () => {
-    // `expectedOutput` is what the task was supposed to produce. Printing it under
-    // `incomplete:` described a failure by quoting the thing it failed to do. The validator
-    // refuses an empty incomplete reason, so the reachable shape is "no row error, a ledger
-    // reason" — and the row must carry that reason, not the expectation.
     const text = renderReport(partialWith('', 'verification failed'), { lang: 'en' })
     expect(text).not.toContain('incomplete: Output b')
     expect(text).toContain('  incomplete: verification failed')
   })
 
   it('says it has no reason rather than borrowing one, when nothing recorded any', () => {
-    // Not reachable through the validator (a failed task needs a non-empty incomplete
-    // reason), but `renderReport` is callable on a hand-built report and must not print a
-    // plan claim in that case either.
     const candidate = partialWith('', 'verification failed')
     const text = renderReport({ ...candidate, incomplete: [] }, { lang: 'en' })
     expect(text).toContain('  incomplete: (no failure reason recorded)')
@@ -915,8 +849,6 @@ describe('a failed row states a reason, or says it has none', () => {
   })
 
   it('shows the ledger reason when the row itself carries none', () => {
-    // One question, one answer: the row must not say "nothing recorded" while the
-    // Incomplete list below states the reason.
     const text = renderReport(partialWith('', 'the verifier found no evidence'), { lang: 'en' })
     expect(text).toContain('  incomplete: the verifier found no evidence')
     expect(text).not.toContain('no failure reason recorded')
@@ -937,8 +869,6 @@ describe('the last lines of a report state only what is there', () => {
   })
 
   it('quotes a real agent ceiling in a failure report', () => {
-    // The audit trail said `maxTotalAgents=0`: a ceiling nobody set, on a run that never
-    // planned. It comes from the same rule every other report uses now.
     const failed = failureReport(OBJECTIVE, config, 'planning', 'no usable plan')
     expect(failed.limits.maxTotalAgents).toBe(maxTotalAgentsFor(0, config.maxRetries))
     expect(failed.limits.maxTotalAgents).toBeGreaterThan(0)
@@ -949,7 +879,6 @@ describe('the last lines of a report state only what is there', () => {
 
 describe('a count of one reads as one in the report too', () => {
   it('writes "1 task", not "1 task(s)", on the plan line', () => {
-    // The first line of every report carried the hedge: "Plan: caller; 1 task(s)".
     const text = renderReport(assertWorkflowReport(report(), OBJECTIVE, config), { lang: 'en' })
     expect(text).toContain('1 task; 1 verified')
     expect(text).not.toContain('task(s)')

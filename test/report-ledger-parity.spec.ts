@@ -1,24 +1,3 @@
-/**
- * 报告视图 ⇄ 机器台账：逐块对账 / one report, two diagnostics views, one wording.
- *
- * One report is rendered by two views: `renderReport(report, { showDiagnostics: true })`
- * (what the tool surface prints) and `machineLedger(report)` (what a delivery carries
- * when the diagnostics switch is on). Ops opens both while diagnosing, and they used
- * to disagree: the ledger showed no dead routes and no per-call child budget at all,
- * and an error row read differently in each view because one kept the category. Two
- * views of one report are one truth or they are two drifting ones, so this file pins
- * them block by block instead of trusting the label table to keep the wording aligned.
- *
- * Boundaries: only the real validator (`assertWorkflowReport`) and the real renderers
- * run. No engine, no model, no clock.
- *
- * Outside the block set, by name: `Wave reason:`, `Summary review:` and `Synthesis mode:`
- * are excluded on purpose — the first explains a plan decision that predates the
- * diagnostics switch, the second is the summary gate's verdict and belongs with the
- * answer, and the third is the ledger's own reading of a report field the report prints
- * only as a sentence. Their gating differs deliberately, so they are named here rather
- * than silently skipped.
- */
 import { describe, expect, it } from 'vitest'
 import { FIXED_MAX_RETRIES, resolveConfig } from '../src/config.js'
 import { deliverReport, machineLedger } from '../src/delivery/index.js'
@@ -29,7 +8,6 @@ import { execution, failingVerification, task, verification } from './fixtures.j
 
 const OBJECTIVE = '把这一批接口的失败原因归类，并给出可执行的修复顺序'
 
-/** Every routed role has a chain and both budgets are set, so nothing is skipped by absence. */
 const CONFIG = resolveConfig({
   maxConcurrency: 3,
   maxTasks: 8,
@@ -44,9 +22,7 @@ const CONFIG = resolveConfig({
   },
 })
 
-/* ----------------------------------------------------------------- fixtures -- */
 
-/** A verified task row whose confirmation the host can trace back to its verification. */
 function verified(id: string, criterion: string, summary: string): WorkflowReport['tasks'][number] {
   const planned = task(id, [criterion])
   const checked = verification(planned)
@@ -58,7 +34,6 @@ function verified(id: string, criterion: string, summary: string): WorkflowRepor
   }
 }
 
-/** A failed task row carrying the reason the run recorded. */
 function failed(id: string, criterion: string, reason: string): WorkflowReport['tasks'][number] {
   const planned = task(id, [criterion])
   return {
@@ -75,7 +50,6 @@ function failed(id: string, criterion: string, reason: string): WorkflowReport['
   }
 }
 
-/** A blocked task row: it never ran, and its reason names the task that stopped it. */
 function blocked(id: string, criterion: string, reason: string): WorkflowReport['tasks'][number] {
   const planned = task(id, [criterion])
   return {
@@ -92,21 +66,11 @@ function blocked(id: string, criterion: string, reason: string): WorkflowReport[
   }
 }
 
-/** The plan's own copy of a task row: the execution fields stripped, the plan fields kept. */
 function asPlanTask(row: WorkflowReport['tasks'][number]): WorkflowReport['plan']['tasks'][number] {
   const { status: _status, attempts: _attempts, error: _error, ...planTask } = row
   return planTask
 }
 
-/**
- * One legal PARTIAL report that carries every diagnostics fact at once.
- *
- * Six task rows (two verified, three failed, one blocked) keep the ledger long enough
- * to look like a real run; the routing trail carries a failed switch, a local full-lane
- * yield, a cross-run hint and one queue-only entry that names no lane at all; two dead
- * routes, two errors (one with a category, one without), and a stop cause plus a guard
- * settlement give the closing trailer something to say.
- */
 function troubledReport(): WorkflowReport {
   const rows = [
     verified('a', '失败原因已归类', '把 42 条失败按传输、鉴权、格式三类归好'),
@@ -147,17 +111,11 @@ function troubledReport(): WorkflowReport {
       synthesizer: ['y1'],
     },
     routes: [
-      // A route switch: the planning call moved off p2 after a provider death.
       { role: 'planner', chainIndex: 1, route: 'p2', attempt: 1, outcome: 'failed', failureClass: 'server-error', reason: 'planner route p2 answered 502' },
-      // This run's own full lane: w1 was at its cap when the call was placed.
       { role: 'worker', chainIndex: 1, route: 'w2', attempt: 1, taskId: 'c', outcome: 'ok', skippedBusy: ['w1'], queuedMs: 40 },
-      // Another run's busy hint: s0 is busy elsewhere, not full here.
       { role: 'supervisor', chainIndex: 1, route: 's1', attempt: 1, outcome: 'ok', skippedBusy: ['s0 (cross-run hint)'], queuedMs: 12 },
-      // A second local yield, this one with nothing waited.
       { role: 'verifier', chainIndex: 1, route: 'v2', attempt: 2, taskId: 'c', outcome: 'ok', skippedBusy: ['v1'] },
-      // A second hint, also with no wait recorded.
       { role: 'synthesizer', chainIndex: 1, route: 'y1', attempt: 1, outcome: 'ok', skippedBusy: ['y0 (cross-run hint)'] },
-      // Queue-only: no lane is named, so neither view may show it.
       { role: 'worker', chainIndex: 0, route: 'w1', attempt: 2, taskId: 'd', outcome: 'ok', queuedMs: 5 },
     ],
     deadRoutes: [
@@ -178,15 +136,7 @@ function troubledReport(): WorkflowReport {
   }, OBJECTIVE, CONFIG)
 }
 
-/* ------------------------------------------------------------------ parsing -- */
 
-/**
- * Every heading either view can open a line with.
- *
- * `Diagnostics mode` has no block of its own here: `blocks` matches a line by its
- * heading prefix and keeps the whole line, so two views that round the same value
- * differently still compare their headings exactly.
- */
 const HEADINGS = [
   'DSH Workflow:',
   'Objective:',
@@ -213,7 +163,6 @@ const HEADINGS = [
   'Guard:',
 ] as const
 
-/** The headings that belong to the diagnostics ledger, in the order both views emit them. */
 const DIAGNOSTIC_HEADINGS = [
   'Model routes:',
   'Deadline:',
@@ -225,19 +174,14 @@ const DIAGNOSTIC_HEADINGS = [
   'Errors:',
 ] as const
 
-/** Gating differs on purpose; see the file header. Excluded by name, never silently. */
 const OUTSIDE_DIAGNOSTICS = ['Wave reason:', 'Summary review:', 'Synthesis mode:'] as const
 
 interface Block {
-  /** The heading the line was recognised by. */
   heading: string
-  /** The whole heading line, so a rounded value cannot hide in a prefix match. */
   line: string
-  /** The rows under it, until the next heading. */
   body: string[]
 }
 
-/** Split a rendered view into heading-led blocks; everything else stays with its block. */
 function blocks(text: string): Block[] {
   const out: Block[] = []
   for (const line of text.split('\n')) {
@@ -251,12 +195,10 @@ function blocks(text: string): Block[] {
   return out
 }
 
-/** The diagnostics blocks of one view, in render order. */
 function diagnosticsBlocks(text: string): Block[] {
   return blocks(text).filter(block => (DIAGNOSTIC_HEADINGS as readonly string[]).includes(block.heading))
 }
 
-/* -------------------------------------------------------------------- tests -- */
 
 describe('one report, two views: every diagnostics block lines up block by block', () => {
   const report = troubledReport()
@@ -266,12 +208,8 @@ describe('one report, two views: every diagnostics block lines up block by block
   it('shows the same blocks, in the same order, with byte-identical rows', () => {
     const shown = diagnosticsBlocks(reportView)
     const mirrored = diagnosticsBlocks(ledgerView)
-    // The report is the reference: all eight blocks are present, in this order.
     expect(shown.map(block => block.heading)).toEqual([...DIAGNOSTIC_HEADINGS])
-    // The ledger mirrors them exactly — same headings, same inline values, same rows —
-    // and adds no block of its own (a block only one view shows is a second truth).
     expect(mirrored).toEqual(shown)
-    // Every exclusion is a heading neither view may render as a diagnostics block.
     for (const heading of OUTSIDE_DIAGNOSTICS) {
       expect(shown.some(block => block.heading === heading)).toBe(false)
       expect(mirrored.some(block => block.heading === heading)).toBe(false)
@@ -370,7 +308,6 @@ describe('a healthy report shows none of the trouble blocks in either view', () 
     ]
     for (const view of [reportView, ledgerView]) {
       for (const heading of quiet) expect(view).not.toContain(heading)
-      // Positive control: the diagnostics switch is on and the parser is not empty.
       expect(view).toContain('Model routes:')
     }
     expect(diagnosticsBlocks(reportView).map(block => block.heading)).toEqual(['Model routes:'])
@@ -392,8 +329,6 @@ describe('the new labels never reach the answer, and the ledger still carries bo
     expect(view.human).not.toContain('Child budget')
     expect(view.human).not.toContain('Dead routes:')
     expect(view.human).not.toContain('Dead routes')
-    // The ledger is the one place a maintainer reads those two facts, so both blocks
-    // must survive there — a guard that also erased the ledger would prove nothing.
     expect(view.ledger).toContain('Child budget: 120000 ms per call')
     expect(view.ledger).toContain('Dead routes (two consecutive transport failures; live routes are tried first):')
   })

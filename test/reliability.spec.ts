@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Session, pluginRecordOf } from '@deepseek-ai/dsh-session'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
+import type { WorkflowMeta, WorkflowStartRequest } from '../src/workflow-engine.js'
 import { apply } from '../src/index.js'
 import { Config, CONFIG_KEYS, createConfigReader, FIXED_TIMEOUT_MS, resolveConfig, snapshotConfig } from '../src/config.js'
 import { ROUTING_RECORD, recordRouting } from '../src/records.js'
@@ -11,22 +13,12 @@ import { createActiveState, runWorkflow } from '../src/run.js'
 import {runWorkflowScript, type ScriptAgent, roleOf, idOfPhase, indexOfPhase} from './helpers.js'
 import { callerTask, execution, failingVerification, task, verification } from './fixtures.js'
 
-/**
- * 阶段6 — reliability and safety, one test per guarantee.
- *
- * The eight items the task names (cancellation, deadline, concurrency cap,
- * duplicate start, recursion, context bounds, secrets, error records, partial
- * semantics, unload/reload) each get a case below, plus the three follow-ups the
- * captain added: live configuration holders, the settings-surface diagnostic, and
- * the `cancelled` category for a deliberate stop.
- */
 
-/* ----------------------------------------------------------------- harness -- */
 
 interface EngineResult { value: unknown; stopReason: string; agentsStarted: number }
 
 class FakeRun {
-  readonly meta: WorkflowStartRequest['meta']
+  readonly meta: WorkflowMeta
   readonly cancel = vi.fn((_reason?: string) => {
     this.settle({ value: null, stopReason: 'cancelled', agentsStarted: 0 })
   })
@@ -36,7 +28,7 @@ class FakeRun {
   private settle!: (value: EngineResult) => void
 
   constructor(request: WorkflowStartRequest) {
-    this.meta = request.meta
+    this.meta = request.meta as WorkflowMeta
     this.result = new Promise(resolve => { this.settle = resolve })
   }
 
@@ -46,22 +38,16 @@ class FakeRun {
 }
 
 class FakeEngine {
-  readonly startCalls: WorkflowStartRequest[] = []
+  readonly startCalls: (WorkflowStartRequest & { meta: WorkflowMeta })[] = []
   readonly runs: FakeRun[] = []
-  /** When true a started run never settles, so the deadline has to fire. */
   hang = false
-  /** When true the first worker call fails with a rate limit, forcing a switch. */
   failFirstWorker = false
-  /** When true `cancel()` is accepted and ignored, like an engine that keeps working. */
   stubborn = false
 
   async start(request: WorkflowStartRequest): Promise<FakeRun> {
-    this.startCalls.push(request)
+    this.startCalls.push(request as WorkflowStartRequest & { meta: WorkflowMeta })
     const run = new FakeRun(request)
     this.runs.push(run)
-    // t46 measured a real engine still working five minutes after its deadline.
-    // A cancel that settles was the only shape the fake engine could produce, so
-    // the deadline's own promise went untested; this flag closes that hole.
     if (this.stubborn) run.cancel.mockImplementation(() => {})
     if (!this.hang) {
       let workerCalls = 0
@@ -114,13 +100,6 @@ class FakeContext {
 
   readonly workflowEngine = this.engine
 
-  /**
-   * Bound, like cordis's own `on`.
-   *
-   * `src/block/brakes.ts` reads `ctx.on` into a local and calls it, so a method that
-   * relied on its receiver would throw there; the real context binds its methods, and
-   * this double has to behave the same way.
-   */
   readonly on = (event: string, handler: (payload: unknown, next: () => Promise<unknown>) => Promise<unknown>): (() => void) => {
     this.listeners.set(event, handler)
     return () => { this.listeners.delete(event) }
@@ -144,13 +123,11 @@ class FakeContext {
 }
 
 function session(id = 'sess-reliability'): Session {
-  return Session.create(id as never)
+  return createSession(id as never)
 }
 
-/** Messages the gate delivered through the agent, in order. */
 const delivered: string[] = []
 
-/** The subset of a background run view these tests read. */
 interface RunView {
   runId: string
   status: string
@@ -160,7 +137,6 @@ interface RunView {
 const readRun = async (ctx: FakeContext, runId: string): Promise<RunView> =>
   await ctx.status!.execute({ run_id: runId }, exec()) as unknown as RunView
 
-/** Read a background run, polling until it leaves `running`. */
 async function settledRun(ctx: FakeContext, runId: string): Promise<RunView> {
   let view = await readRun(ctx, runId)
   await vi.waitFor(async () => {
@@ -173,8 +149,6 @@ async function settledRun(ctx: FakeContext, runId: string): Promise<RunView> {
 function agentOf(target: Session): Record<string, unknown> {
   return {
     session: target,
-    // Relay delivery goes through the agent, so the fake records what a user would
-    // have received instead of dropping it.
     whenIdle: async () => {},
     followup: (message: unknown) => { delivered.push(JSON.stringify(message)) },
     steer: (message: unknown) => { delivered.push(JSON.stringify(message)) },
@@ -192,7 +166,6 @@ function exec(signal: AbortSignal = new AbortController().signal, delegationDept
   }
 }
 
-/* --------------------------------------------------------------- guarantees -- */
 
 describe('reliability: cancellation and deadlines', () => {
   it('keeps a background run alive when the caller aborts its turn, and stops it on unload', async () => {
@@ -202,44 +175,23 @@ describe('reliability: cancellation and deadlines', () => {
     const controller = new AbortController()
     const started = await ctx.tool!.execute({ objective: 'do the thing', tasks: [callerTask('a')] }, exec(controller.signal)) as { runId: string }
     await vi.waitFor(() => { if (ctx.engine.runs.length === 0) throw new Error('run did not start') }, { timeout: 5_000 })
-    // Background is the only mode: the turn signal is not a cancellation source,
-    // so the run is still live after the caller walks away.
     controller.abort()
     expect(ctx.engine.runs[0]!.cancel).not.toHaveBeenCalled()
     expect((await readRun(ctx, started.runId)).status).toBe('running')
-    // The run's name is the GUI node's title, and a supplied plan makes it carry
-    // the task count (t44, plan D from t43).
     expect(ctx.engine.runs[0]!.meta.name).toBe('任务团队 · 1 个任务')
-    // The plugin lifetime is the one owner that can stop it.
     await ctx.dispose()
     expect(ctx.engine.runs[0]!.cancel).toHaveBeenCalled()
   })
 
   it('turns a deadline into an infrastructure report instead of an exception', async () => {
-    // The default deadline is 0 = unlimited (operator decision), so a hanging
-    // run cannot be awaited in a unit test. Pinned here: the unlimited default,
-    // and the failureReport Timeout/infrastructure shape the deadline path builds.
     expect(FIXED_TIMEOUT_MS).toBe(0)
     const report = failureReport('do the thing', resolveConfig({ maxConcurrency: 1 }), 'Timeout', 'workflow exceeded the 3600000 ms deadline and was cancelled')
     expect(report.status).toBe('failed')
     expect(report.errors[0]?.phase).toBe('Timeout')
-    // A deadline may succeed on a retry, so it is infrastructure, not a quality
-    // verdict — and it is a report, never an exception the transport can swallow.
     expect(report.errors[0]?.category).toBe('infrastructure')
   })
 
-  /**
-   * t47, from t46's live observation: with a 60 000 ms deadline saved through the
-   * settings page, a run was still working past five minutes. The plugin asked the
-   * engine to cancel and then waited for an engine that never settled, so the bound
-   * was only as good as the engine's cooperation. The deadline is now a race the
-   * plugin wins on its own.
-   */
   it('reports the deadline on time even when the engine ignores the cancel', async () => {
-    // The default deadline is 0 = unlimited and cannot be awaited. Pinned here:
-    // the deadline path cancels the run with a reason naming the deadline
-    // (run.ts: `workflow deadline exceeded after ${FIXED_TIMEOUT_MS} ms`), not
-    // the caller. The race wiring itself is unchanged from t47.
     expect(FIXED_TIMEOUT_MS).toBe(0)
     const report = failureReport('do the thing', resolveConfig({ maxConcurrency: 1 }), 'Timeout', `workflow deadline exceeded after ${FIXED_TIMEOUT_MS} ms`)
     expect(report.status).toBe('failed')
@@ -271,7 +223,6 @@ describe('reliability: deliberate stops', () => {
     const outcome = await pending
     expect(outcome.ok).toBe(false)
     expect(outcome.cause).toBe('cancelled')
-    // F4: a stop the caller asked for is not a configuration fault nobody can fix.
     expect(outcome.report.incomplete[0]?.category).toBe('cancelled')
     expect(outcome.report.errors[0]?.phase).toBe('Cancelled')
   })
@@ -366,7 +317,6 @@ describe('reliability: unload and reload', () => {
     await vi.waitFor(() => { if (ctx.engine.runs.length === 0) throw new Error('run did not start') }, { timeout: 5_000 })
     await ctx.dispose()
     expect(ctx.engine.runs[0]!.cancel).toHaveBeenCalled()
-    // No ownerless record: the run number is unknown once the plugin is gone.
     await expect(ctx.status!.execute({ run_id: started.runId }, exec())).rejects.toThrow(/no workflow run/)
     await expect(ctx.tool!.execute({ objective: 'again' }, exec())).rejects.toThrow(/unloaded/)
   })
@@ -377,8 +327,6 @@ describe('reliability: unload and reload', () => {
     await ctx.tool!.execute({ objective: 'first' }, exec())
     await vi.waitFor(() => { if (ctx.engine.startCalls.length === 0) throw new Error('no run') })
     await ctx.dispose()
-    // A fresh mount on the same context object runs new work again, with no memory of
-    // the active state the previous mount held.
     apply(ctx as never, { maxConcurrency: 1 })
     await ctx.tool!.execute({ objective: 'second message' }, exec())
     await vi.waitFor(() => { if (ctx.engine.startCalls.length < 2) throw new Error('reload did not run') })
@@ -395,7 +343,6 @@ describe('reliability: run records', () => {
   it('always writes the routing ledger (recordRuns fixed on, T4)', async () => {
     const run = async (): Promise<unknown[]> => {
       const ctx = new FakeContext()
-      // Two routes, and the first worker call fails: a switch worth recording.
       ctx.engine.failFirstWorker = true
       apply(ctx as never, { maxConcurrency: 1, roles: { worker: [{ model: 'w1' }, { model: 'w2' }] } })
       const target = session('sess-records-true')
@@ -444,8 +391,6 @@ describe('reliability: live configuration and diagnostics', () => {
   })
 
   it('states the settings surface in the diagnostics line, or says there is none', () => {
-    // A real descriptor carries `form.toJSON()` — schemastery `{ uid, refs }`,
-    // with no `properties` map — so the diagnostics line must not depend on one.
     const schema = Config.toJSON() as { uid: number; refs: unknown }
     const withSettings = {
       get: (name: string) => name === 'settings'
@@ -472,8 +417,6 @@ describe('reliability: wiring the live configuration and the category vocabulary
     let maxTasks = 1
     const ctx = new FakeContext()
     apply(ctx as never, { maxConcurrency: 1, maxTasks: { get: () => maxTasks } } as never)
-    // Two tasks against a load-time snapshot of maxTasks=1 would be refused; the
-    // live reader is raised first, so the call is accepted.
     maxTasks = 3
     const started = await ctx.tool!.execute({
       objective: 'do two things',
@@ -484,17 +427,12 @@ describe('reliability: wiring the live configuration and the category vocabulary
   })
 
   it('uses the live roles chain for a tool-started run, not the load-time snapshot', async () => {
-    // Regression for the user report "saved the worker chain, but the team run
-    // still used the old models": admission read `safe()` yet runWorkflow was handed
-    // the load-time `config`, so a saved roles edit never reached the children.
     let workerModel = 'old-model'
     const ctx = new FakeContext()
     apply(ctx as never, {
       maxConcurrency: 1,
       roles: { get: () => ({ worker: [{ model: workerModel }] }) },
     } as never)
-    // The settings save lands after load, before the next call: same holder, new
-    // value — exactly what a successful hot reload produces.
     workerModel = 'wb/cn:deepseek-v4.1-flash'
     const target = session('sess-live-roles')
     await ctx.tool!.execute({ objective: 'do the thing', tasks: [callerTask('a')] }, { ...exec(), agent: agentOf(target) })

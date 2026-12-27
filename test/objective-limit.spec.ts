@@ -1,27 +1,6 @@
-/**
- * Boundary matrix for the workflow objective limit.
- *
- * Four lengths — 4 000, 4 001, 32 000 admitted, 32 001 refused — on the two paths
- * a request can take since M3.3 deleted the message gate:
- *
- *   1. `tool`     — the workflow tool's direct call path. Nothing is in front of it
- *                   and the declared tool schema has no `maxLength`, so `execute()`
- *                   itself is the only guard.
- *   2. `fallback` — the plan the generated workflow script builds when the
- *                   planner fails, reached through the same direct tool call so
- *                   the objective has already passed entry validation.
- *
- * The third path this file used to cover — `agent/pre-step` refusing an over-long
- * message — no longer exists: no listener refuses a user message any more, and
- * `test/block-flag-baseline.spec.ts` pins the pass-through that replaced it.
- *
- * Every row is deterministic and offline: the workflow engine is faked, the
- * real generated script runs in a VM with scripted child answers, and no model
- * API is called.
- */
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { resolveConfig } from '../src/config.js'
 import { apply } from '../src/index.js'
 import { parseMemberLabel } from '../src/naming.js'
@@ -31,10 +10,8 @@ import type { WorkflowReport } from '../src/types.js'
 import { execution, task, verification } from './fixtures.js'
 import { roleOf, runWorkflowScript, taskFromPrompt, type ScriptAgent } from './helpers.js'
 
-/** Mirrors TASK_LIMITS.objectiveChars in src/input.ts and src/script.ts. */
 const OBJECTIVE_LIMIT = 32_000
 
-/* ------------------------------------------------------------------ engine -- */
 
 type PlannerMode = 'plan' | 'fail'
 
@@ -65,11 +42,6 @@ class FakeRun {
   }
 }
 
-/**
- * Workflow engine double that runs the REAL generated script with scripted
- * children. `planner: 'fail'` makes the planner throw on every route, which is
- * what forces the script onto its fallback plan.
- */
 class FakeEngine {
   readonly startCalls: WorkflowStartRequest[] = []
   readonly childCalls: { label: string; prompt: string }[] = []
@@ -81,11 +53,6 @@ class FakeEngine {
     const planned = [task('a')]
     const scriptAgent: ScriptAgent = async (prompt, options) => {
       this.childCalls.push({ label: options.label, prompt })
-      // Roles are read back from the user-visible label: since the task-grouped
-      // progress panel (PR #24) the script emits `规划助手` / `执行` / `检查`
-      // instead of `workflow-planner` / `workflow-worker-*`, and this double was written
-      // against the machine names. `parseMemberLabel` is the plugin's own inverse
-      // of `memberLabel`, so the two cannot drift apart again.
       const member = parseMemberLabel(options.label)
       if (member?.role === 'planner') {
         if (this.planner === 'fail') throw new Error('planner unavailable')
@@ -93,8 +60,6 @@ class FakeEngine {
       }
       if (member?.role === 'worker') return execution('work done')
       if (member?.role === 'verifier') {
-        // Answer the task that was actually handed over: the fallback plan words
-        // its criteria per segment, and a real verifier copies them verbatim.
         return this.planner === 'fail'
           ? verification(taskFromPrompt(prompt))
           : verification(planned[0]!)
@@ -107,7 +72,6 @@ class FakeEngine {
   }
 }
 
-/* ----------------------------------------------------------------- context -- */
 
 type Handler = (payload: unknown, next: () => Promise<unknown>) => Promise<unknown>
 
@@ -139,12 +103,6 @@ class FakeContext {
   readonly workflowEngine = this.engine
   readonly logger = () => ({ warn: (message: string) => { this.warnings.push(message) } })
 
-  /**
-   * Bound, like cordis's own `on`.
-   *
-   * `src/block/brakes.ts` reads `ctx.on` into a local and calls it, so a method that
-   * relied on its receiver would throw there; the real context binds its methods.
-   */
   readonly on = (event: string, handler: Handler): (() => void) => {
     this.handlers.set(event, handler)
     return () => { this.handlers.delete(event) }
@@ -178,18 +136,12 @@ class FakeContext {
   }
 }
 
-/* ------------------------------------------------------------------ helpers -- */
 
 const contexts: FakeContext[] = []
 
 function newContext(overrides: Record<string, unknown> = {}): FakeContext {
   const ctx = new FakeContext()
   contexts.push(ctx)
-  // These tests are about the objective limit, not about tiering, and the answer
-  // strategy stays at its default (`in-turn`).
-  // `workflowDefault: 'on'` on purpose: workflow mode is a per-session toggle whose
-  // default is `off`, and an off session passes every batch through as normal
-  // chat (`mode-off`). These tests are about *admitted* batches, so they opt in.
   apply(ctx as never, { workflowDefault: 'on', ...overrides })
   return ctx
 }
@@ -205,12 +157,10 @@ function exec(): Record<string, unknown> {
   }
 }
 
-/** Capture a rejection without swallowing it: the error is the assertion target. */
 async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(() => undefined, (error: unknown) => error)
 }
 
-/** One background run as the query tool reports it. */
 interface RunView {
   runId: string
   status: string
@@ -220,7 +170,6 @@ interface RunView {
 const readRun = async (ctx: FakeContext, runId: string): Promise<RunView> =>
   await ctx.status.execute({ run_id: runId }, exec()) as unknown as RunView
 
-/** Read a background run, polling until it leaves `running`. */
 async function settledRun(ctx: FakeContext, runId: string): Promise<RunView> {
   let view = await readRun(ctx, runId)
   await vi.waitFor(async () => {
@@ -234,7 +183,6 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.dispose()
 })
 
-/* --------------------------------------------- 2. the direct tool-call path -- */
 
 describe('objective limit — direct tool-call path (no gate)', () => {
   it('declares no schema-level maxLength, so execute() is the only direct-call guard', () => {
@@ -274,7 +222,6 @@ describe('objective limit — direct tool-call path (no gate)', () => {
   })
 })
 
-/* -------------------------------------------- 3. the planner-failure fallback -- */
 
 describe('objective limit — planner-failure fallback path', () => {
   it.each([4_000, 4_001, 32_000])(
@@ -290,10 +237,6 @@ describe('objective limit — planner-failure fallback path', () => {
       expect(report.plan.source).toBe('fallback')
       expect(report.plan.error ?? '').toContain('planner failed')
       expect(report.status).toBe('partial')
-      // The fallback carries the objective whole. How it is packed into tasks is
-      // the script's business (one task, or contiguous segments that respect the
-      // per-task bound); what must never change is that concatenating the planned
-      // objectives reproduces the original byte for byte — no truncation.
       expect(report.objective).toBe(objective)
       expect(report.plan.tasks.length).toBeGreaterThanOrEqual(1)
       expect(report.plan.tasks.map(item => item.objective).join('')).toBe(objective)
@@ -302,8 +245,6 @@ describe('objective limit — planner-failure fallback path', () => {
         expect(report.plan.tasks[index]!.objective.length).toBeGreaterThan(0)
         expect(report.tasks[index]!.objective).toBe(report.plan.tasks[index]!.objective)
       }
-      // The whole objective reached the planner that failed, and every fallback
-      // worker received its own piece of it, unshortened.
       expect(ctx.engine.childCalls.find(call => roleOf(call.label) === 'planner')?.prompt.includes(objective)).toBe(true)
       const workerPrompts = ctx.engine.childCalls
         .filter(call => roleOf(call.label) === 'worker')
@@ -311,7 +252,7 @@ describe('objective limit — planner-failure fallback path', () => {
       expect(workerPrompts).toHaveLength(report.plan.tasks.length)
       for (const planned of report.plan.tasks) {
         expect(workerPrompts.some(prompt => prompt.includes(planned.objective))).toBe(true)
-      }      // Host validation accepts a fallback report at this length.
+      }
       const config = resolveConfig({
         maxConcurrency: report.limits.maxConcurrency,
         maxTasks: report.limits.maxTasks,
@@ -328,14 +269,11 @@ describe('objective limit — planner-failure fallback path', () => {
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toContain('32000')
     expect((error as Error).message).toMatch(/objective must be at most 32000 characters/)
-    // No engine start and no planner/worker child call: the over-limit objective
-    // never reaches planning, so there is no fallback plan to build from it.
     expect(ctx.engine.startCalls).toHaveLength(0)
     expect(ctx.engine.childCalls).toHaveLength(0)
   })
 })
 
-/* ------------------------------------------------- built-artifact parity -- */
 
 describe('built artifacts agree with the source constants', () => {
   function source(relative: string): string {
@@ -343,9 +281,6 @@ describe('built artifacts agree with the source constants', () => {
   }
 
   it('lib/script-parts carries objectiveChars 32000 and no 4000 objective cap', () => {
-    // Since the script split (fix/split-script-30), lib/script.js is a re-export
-    // shell; the guest text lives in lib/script-parts/*.js (concatenated at
-    // runtime by assembleWorkflowScript, pinned byte-identical to the old bundle).
     const script = source('lib/script-parts/routing.js') + source('lib/script-parts/prompts.js')
     expect(script).toContain('objectiveChars: 32000')
     expect(script).not.toMatch(/objectiveChars:\s*4_?000/)
@@ -355,14 +290,10 @@ describe('built artifacts agree with the source constants', () => {
 
   it('lib/input.js and lib/intake.js carry the same 32000 limit', () => {
     expect(source('lib/input.js')).toContain('objectiveChars: 32_000')
-    // The tool path asks the intake pass, and the intake pass takes its bound from
-    // `TASK_LIMITS.objectiveChars`. Asserting the seam instead of the literal
-    // expression keeps the parity check pointed at where the decision lives.
     expect(source('lib/intake.js')).toContain('promptChars: TASK_LIMITS.objectiveChars')
   })
 
   it('the generated script and the host agree on the objective limit used at runtime', () => {
-    // WORKFLOW_SCRIPT is the exact text the host hands to the engine.
     expect(WORKFLOW_SCRIPT).toContain('objectiveChars: 32000')
     expect(WORKFLOW_SCRIPT).not.toMatch(/objectiveChars:\s*4_?000/)
   })

@@ -1,6 +1,3 @@
-/**
- * Handoff contract barrel: the fixed four-line handoff the next agent reads.
- */
 export {
   HANDOFF_ERRORS,
   HANDOFF_LIMITS,

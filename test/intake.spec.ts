@@ -1,16 +1,3 @@
-/**
- * Prompt intake: the size boundary, the refusal text, and the documented
- * template.
- *
- * Coverage is deliberately end-to-end on the intake layer, offline and
- * deterministic:
- *
- *   1. the refusal text — both shipped languages, always, so a refusal can never
- *      read as silence;
- *   2. template assembly — `assembleTaskPrompt` renders the documented template
- *      (`docs/task-prompt-template.md`) and the test proves the default template
- *      itself fits the budget and does not open with a slash command.
- */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
@@ -20,12 +7,9 @@ import {
   refuseDiscardedCommandPrompt,
 } from '../src/intake.js'
 
-/** A refusal must carry one English line and one Simplified-Chinese line. */
 function expectBilingual(text: string): void {
   expect(text.trim()).not.toBe('')
   expect(/[一-鿿]/u.test(text)).toBe(true)
-  // The English half is the part without CJK: a refusal that is only Chinese, or
-  // only English, is a regression of the bilingual contract.
   const english = text.split('\n').some(line => /[A-Za-z]/u.test(line) && !/[一-鿿]/u.test(line))
   expect(english).toBe(true)
 }
@@ -80,14 +64,12 @@ describe('template assembly', () => {
 
   it('assembles the documented default template inside the budget', () => {
     const doc = readFileSync(new URL('../docs/task-prompt-template.md', import.meta.url), 'utf8')
-    // The template lives in one fenced block; anything outside it is prose.
     const start = doc.indexOf('```task-prompt')
     expect(start, 'docs/task-prompt-template.md has no task-prompt fence').toBeGreaterThan(0)
     const end = doc.indexOf('```', start + '```task-prompt'.length)
     expect(end).toBeGreaterThan(start)
     const template = doc.slice(start + '```task-prompt'.length, end).trim()
 
-    // Sections are the `【…】` headings, as `assembleTaskPrompt` expects them.
     const lines = template.split('\n')
     const sections = []
     let current: { heading: string, body: string } | undefined
@@ -108,9 +90,7 @@ describe('template assembly', () => {
     )
     expect(assembled.fits).toBe(true)
     expect(assembled.parts).toBe(1)
-    // The template must not reproduce the stall: no leading slash command.
     expect(assembled.text).not.toMatch(/^\s*\//u)
-    // And the document states the same number the code enforces.
     expect(doc).toContain(String(INTAKE_LIMITS.promptChars))
   })
 })

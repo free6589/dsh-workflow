@@ -4,18 +4,7 @@ import { CONFIG_NOTICES_ROUTE_PATH, CONFIG_NOTICES_ROUTE_METHODS, configNoticesB
 import type { ConfigNoticesHostContext, ConfigNoticesRouteDeps } from '../src/config-notices-surface.js'
 import { REMOVED_CONFIG_KEYS, removedKeyWarning } from '../src/config.js'
 
-/**
- * D-155, page half: the plugin's read-only notice route.
- *
- * The settings page cannot read a removed key out of `settings/describe` — the Host
- * projects `user` through the namespace's schema — so the list travels over this route.
- * These cases drive the real handler with a real request stream (the same seam
- * `test/mode-surface.spec.ts` uses), so a hand-mocked success cannot stand in for the
- * transport, and they pin the three things the page depends on: a list with keys, an
- * empty list, and a refusal that changes nothing.
- */
 
-/* ------------------------------------------------------------- transport -- */
 
 interface FakeResponse {
   statusCode: number
@@ -60,7 +49,6 @@ async function call(
   return { status: response.statusCode, body: response.body, json }
 }
 
-/* ---------------------------------------------------------------- bodies -- */
 
 describe('config notices route: what the settings page is told', () => {
   it('names every leftover key, with the same sentence the load log uses', async () => {
@@ -73,8 +61,6 @@ describe('config notices route: what the settings page is told', () => {
         { key: 'legacyGate', message: removedKeyWarning('legacyGate') },
       ],
     })
-    // The sentence is the log's own, so a reader comparing the two surfaces cannot find
-    // two different descriptions of one fact.
     expect(result.body).toContain('removed in an earlier release')
     expect(result.body).toContain('"mode"')
   })
@@ -83,14 +69,10 @@ describe('config notices route: what the settings page is told', () => {
     const result = await call({ leftovers: () => [] })
     expect(result.status).toBe(200)
     expect(result.json).toEqual({ ok: true, notices: [] })
-    // The page's rule is one sentence — empty means render nothing — so the empty answer
-    // must be a well-formed body, not a 204 and not a missing field.
     expect(result.body).toBe('{"ok":true,"notices":[]}')
   })
 
   it('is a reader, not a drain: asking twice answers the same list', async () => {
-    // The load log owns the drain and its one-line-per-key dedupe. A page refresh must not
-    // be able to consume the buffer and silence a warning nobody has read.
     const seen = ['mode']
     const deps = { leftovers: () => seen }
     expect((await call(deps)).json).toEqual(configNoticesBody(['mode']))
@@ -118,7 +100,6 @@ describe('config notices route: what it refuses', () => {
     expect(result.body).not.toContain('"mode"')
     expect(refused).toHaveLength(1)
     expect(refused[0]).toContain('refused POST')
-    // A 405 has to name what the resource does accept (RFC 9110).
     expect(CONFIG_NOTICES_ROUTE_METHODS).toEqual(['GET'])
   })
 
@@ -132,12 +113,10 @@ describe('config notices route: what it refuses', () => {
   })
 })
 
-/* --------------------------------------------------------------- mounting -- */
 
 describe('config notices route: mounting is optional and unload-safe', () => {
   it('warns once and mounts nothing when the Host has no web server', () => {
     const warnings: string[] = []
-    // The composition still loads; a missing notice is not worth a failed plugin.
     expect(() => installConfigNoticesRoute({
       ctx: {
         inject: (_deps: readonly string[], callback: (child: Record<string, unknown>) => unknown) => callback({}),
@@ -168,7 +147,6 @@ describe('config notices route: mounting is optional and unload-safe', () => {
     })
     expect(registered).toEqual([{ kind: 'exact', path: CONFIG_NOTICES_ROUTE_PATH }])
     expect(CONFIG_NOTICES_ROUTE_PATH).toBe('/dsh-workflow/config-notices')
-    // Nothing is disposed yet: the registration lives with the fiber.
     expect(disposed).toBe(0)
   })
 })

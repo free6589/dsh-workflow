@@ -1,31 +1,3 @@
-/**
- * 交付报告跟着界面语言走 / the settled report and its receipts speak the interface language.
- *
- * The progress page was already Chinese, and so was the settings card. What a
- * Chinese operator still got was an English *result*: `DSH Workflow: COMPLETED`,
- * `Objective:`, `Confirmed evidence:`, `Incomplete:`, the whole audit trail, and
- * the `Workflow run wfg-3 is still running` receipt — every one of them a template
- * string written for one language. That mix is the defect this file pins shut.
- *
- * The rules the tests below enforce, in order of how easily they could regress:
- *
- * 1. **The English variant is byte-identical to what shipped before.** `lang`
- *    defaults to `en`, and `src/carryover.ts` compiles earlier rounds out of the
- *    transcript by those exact English signatures. A drifted space in
- *    `DSH Workflow: ` would silently stop carry-over from finding prior rounds,
- *    which no type check and no render test would catch — so the literals are
- *    pinned verbatim here, not just "contains".
- * 2. **The Chinese variant is Chinese in its scaffolding, verbatim in its data.**
- *    Record values — task ids, routes, commands, paths, `check=pass verify=pass`
- *    markers — stay exactly as the run wrote them in both languages. A translated
- *    command is a wrong command.
- * 3. **The tool surface picks the language from settings, at render time.** Read
- *    from the same `locale` projection the progress page uses, so the page and the
- *    result cannot disagree.
- *
- * Boundaries: the real `renderReport`, the real `renderAuditTrail`, the real
- * `apply()` and the real tool objects. No engine, no model, no clock.
- */
 import { describe, expect, it } from 'vitest'
 import { resolveConfig } from '../src/config.js'
 import { apply } from '../src/index.js'
@@ -50,9 +22,7 @@ const CONFIG = resolveConfig({
   },
 })
 
-/* ----------------------------------------------------------------- fixtures -- */
 
-/** One verified task row, with everything the audit trail renders. */
 function verifiedTask(id: string, criterion: string, summary: string): WorkflowReport['tasks'][number] {
   return {
     id,
@@ -90,7 +60,6 @@ function verifiedTask(id: string, criterion: string, summary: string): WorkflowR
   }
 }
 
-/** One failed task row carrying its category, so the failure lines render. */
 function failedTask(id: string, criterion: string, reason: string): WorkflowReport['tasks'][number] {
   const base = verifiedTask(id, criterion, '')
   return {
@@ -100,23 +69,14 @@ function failedTask(id: string, criterion: string, reason: string): WorkflowRepo
       ...base.attempts[0]!,
       passed: false,
       error: reason,
-      // The category is what the failed row's `incomplete (…)` line prints, and
-      // what `failureSummary` counts; without it the row would be bare.
       failure: { class: 'server-error', reason, category: 'infrastructure' },
     }],
     error: reason,
   }
 }
 
-/**
- * A report that carries every localisable line at once: a failure, an error with a
- * category, confirmed evidence, an incomplete row, an uncertainty, a summary, a
- * summary-review marker, a stop cause and a guard settlement.
- */
 function richReport(): WorkflowReport {
   const rows = [verifiedTask('a', 'a 能用', '改好了 a'), failedTask('b', 'b 能用', '连续三次 503')]
-  // `assertWorkflowReport` requires each plan row to agree with its task row field
-  // by field, so the plan is derived from the tasks rather than written twice.
   const planRows = rows.map(({ status: _status, attempts: _attempts, error: _error, ...planned }) => planned)
   const candidate = {
     schemaVersion: 'dsh-workflow/v1',
@@ -171,14 +131,12 @@ function richReport(): WorkflowReport {
   return assertWorkflowReport(candidate, OBJECTIVE, CONFIG)
 }
 
-/* ------------------------------------------------------- 1. the default is en -- */
 
 describe('the report language: English stays the default and stays byte-identical', () => {
   const report = richReport()
 
   it('writes exactly the English literals carry-over parses', () => {
     const text = renderReport(report, { showDiagnostics: true })
-    // `src/carryover.ts` reads a round back by these exact prefixes.
     expect(text.startsWith('DSH Workflow: PARTIAL\n')).toBe(true)
     expect(text).toContain(`Objective: ${OBJECTIVE}`)
     expect(text).toContain('Confirmed evidence:')
@@ -186,7 +144,6 @@ describe('the report language: English stays the default and stays byte-identica
     expect(text).toContain('Incomplete:')
     expect(text).toContain('Uncertainties:')
     expect(text).toContain('Final answer:')
-    // The task row shape is the inheritance key.
     expect(text).toMatch(/^- b: failed \(1 attempt\) — 任务 b$/m)
     expect(text).toMatch(/^ {2}incomplete \(infrastructure\): 连续三次 503$/m)
   })
@@ -197,10 +154,6 @@ describe('the report language: English stays the default and stays byte-identica
   })
 
   it('indents the audit task body one level in both languages', () => {
-    // Every task-body row sits two spaces in, and exactly two: the copy rows carry
-    // that indent themselves, so a caller that adds its own produced four
-    // (`    Task objective:`). The byte-for-byte comparison against the previous
-    // build caught it; this pins it so it cannot come back.
     const en = renderAuditTrail(report)
     const zh = renderAuditTrail(report, 'zh')
     expect(en).toContain('  Task objective: 做 a')
@@ -233,12 +186,10 @@ describe('the report language: English stays the default and stays byte-identica
     ]) {
       expect(text).toContain(heading)
     }
-    // `richReport` carries one confirmed row, below the 12-row slice.
     expect(text).not.toContain('… +')
   })
 })
 
-/* ---------------------------------------------------- 2. the Chinese variant -- */
 
 describe('the report language: Chinese is Chinese scaffolding over verbatim data', () => {
   const report = richReport()
@@ -260,7 +211,6 @@ describe('the report language: Chinese is Chinese scaffolding over verbatim data
   })
 
   it('leaves no English scaffolding behind', () => {
-    // The lines that used to be English on every Chinese page.
     for (const english of [
       'DSH Workflow:',
       'Objective:',
@@ -280,7 +230,6 @@ describe('the report language: Chinese is Chinese scaffolding over verbatim data
   })
 
   it('keeps record values verbatim in Chinese', () => {
-    // Ids, routes, commands, paths and the gate marker are data, not copy.
     expect(zh).toContain('bifrost/w1')
     expect(zh).toContain('已核对 a 能用')
     expect(zhTrail).toContain('file:///tmp/out.md')
@@ -296,10 +245,6 @@ describe('the report language: Chinese is Chinese scaffolding over verbatim data
   })
 
   it('keeps the audit trail\'s inline field keys machine-form in Chinese', () => {
-    // This section IS the machine record: an operator greps `source=`, `criteria:`
-    // and `writes paths=` precisely when the prose has already failed them, so
-    // those keys stay in the record's own vocabulary in both languages — only the
-    // headings and the row labels around them are translated.
     expect(renderAuditTrail(report, 'zh')).toContain('计划：source=planner; tasks=2; waves=2; version=2')
     expect(renderAuditTrail(report, 'zh')).toContain('criteria: a 能用')
     expect(renderAuditTrail(report, 'zh')).toContain('writes paths=src/a.ts')
@@ -321,10 +266,8 @@ describe('the report language: Chinese is Chinese scaffolding over verbatim data
   })
 
   it('says the same things in both languages: one report, two renderings', () => {
-    // Same line count: a translation may not add or drop a row.
     expect(zh.split('\n')).toHaveLength(renderReport(report, { showDiagnostics: true }).split('\n').length)
     expect(zhTrail.split('\n')).toHaveLength(renderAuditTrail(report).split('\n').length)
-    // Both variants name the same two tasks and the same route.
     for (const text of [zh, zhTrail]) {
       expect(text).toContain('a')
       expect(text).toContain('b')
@@ -333,8 +276,6 @@ describe('the report language: Chinese is Chinese scaffolding over verbatim data
   })
 
   it('keeps the truncation markers in the renderer language', () => {
-    // Twelve full-width confirmed rows (the renderer keeps the first twelve) push
-    // the answer past MAX_RENDER_CHARS, so the bound and its marker both fire.
     const huge: WorkflowReport = {
       ...report,
       synthesis: { ...report.synthesis, summary: '答'.repeat(2_000) },
@@ -349,7 +290,6 @@ describe('the report language: Chinese is Chinese scaffolding over verbatim data
   })
 })
 
-/* ------------------------------------------------- 3. failure reports, too -- */
 
 describe('the report language: a failure report is translated the same way', () => {
   const failed = failureReport(OBJECTIVE, CONFIG, 'Timeout', 'the deadline fired')
@@ -362,7 +302,6 @@ describe('the report language: a failure report is translated the same way', () 
   })
 })
 
-/* ------------------------------------------------------ 4. the copy tables -- */
 
 describe('the copy tables: both languages answer every key', () => {
   it('defines the same keys in both tables', () => {
@@ -384,19 +323,12 @@ describe('the copy tables: both languages answer every key', () => {
   })
 })
 
-/* ------------------------------------------- 5. the tool surface follows it -- */
 
 interface ExecutableTool {
   name: string
   output: { render(args: unknown, value: unknown): { type: string; text: string }[] }
 }
 
-/**
- * The real `apply()` on a real cordis context, with the settings projection a
- * profile would expose. `locale` is the namespace the client locale plugin owns
- * (`namingLanguageFromSettings` reads `value.preference`), so handing one in is
- * exactly what a configured runner has.
- */
 function hostWith(preference: string | undefined): ExecutableTool[] {
   const tools: ExecutableTool[] = []
   const settings = {
@@ -415,7 +347,6 @@ function hostWith(preference: string | undefined): ExecutableTool[] {
   return tools
 }
 
-/** Render one settled background view through the status tool. */
 function renderSettled(tool: ExecutableTool, report: WorkflowReport): string {
   return tool.output.render({}, {
     runId: 'wfg-i18n',

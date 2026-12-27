@@ -1,23 +1,3 @@
-/**
- * Stage-2 rollback-path regression for the upgrade surface (issue #86).
- *
- * The stage-0 audit named one P2 and one P3 for `src/update-surface.ts`: walk every
- * rollback path one by one, and give the default tag lookup a TTL cache that is
- * bounded, switchable and default-behaviour preserving. This file pins the four
- * answers that must survive both:
- *
- * - a POST failure (`update/install` / `update/readback`) now carries the same
- *   `command` the GET status carries, so the failure sentence has the fallback on it;
- * - offline, no-plugin-manager and timed-out discovery each keep their own stated
- *   answer, with the copy-paste command still present;
- * - the cache reuses one successful read for `RELEASE_CACHE_TTL_MS`, never caches a
- *   failed read, and `DSH_WORKFLOW_UPDATE_CACHE=off` restores one lookup per request;
- * - `RELEASE_TAG_PATTERN` stays exactly the release shape — no widening.
- *
- * Transport and doubles are the same as `test/update-surface.spec.ts`: a `Readable`
- * request, a small response recorder, an injected manager and an injected discovery.
- * No network, no real installs, no fake timers — the cache clock is injected.
- */
 import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
@@ -41,10 +21,8 @@ import type {
   UpdateRouteDeps,
 } from '../src/update-surface.js'
 
-/** The version this build ships, which the command falls back to when no release is known. */
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
 
-/* ---------------------------------------------------------------- doubles -- */
 
 interface FakeResponse {
   statusCode: number
@@ -75,11 +53,6 @@ function fakeRequest(method: string, body?: unknown): never {
   }) as never
 }
 
-/**
- * The shape `discoverReleaseTags` reads off a fetch: `ok`, then a body holding a JSON
- * array of `{ name }` — the browser-side stand-in for the tags API, so the shipped
- * discovery runs unmodified instead of being replaced by a test double.
- */
 function tagListResponse(names: readonly string[]): { ok: true, text(): Promise<string> } {
   return { ok: true, text: async () => JSON.stringify(names.map((name) => ({ name }))) }
 }
@@ -149,7 +122,6 @@ async function call(
   return { status: response.statusCode, json }
 }
 
-/** Minimal cordis-shaped context double: injected child, guarded property reads. */
 function wiringContext(options: {
   lookup?: Record<string, unknown>
 } = {}): { ctx: UpdateHostContext, routes: { path: string, handler: (req: never, res: FakeResponse) => Promise<void> | void }[] } {
@@ -179,7 +151,6 @@ async function getStatus(routeDeps: UpdateRouteDeps): Promise<Record<string, unk
   return update as Record<string, unknown>
 }
 
-/* --------------------------------------------- the pattern is not widened -- */
 
 describe('the install source stays one exact tag shape', () => {
   it('keeps RELEASE_TAG_PATTERN byte-for-byte and the spec builder pinned to it', () => {
@@ -192,7 +163,6 @@ describe('the install source stays one exact tag shape', () => {
   })
 })
 
-/* ------------------------------- failure answers carry the install command -- */
 
 describe('a failed install answers with the copy-paste command', () => {
   it('pins the command to the requested release when the install throws', async () => {
@@ -207,7 +177,6 @@ describe('a failed install answers with the copy-paste command', () => {
     expect(typeof command).toBe('string')
     expect(String(command)).toContain('dsh plugin --profile <profile> add')
     expect(String(command)).toContain('github:free6589/dsh-workflow#v0.13.32')
-    // The error stays redacted, and the profile really was touched exactly once.
     expect(String(result.json?.error)).not.toContain(token)
     expect(state.installs).toHaveLength(1)
   })
@@ -233,7 +202,6 @@ describe('a failed install answers with the copy-paste command', () => {
       restored: '0.13.31',
     })
     expect(String(result.json?.command)).toContain('#v0.13.32')
-    // The rollback reused the previous source spec, not an invented tag.
     expect(state.installs[1]!.spec).toBe(source)
   })
 
@@ -252,7 +220,6 @@ describe('a failed install answers with the copy-paste command', () => {
     expect(String(noManager.json?.error)).toContain('dsh plugin')
     expect(String(noManager.json?.error)).toContain('#v0.13.32')
 
-    // A readable manager plus an unreadable release list is the discover refusal.
     const { manager } = fakeManager()
     const offline = await call(
       deps({ manager, discover: async () => undefined }),
@@ -261,17 +228,13 @@ describe('a failed install answers with the copy-paste command', () => {
     )
     expect(offline.status).toBe(503)
     expect(offline.json).toMatchObject({ ok: false, code: 'update/discover' })
-    // With no release list the command is pinned to the tag that was asked for.
     expect(String(offline.json?.error)).toContain('#v0.13.32')
   })
 })
 
-/* ----------------------------- offline, timeout and no-manager GET answers -- */
 
 describe('every degraded GET status keeps its own stated answer and the command', () => {
   it('answers the timeout like offline: no latest, the build-version command', async () => {
-    // A hung lookup surfaces as the fetch deadline's own error shape; the route must
-    // not be able to tell it apart from a refused connection.
     const timeoutError = new Error('The operation was aborted due to timeout')
     timeoutError.name = 'TimeoutError'
     const { manager } = fakeManager()
@@ -309,7 +272,6 @@ describe('every degraded GET status keeps its own stated answer and the command'
   })
 })
 
-/* ------------------------------------------------ the release-tag cache -- */
 
 describe('the default lookup cache is bounded, failure-proof and switchable', () => {
   it('exposes the shipped TTL', () => {
@@ -445,7 +407,6 @@ describe('the mounted route uses the cache without changing any answer', () => {
     expect(reads).toBe(1)
     expect(JSON.parse(first.body)).toMatchObject({ ok: true, update: { latest: '0.13.32', canInstall: true } })
     expect(JSON.parse(second.body)).toMatchObject({ ok: true, update: { latest: '0.13.32', canInstall: true } })
-    // Past the TTL the next request reads again.
     now += RELEASE_CACHE_TTL_MS + 1
     const third = fakeResponse()
     await routes[0]!.handler(fakeRequest('GET', undefined) as never, third)
@@ -453,9 +414,6 @@ describe('the mounted route uses the cache without changing any answer', () => {
   })
 
   it('reads once per request when the env switch is off', async () => {
-    // Nothing is injected: the route builds its own cache over the shipped discovery, and
-    // that discovery's one network step is `fetch`. Counting fetches therefore counts the
-    // reads the switch is supposed to govern.
     let fetches = 0
     const previous = process.env[UPDATE_CACHE_ENV]
     process.env[UPDATE_CACHE_ENV] = 'off'

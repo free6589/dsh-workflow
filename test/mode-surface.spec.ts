@@ -1,32 +1,14 @@
-/**
- * The workflow master switch's Host surface (`POST /dsh-workflow/mode`).
- *
- * What this file owns, and why each assertion is here rather than in
- * `test/command.spec.ts`:
- * - `src/mode.ts` owns the durable record (`test/mode.spec.ts`) and the command owns
- *   the typed path. Neither of those can prove the *button* path, which is a browser
- *   request with no acting Agent: this route must write the same record, answer the
- *   read-back, and report the live `workflowDefault` fallback when no record exists.
- * - The integration case below is the one fact spanning two modules: a switch set off
- *   through this route is what the block intake's admission rule reads on the next
- *   tool call. Since M3.3 deleted the front desk, that rule is the record's only
- *   reader — which is the "no second source" acceptance in executable form.
- *
- * No model, no network, no timers: the request pair is a `Readable` plus a small
- * response recorder, and the session store is a map over real `Session` objects.
- */
 import { Readable } from 'node:stream'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { Session as SessionClass } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { workflowCommand } from '../src/command.js'
 import { readModeRecord } from '../src/mode.js'
 import { canAcceptBlock } from '../src/user-source.js'
 import { handleModeRoute, installModeRoute, MODE_ROUTE_PATH } from '../src/mode-surface.js'
 import type { ModeHostContext, ModeRouteDeps, ModeState } from '../src/mode-surface.js'
 
-/* ------------------------------------------------------------- transport -- */
 
 interface FakeResponse {
   statusCode: number
@@ -60,16 +42,14 @@ function fakeRequest(method: string, body?: unknown, url?: string): never {
   }) as never
 }
 
-/* ---------------------------------------------------------------- fixtures -- */
 
 const SESSION = '7f2c5b64-1111-2222-3333-444455556666'
 const OTHER_SESSION = '9a1db8e2-aaaa-bbbb-cccc-ddddeeeeffff'
 
 function session(id = SESSION): Session {
-  return SessionClass.create(id as never)
+  return createSession(id as never)
 }
 
-/** A live-session lookup over an explicit list; `undefined` proves the miss path. */
 function storeOf(sessions: readonly Session[]): { get(id: string): Session | undefined } {
   return { get: (id: string) => sessions.find(candidate => String(candidate.id) === id) }
 }
@@ -105,7 +85,6 @@ function modeOf(result: { json: Record<string, unknown> | undefined }): ModeStat
   return mode as ModeState
 }
 
-/* ------------------------------------------------------------------ reads -- */
 
 describe('switch status: one record, and the live fallback when there is none', () => {
   it('reports the deployment default when the session has no record', async () => {
@@ -121,7 +100,6 @@ describe('switch status: one record, and the live fallback when there is none', 
       workflowMode: null,
       fallback: true,
     })
-    // Reading never writes: the session's log still has no mode record.
     expect(readModeRecord(target)).toBeUndefined()
 
     const off = await call(deps([target], false), 'POST', { action: 'status', sessionId: SESSION })
@@ -154,15 +132,7 @@ describe('switch status: one record, and the live fallback when there is none', 
   })
 })
 
-/* ----------------------------------------------------- the browser's words -- */
 
-/**
- * The switch's own copy, out of the shipped bundle, with no component rendered.
- *
- * The same `window.__ModuleLoader__` load the page does, plus a stub React: this file only
- * asks `DSH_WORKFLOW_MODE.text` for one line, which is the function the button's state
- * line calls. `test/client.spec.ts` owns everything else about that half of the bundle.
- */
 function loadDisplayCopy(): { text: (t: (key: string) => string, state: Record<string, unknown>) => string, translate: (locale: string, key: string) => string } {
   const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
   let registration: { id: string, factory: (require: (id: string) => unknown) => Record<string, any> } | undefined
@@ -193,27 +163,11 @@ function loadDisplayCopy(): { text: (t: (key: string) => string, state: Record<s
   }
 }
 
-/**
- * The one place this plugin's two surfaces are *supposed* to disagree.
- *
- * The route answers what is **effective** — the session's record, or the deployment default
- * when the session has none, which is what `/workflow status` and the settings page report. The
- * button in the message box reports what **this session decided**, so a session that never
- * ran `/workflow` shows "not set yet" even while `workflowDefault: on` makes the route answer
- * `enabled: true`.
- *
- * That divergence is D-154 and it is the fix, not a bug: the block intake refuses a block in
- * exactly that session (`canAcceptBlock` reads the record, never the default), so a switch
- * reading "on" was promising work the intake then refused. Anything that makes the two
- * sides "agree" here re-opens that defect — read
- * `.rsi/evidence/switch-default-state-2026-11-25/` before touching it.
- */
 describe('the switch and the route disagree on purpose: effective value vs the session\'s own record (D-154)', () => {
   it('answers {enabled:true, source:"default"} and displays "not set yet" for one unrecorded session', async () => {
     const target = session()
     const answer = await call(deps([target], true), 'POST', { action: 'status', sessionId: SESSION })
     expect(answer.status).toBe(200)
-    // The answer side, unchanged to the byte: the effective value plus where it came from.
     expect(modeOf(answer)).toEqual({
       enabled: true,
       source: 'default',
@@ -224,8 +178,6 @@ describe('the switch and the route disagree on purpose: effective value vs the s
     })
     expect(readModeRecord(target)).toBeUndefined()
 
-    // The display side, from the shipped bundle: the same payload the browser receives,
-    // rendered as the switch's state line — and it does not say on.
     const display = loadDisplayCopy()
     for (const locale of ['zh', 'en']) {
       const t = (key: string) => display.translate(locale, key)
@@ -236,7 +188,6 @@ describe('the switch and the route disagree on purpose: effective value vs the s
   })
 })
 
-/* ----------------------------------------------------------------- writes -- */
 
 describe('switch set: writes the same durable record the command writes', () => {
   it('off writes { enabled:false, setBy:"switch:mode" } and carries no workflow shape', async () => {
@@ -248,12 +199,10 @@ describe('switch set: writes the same durable record the command writes', () => 
       enabled: false,
       source: 'record',
       setBy: 'switch:mode',
-      // The route has no acting agent: the record's informational turn is 0.
       turn: 0,
       workflowMode: null,
       fallback: true,
     })
-    // The response is the read-back, not the request: the session's own log says it.
     expect(readModeRecord(target)).toMatchObject({ v: 1, enabled: false, setBy: 'switch:mode', turn: 0 })
     expect(readModeRecord(target)?.workflowMode).toBeUndefined()
   })
@@ -283,10 +232,6 @@ describe('switch set: writes the same durable record the command writes', () => 
   })
 
   it('answers mode/write when the session refuses the append, and does not claim the state', async () => {
-    // A real Session that accepts the append but never shows the record back —
-    // the "a session can accept an append without committing it" case `setMode`
-    // exists to catch. Only a real instance can stand in: the brand check inside
-    // `appendPluginRecord` rejects a structural double.
     const refusing = session()
     Object.defineProperty(refusing, 'ownEvents', { value: () => [], configurable: true })
     const routeDeps: ModeRouteDeps = {
@@ -297,12 +242,10 @@ describe('switch set: writes the same durable record the command writes', () => 
     expect(result.status).toBe(503)
     expect(result.json).toMatchObject({ ok: false, code: 'mode/write' })
     expect(String(result.json?.error)).toContain('not readable back')
-    // No state is reported on failure, so a button cannot show a toggle nobody wrote.
     expect(result.json?.mode).toBeUndefined()
   })
 })
 
-/* --------------------------------------------------------------- refusals -- */
 
 describe('switch route refusals', () => {
   it('reads the switch over GET, so a method-refusing middle box cannot blank the button', async () => {
@@ -316,7 +259,6 @@ describe('switch route refusals', () => {
     expect(result.status).toBe(200)
     expect(result.json).toMatchObject({ ok: true, action: 'status' })
     expect(modeOf(result)).toMatchObject({ enabled: true, source: 'default' })
-    // A read never writes: the record is still absent afterwards.
     expect(readModeRecord(target)).toBeUndefined()
   })
 
@@ -330,8 +272,6 @@ describe('switch route refusals', () => {
     )
     expect(written.status).toBe(405)
     expect(written.json).toMatchObject({ ok: false, code: 'mode/method' })
-    // RFC 9110: a 405 names the methods the resource does accept. Without it the
-    // answer is the same unexplained 405 the operator reported.
     expect(written.response.headers['allow']).toBe('GET, POST')
     expect(readModeRecord(target)).toBeUndefined()
 
@@ -344,7 +284,6 @@ describe('switch route refusals', () => {
     expect(put.status).toBe(405)
     expect(put.json).toMatchObject({ ok: false, code: 'mode/method' })
     expect(put.response.headers['allow']).toBe('GET, POST')
-    // The refused request itself is recorded: an unexplained 405 was the reported bug.
     expect(warned.some(message => message.includes('PUT'))).toBe(true)
   })
 
@@ -373,9 +312,6 @@ describe('switch route refusals', () => {
     expect(missing.status).toBe(400)
     expect(missing.json).toMatchObject({ ok: false, code: 'mode/request' })
 
-    // A finished child session and a session reopened from history are both simply not
-    // in the live store. That is its own code, because the composer has a sentence for
-    // it; the id goes to the log, not into the payload the composer prints.
     const warned: string[] = []
     const unknown = await call(
       deps([target], true, { logger: { warn: (message: string) => { warned.push(message) } } as never }),
@@ -385,11 +321,9 @@ describe('switch route refusals', () => {
     expect(unknown.status).toBe(404)
     expect(unknown.json).toMatchObject({ ok: false, code: 'mode/not-live' })
     const message = String(unknown.json?.error ?? '')
-    // The sentence the composer used to paste into Chinese was `no live session <id>`.
     expect(message).not.toContain('no live session')
     expect(message).not.toContain(OTHER_SESSION)
     expect(message).toContain('not live')
-    // The id is still recoverable for an operator, from the one place that keeps it.
     expect(warned.some(line => line.includes(OTHER_SESSION))).toBe(true)
   })
 
@@ -411,8 +345,6 @@ describe('switch route refusals', () => {
   })
 
   it('still answers a written record when the configuration is unreadable', async () => {
-    // The switch must not depend on the config being valid: a broken edit would
-    // otherwise make a switch the user just set look unset.
     const target = session()
     const broken = () => { throw new Error('config is invalid') }
     await call(deps([target], true), 'POST', { action: 'set', sessionId: SESSION, enabled: false })
@@ -437,7 +369,6 @@ describe('switch route refusals', () => {
   })
 })
 
-/* ----------------------------------------------------------------- wiring -- */
 
 interface FakeRoute {
   kind: string
@@ -479,24 +410,10 @@ function wiring(options: { webServer?: boolean; sessions?: Session[] } = {}) {
 }
 
 interface CordisDouble {
-  /** Injected names: readable as properties, as a real fiber's injections are. */
   injected: Record<string, unknown>
-  /** Every service in scope, whether or not this fiber injected it. */
   lookup: Record<string, unknown>
 }
 
-/**
- * A Host context whose property reads are guarded the way cordis guards them.
- *
- * A plain object literal cannot stand in for this: cordis wraps every context in a
- * proxy whose `get` trap throws `cannot get property "<name>" without inject` for a
- * service the current fiber did not inject, rather than reading `undefined`. A double
- * made of an object literal therefore silently accepted the direct read that fails in
- * the running Host, which is why `mode-surface`'s unguarded `source[name]` read passed
- * every test and still turned the composer switch into a red error line. This double
- * keeps the guard, an `inject` list that only injects what it is given, and the
- * unguarded `get(name)` lookup that resolves anything in scope.
- */
 function cordisContext(double: CordisDouble): ModeHostContext {
   const target = {
     inject: (_deps: readonly string[], callback: (child: ModeHostContext) => void) => { callback(proxy) },
@@ -505,8 +422,6 @@ function cordisContext(double: CordisDouble): ModeHostContext {
   }
   const proxy: ModeHostContext = new Proxy(target as unknown as ModeHostContext, {
     get(object, property, receiver) {
-      // Symbols (`util.inspect`, `then`) and the context's own members are not
-      // services and are never guarded on a real context either.
       if (typeof property !== 'string' || Reflect.has(object, property)) {
         return Reflect.get(object, property, receiver)
       }
@@ -556,13 +471,6 @@ describe('mounting the switch route', () => {
         return () => {}
       },
     }
-    // A composition that reaches `sessions` through `get` only — the real one: the
-    // route deliberately injects `webServer` and `connection` alone so a store that
-    // mounts later still answers, which means every direct `sessions` property read
-    // on a real cordis context *throws* instead of reading `undefined`. The old
-    // `serviceOf` let that throw escape, so the `?? serviceOf(ctx, …)` fallback never
-    // ran and the route answered `500 mode/internal`: the composer's red
-    // "模式服务没有回应" line, with the switch unable to open.
     const ctx = cordisContext({
       injected: { webServer, connection: { requestRejection: () => undefined } },
       lookup: { sessions: storeOf([target]) },
@@ -570,9 +478,6 @@ describe('mounting the switch route', () => {
     installModeRoute({ ctx, fallback: () => true })
     expect(routes).toHaveLength(1)
 
-    // The reported request: a POST, which the Host used to answer itself with a 405
-    // when the route mounted nothing, and which the route then answered with a 500
-    // while resolving the store. It must read the store's real session and say 200.
     const posted = fakeResponse()
     await routes[0]!.handler(fakeRequest('POST', { action: 'status', sessionId: SESSION }), posted)
     expect(posted.statusCode).toBe(200)
@@ -583,8 +488,6 @@ describe('mounting the switch route', () => {
       mode: { enabled: true, source: 'default', fallback: true },
     })
 
-    // A switch that reads but cannot write is the same dead button: the write path
-    // resolves the same guarded store, and the record lands on the real session.
     const written = fakeResponse()
     await routes[0]!.handler(fakeRequest('POST', { action: 'set', sessionId: SESSION, enabled: false }), written)
     expect(written.statusCode).toBe(200)
@@ -592,7 +495,6 @@ describe('mounting the switch route', () => {
     expect(JSON.parse(written.body)).toMatchObject({ ok: true, action: 'set', mode: { enabled: false, source: 'record' } })
     expect(readModeRecord(target)).toMatchObject({ enabled: false, setBy: 'switch:mode' })
 
-    // And the read-only GET path the button retries through stays answered.
     const read = fakeResponse()
     await routes[0]!.handler(
       fakeRequest('GET', undefined, `${MODE_ROUTE_PATH}?action=status&sessionId=${SESSION}`),
@@ -635,12 +537,10 @@ describe('mounting the switch route', () => {
   })
 })
 
-/* ------------------------------------------------------ intake integration -- */
 
 describe('the block intake reads the switch this route wrote', () => {
   it('refuses a block after the route turns the session off, and accepts it again after on', async () => {
     const target = session()
-    // No record: the intake refuses, whatever the deployment default says.
     expect(canAcceptBlock(target), 'no record, no admission').toBe(false)
 
     await call(deps([target], true), 'POST', { action: 'set', sessionId: SESSION, enabled: true })
@@ -651,39 +551,30 @@ describe('the block intake reads the switch this route wrote', () => {
   })
 })
 
-/* ------------------------------------------------------------ persistence -- */
 
 describe('the switch survives a restart, because it is the session log', () => {
   it('reads the same value from a session restored from the written events', async () => {
     const target = session()
     await call(deps([target], true), 'POST', { action: 'set', sessionId: SESSION, enabled: false })
-    // A restart is a new Session built from the stored events: no memory of the
-    // click exists, and the fallback is `true` (workflowDefault on), so only the
-    // durable record can make this read `false`.
-    const restored = SessionClass.create(OTHER_SESSION as never, target.ownEvents() as never)
+    const restored = createSession(OTHER_SESSION, { seed: target.ownEvents() })
     const read = await call(deps([restored], true), 'POST', { action: 'status', sessionId: OTHER_SESSION })
     expect(read.status).toBe(200)
     expect(modeOf(read)).toMatchObject({ enabled: false, source: 'record', setBy: 'switch:mode', fallback: true })
   })
 })
 
-/* ---------------------------------------------------------- same source -- */
 
 describe('the button and `/workflow` write one record, never two', () => {
   it('reads back the state the command wrote, and the command reads back the button', async () => {
     const target = session()
-    // `/workflow off` through the real handler (no model message, no run).
     expect(workflowCommand().handler({ agent: { session: target, turn: 3 }, rawInput: 'off' }))
       .toMatchObject({ kind: 'success' })
     const afterCommand = await call(deps([target], true), 'POST', { action: 'status', sessionId: SESSION })
     expect(modeOf(afterCommand)).toMatchObject({ enabled: false, source: 'record', setBy: 'command:/workflow off' })
 
-    // The button's own write, then the command's read path.
     await call(deps([target], true), 'POST', { action: 'set', sessionId: SESSION, enabled: true })
     expect(readModeRecord(target)).toMatchObject({ enabled: true, setBy: 'switch:mode', workflowMode: 'full' })
 
-    // One record, one reader: `/workflow on` is a no-op change of the same value and
-    // still rewrites that same record rather than a second copy.
     expect(workflowCommand().handler({ agent: { session: target, turn: 4 }, rawInput: 'on' }))
       .toMatchObject({ kind: 'success' })
     expect(readModeRecord(target)).toMatchObject({ enabled: true, setBy: 'command:/workflow' })

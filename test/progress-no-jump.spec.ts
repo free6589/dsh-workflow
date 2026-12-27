@@ -1,26 +1,6 @@
 import{ readFileSync } from 'node:fs'
 import{ describe, expect, it } from 'vitest'
 
-/**
- * 点节点不跳顶 — opening a node must never move the page.
- *
- * The operator's report (2026-11-29): tapping 规划 or a task card scrolled the page, showed the
- * calls sheet at the top of the column and pushed the figure off the screen. The cause was an
- * effect that scrolled the column onto the sheet whenever a node opened. The fix: the sheet
- * stands in the page's own flow under the figure and nothing scrolls programmatically.
- *
- * Two pins, both red before the fix:
- *
- * 1. the shipped bundle no longer asks any element to scroll (`scrollIntoView` / `scrollTo` /
- *    a `scrollTop` write), so no code path can move the reader's place;
- * 2. driving a real open — the node's `onClick`, then the render it causes — issues no scroll
- *    request at all, and the sheet it draws carries no inline height.
- *
- * The bundle is mounted the way the host mounts it (a stub `__ModuleLoader__` and a stub React),
- * with three additions: `useEffect` really runs (with dep dedupe), `ref` props attach to the
- * rendered element, and every element can be "scrolled" so a stray request is recorded instead
- * of silently swallowed.
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
@@ -58,10 +38,8 @@ interface Bundle {
 
 type ScrollRequest ={ method: string, options: unknown }
 
-/** Every scroll request the mounted page made, in order. */
 const scrollRequests: ScrollRequest[] = []
 
-/** The hook cells of the render in progress: state survives a re-render, effects are queued. */
 type Cells ={ index: number, cells: unknown[], deps: Array<unknown[] | undefined>, effects: Array<() => void> }
 
 let rendering: Cells | undefined
@@ -84,7 +62,6 @@ function loadBundle(): Bundle {
         scrollTo: (options: unknown) => void
         getBoundingClientRect: () =>{ top: number, left: number, width: number, height: number, bottom: number, right: number }
       }
-      // A rendered box can be "scrolled": a stray request is recorded, not swallowed.
       element.scrollIntoView = (options: unknown) => { scrollRequests.push({ method: 'scrollIntoView', options }) }
       element.scrollTo = (options: unknown) => { scrollRequests.push({ method: 'scrollTo', options }) }
       element.getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 })
@@ -140,7 +117,6 @@ function loadBundle(): Bundle {
   })
 }
 
-/** Every element of a stub tree, depth first. */
 function walk(node: unknown, out: Element[] = []): Element[] {
   if (node === null || node === undefined || typeof node !== 'object') return out
   if (Array.isArray(node)) {
@@ -184,7 +160,6 @@ function member(seq: number, label: string, phase: string, outcome?: string): Pr
   }
 }
 
-/** 进行中: two plan tasks, one of them still open — the shape the figure is built for. */
 function runningRun(): ProgressRun {
   return {
     runId: 'r-no-jump',
@@ -200,10 +175,6 @@ function runningRun(): ProgressRun {
   }
 }
 
-/**
- * One page, rendered on demand: state cells and effect deps persist between renders the way
- * React keeps them, and effects run after each pass, so a scroll effect would fire here.
- */
 function mount(run: ProgressRun) {
   const cells: unknown[] = []
   const deps: Array<unknown[] | undefined> = []
@@ -228,7 +199,6 @@ function mount(run: ProgressRun) {
   }
 }
 
-/** Click one node's own button the way a reader does and return the render it caused. */
 function clickNode(render: () => unknown, id: string): unknown {
   const page = render()
   const button = walk(page).find((element) => String(element.props['data-gw-progress-pnode-open']) === id)
@@ -241,8 +211,6 @@ function clickNode(render: () => unknown, id: string): unknown {
 
 describe('点节点不跳顶: opening a node never scrolls the page', () => {
   it('carries no programmatic scroll in the shipped bundle at all', () => {
-    // The whole class of bug — scrollIntoView / scrollTo / a `scrollTop` write — is absent:
-    // nothing in the page can move the reader's place, by construction.
     expect(SOURCE).not.toContain('scrollIntoView')
     expect(SOURCE).not.toContain('scrollTop')
     expect(SOURCE).not.toContain('scrollTo(')
@@ -251,15 +219,12 @@ describe('点节点不跳顶: opening a node never scrolls the page', () => {
   it('opens a task without issuing any scroll request, and draws the sheet with no inline height', () => {
     scrollRequests.length = 0
     const render = mount(runningRun())
-    // The first paint draws no sheet, and it never scrolls.
     expect(hooksOf(render(), 'data-gw-progress-sheet')).toHaveLength(0)
     expect(scrollRequests, 'the first paint must not scroll').toHaveLength(0)
 
     const opened = clickNode(render, 't1')
     const sheets = hooksOf(opened, 'data-gw-progress-sheet')
     expect(sheets, 'the task calls open in the sheet under the figure').toHaveLength(1)
-    // The sheet carries no inline height: opening it cannot have moved anything, and nothing
-    // measured a height onto it either.
     expect(sheets[0]!.props.style, 'the sheet must carry no inline height').toBeUndefined()
     expect(scrollRequests, 'opening a node must not ask the browser to scroll').toHaveLength(0)
   })

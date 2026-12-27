@@ -1,39 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { BackgroundRuns, CROSS_RUN_WARNING_LIMIT, declaredWritePaths } from '../src/background.js'
 
-/**
- * Cross-run write isolation (P1-8), at the registry.
- *
- * The script's pool (`mapLimitIsolated` in `src/script-parts/waves.ts`) serializes
- * tasks whose declared write paths overlap **inside one run**. Two runs share the
- * same working directory and, before this, nothing host-side looked at the other
- * run's plan: two `dsh_workflow` calls could write one file at the same time with
- * neither knowing the other existed.
- *
- * The registry is the one place in the plugin that already holds a record per live
- * run, so the comparison lives there and stays a warning: no run is blocked,
- * queued or delayed, because a queue would change who gets to work and would read
- * as "stuck" to the person waiting. What is pinned here:
- *
- * 1. a new admission is compared against the runs still going, never against
- *    itself and never against a settled one;
- * 2. a run that declared no write paths is never compared, in either direction —
- *    silence is not "writes everything";
- * 3. an empty declaration (`[]`) means "writes nothing" and is not a comparison
- *    source either;
- * 4. the number of warning lines is bounded.
- */
 
-/** A run that never settles: the run itself is irrelevant to the admission. */
 const never = (): Promise<never> => new Promise<never>(() => {})
 
-/** A run that settles at once, so its record is no longer live. */
 const settles = (): Promise<never> => Promise.resolve({ report: { status: 'completed' } } as never)
 
 describe('declaredWritePaths', () => {
   it('is undefined when the caller plan declared nothing at all', () => {
-    // No caller plan: the planner builds the plan inside the run, so the host never
-    // sees its paths. Nothing to compare, and nothing is guessed from the silence.
     expect(declaredWritePaths(undefined)).toBeUndefined()
     expect(declaredWritePaths([])).toBeUndefined()
     expect(declaredWritePaths([{ writesPaths: null }, {}])).toBeUndefined()
@@ -55,18 +29,13 @@ describe('cross-run write overlap at admission', () => {
     const runs = new BackgroundRuns()
     const first = runs.admit({ sessionId: 's1', objective: 'first', writesPaths: ['src/a.ts'] }, never)
     const second = runs.admit({ sessionId: 's2', objective: 'second', writesPaths: ['src'] }, never)
-    // The first run had nothing to overlap with, so its view carries no field at all.
     expect(first.warnings).toBeUndefined()
     expect(second.warnings).toHaveLength(1)
     const line = second.warnings![0]!
     expect(line).toContain(second.runId)
     expect(line).toContain(first.runId)
-    // A directory declaration overlaps the file inside it: the same prefix rule the
-    // in-run scheduler uses.
     expect(line).toContain('src')
-    // The line says what did *not* happen, so it cannot be read as a queue.
     expect(line).toContain('nothing was blocked')
-    // It travels with the record: a later query of the same run still has it.
     expect(runs.view(second.runId)?.warnings).toEqual(second.warnings)
   })
 

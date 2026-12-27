@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { resolveConfig } from '../src/config.js'
 import type { ResolvedConfig } from '../src/types.js'
 import { createActiveState, runWorkflow } from '../src/run.js'
@@ -13,31 +13,12 @@ import {
 } from '../src/steering.js'
 import { STEERING_INBOX_EVENT, STEERING_INBOX_SEEN, installSteeringInbox } from '../src/steering-inbox.js'
 
-/**
- * The entrance a mid-run demand was missing (`D-162`).
- *
- * Two layers are pinned here, like `test/replan.spec.ts` does for the rest of the
- * channel:
- *
- * - the subscriber alone (host, pure): which inbox events it accepts, which it must
- *   refuse, how it remembers an id, and that it can never throw into the turn that
- *   delivered the message;
- * - the wire: the text it accepts reaches the queue the *real* `runWorkflow` opened for
- *   that session, and the `replan` switch still decides whether that queue exists.
- *
- * The real good news this file encodes is a Host fact, observed on a real machine
- * (`.rsi/evidence/inbox-steering-2026-11-26/`): `agent/inbox/inserted` is emitted by the
- * loop's own `inbox.splice()`, synchronously, so a message typed while a tool call is in
- * flight arrives while that call is still running. That is why this subscriber is enough
- * to close the hole `D-161` left open.
- */
 
 interface Captured {
   event: string
   handler: (payload: unknown) => void
 }
 
-/** The narrow slice of a plugin context this module touches, with a real registry. */
 function fakeContext(warnings: string[], infos: string[] = []) {
   const captured: Captured[] = []
   const disposed: string[] = []
@@ -54,17 +35,14 @@ function fakeContext(warnings: string[], infos: string[] = []) {
   return { ctx, logger, captured, disposed }
 }
 
-/** One `agent/inbox/inserted` payload, built from the real message type. */
 function inserted(sessionId: string, message: UserMessage): unknown {
   return { agent: { session: { id: sessionId } }, message }
 }
 
-/** A message with the source kind an ordinary human prompt carries. */
 function human(text: string): UserMessage {
   return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }) as UserMessage
 }
 
-/** A message from another producer, with a kind this build already knows. */
 function fromProducer(kind: string, text: string): UserMessage {
   return createUserMessage({ content: [{ type: 'text', text }], source: { kind } as never }) as UserMessage
 }
@@ -91,7 +69,6 @@ describe('the subscriber: what counts as a demand', () => {
     const { ctx, logger, captured } = fakeContext(warnings)
     installSteeringInbox({ ctx, logger })
 
-    // No queue: this is an ordinary turn, and nothing may start steering it.
     expect(() => captured[0]!.handler(inserted(SESSION, human('hello')))).not.toThrow()
     expect(steeringForSession(SESSION)).toBeUndefined()
     expect(warnings).toEqual([])
@@ -127,8 +104,6 @@ describe('the subscriber: what counts as a demand', () => {
     installSteeringInbox({ ctx, logger })
     const { token } = openSteering(SESSION)
 
-    // A loop beat is a user-role message from the `schedule` producer: it is the
-    // repository's own clock, not the person talking.
     captured[0]!.handler(inserted(SESSION, fromProducer('schedule', 'RSI heartbeat: continue')))
 
     expect(pullSteering(token).intents).toEqual([])
@@ -174,8 +149,6 @@ describe('the subscriber: identity and lifetime', () => {
     const { token } = openSteering(SESSION)
     const message = human('also cover the edge cases')
 
-    // Queued, then steered: the Host removes the pending message and re-inserts the
-    // same one into `next-step`, so the inbox announces it twice. One demand.
     captured[0]!.handler(inserted(SESSION, message))
     captured[0]!.handler(inserted(SESSION, message))
 
@@ -190,16 +163,11 @@ describe('the subscriber: identity and lifetime', () => {
     const message = human('one demand')
 
     captured[0]!.handler(inserted(SESSION, message))
-    // Filler ids carrying no text: they take a slot in the guard without taking one in
-    // the queue (which holds eight), so the assertion measures the guard and not the
-    // queue's own bound.
     for (let index = 0; index < STEERING_INBOX_SEEN; index++) {
       captured[0]!.handler(inserted(SESSION, human('   ')))
     }
     captured[0]!.handler(inserted(SESSION, message))
 
-    // The first copy is still in the queue, the re-send is accepted again: the guard is
-    // a bound, not a memory that grows with the conversation.
     const texts = pullSteering(token).intents.map(intent => intent.text)
     expect(texts.filter(text => text === 'one demand')).toHaveLength(2)
   })
@@ -213,8 +181,6 @@ describe('the subscriber: identity and lifetime', () => {
     dispose()
     expect(disposed).toEqual([STEERING_INBOX_EVENT])
 
-    // A surface that composes no event bus gets an inert disposer, not a crash: the
-    // headless profile installs this plugin too.
     const silent = installSteeringInbox({ ctx: {}, logger })
     expect(() => silent()).not.toThrow()
   })
@@ -250,12 +216,6 @@ describe('the subscriber: identity and lifetime', () => {
 
 })
 
-/**
- * The wire: the queue the subscriber feeds is the one a real run opened, and the
- * `replan` switch still decides whether that queue exists at all. The fake engine is
- * the only stand-in — the same shape `test/replan.spec.ts` uses, so the two files
- * cannot drift apart on what "a live channel" means.
- */
 describe('wiring: the inbox feeds the run own channel, replan still decides', () => {
   const OBJECTIVE = 'Answer for the three files'
 
@@ -304,7 +264,7 @@ describe('wiring: the inbox feeds the run own channel, replan still decides', ()
       config: config(overrides),
       state: createActiveState(),
       logger,
-      agent: { session: Session.create(SESSION as SessionId) } as never,
+      agent: { session: createSession(SESSION as SessionId) } as never,
       objective: OBJECTIVE,
       callerTasks: [{
         id: 'a',
@@ -341,7 +301,6 @@ describe('wiring: the inbox feeds the run own channel, replan still decides', ()
 
     captured[0]!.handler(inserted(SESSION, human('also cover the edge cases')))
 
-    // The boundary child's one call takes the demand the person typed mid-run.
     expect(pullSteering(replan!.token).intents.map(intent => intent.text))
       .toEqual(['also cover the edge cases'])
     expect(pullSteering(replan!.token).intents).toEqual([])
@@ -362,7 +321,6 @@ describe('wiring: the inbox feeds the run own channel, replan still decides', ()
 
     captured[0]!.handler(inserted(SESSION, human('also cover the edge cases')))
 
-    // No channel: the message is not queued anywhere, and no run is left steering.
     expect(steeringForSession(SESSION)).toBeUndefined()
     expect(warnings).toEqual([])
     engine.runs[0]!.settle('completed')

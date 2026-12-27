@@ -1,116 +1,44 @@
-/**
- * Handoff contract (交接契约): fixed four-line handoff for the next agent.
- *
- * The contract is exactly four rows:
- *
- * 1. 结论 / Conclusion — what was decided or achieved.
- * 2. 证据指针 / Evidence — pointers that lead back to something the next agent
- *    can open and look at: a file path (optionally with a line and/or a
- *    checksum), a command that can be run again, or a checkpoint id. Bare
- *    prose is never evidence.
- * 3. 未决问题 / Open questions — what is still unknown or disputed.
- * 4. 下一步 / Next steps — what the next agent should do.
- *
- * Two different things can go wrong, and they are not the same failure:
- *
- * - A missing row fails closed: {@link assertHandoffContract} throws a
- *   {@link HandoffContractError} that carries both languages, so the next agent
- *   is rejected with a reason instead of silently continuing on half a handoff.
- * - A weak evidence pointer degrades: the pointer is kept verbatim, marked
- *   `unverified`, and every renderer prints `unverified evidence pointer: …`.
- *   The next agent still gets the conclusion, the open questions and the next
- *   steps — and it is told, inside the same block, that the evidence does not
- *   hold up. Throwing instead would delete the three rows that did hold up at
- *   the exact moment they are worth the most.
- *
- * The judgement is structural only: this module never touches the filesystem.
- * The report travels — into a conversation, a carry-over digest, another
- * agent's context — so an existence check made here would be a claim about this
- * machine at this second: the reader cannot re-run it, and it goes stale the
- * moment an artifact is rebuilt. Saying plainly what was written is more useful
- * than pretending to verify it.
- */
 
 import { POINTER_CHARS, judgeEvidenceText, looksLikeCheckpointId, looksLikeCommand, looksLikeFilePath, splitInlineLine } from './pointer.js'
 
-/** What one evidence pointer aims at. */
 export type HandoffEvidenceKind = 'path' | 'command' | 'checkpoint'
 
-/**
- * Why a pointer is not evidence, in both languages. Carried by the pointer
- * itself, so the annotation can be rendered in either language later.
- */
 export interface HandoffUnverifiedPointer {
-  /** The pointer as the caller wrote it, in compact `key=value` form and bounded. */
   raw: string
-  /** What is wrong with it, bilingual. */
   reason: HandoffErrorText
 }
 
-/**
- * One evidence pointer.
- *
- * Exactly one of `path` / `command` / `checkpoint` names the target; `checksum`
- * and `line` are optional check bits that narrow it. A pointer that fails the
- * structural check carries `unverified` instead of a target: it is kept, not
- * dropped, so the reader sees what was actually claimed.
- */
 export interface HandoffEvidencePointer {
-  /** Checkpoint file path or artifact file path (e.g. `checkpoints/run.json`, `src/report.ts`). */
   path?: string
-  /** A command the next agent can run again (e.g. `npm test`, `git show HEAD:src/a.ts`). */
   command?: string
-  /** A checkpoint identifier (e.g. a run id written by `src/checkpoint/`). */
   checkpoint?: string
-  /** Checksum of the referenced content (hex, 7-128 characters). */
   checksum?: string
-  /** 1-based line number inside the referenced file. */
   line?: number
-  /** Present only when the pointer could not be verified structurally. */
   unverified?: HandoffUnverifiedPointer
 }
 
-/** The fixed four-line handoff contract. */
 export interface HandoffContract {
-  /** 结论 / Conclusion. */
   conclusion: string
-  /** 证据指针 / Evidence pointers (at least one; weak ones are marked, not dropped). */
   evidence: HandoffEvidencePointer[]
-  /** 未决问题 / Open questions (at least one). */
   openQuestions: string[]
-  /** 下一步 / Next steps (at least one). */
   nextSteps: string[]
 }
 
-/** Bilingual error text: Chinese first, English second. */
 export interface HandoffErrorText {
   zh: string
   en: string
 }
 
-/** Bounds for handoff fields (same scale as the checkpoint text bounds). */
 export const HANDOFF_LIMITS = {
-  /** Maximum characters of the conclusion. */
   conclusionChars: 4_000,
-  /** Maximum characters of one open question / next step. */
   itemChars: 600,
-  /** Maximum characters of one evidence path. */
   pathChars: 400,
-  /** Maximum characters of one evidence pointer (a path, a command, a checkpoint id, or a raw text). */
   pointerChars: POINTER_CHARS,
-  /** Maximum evidence pointers in one contract. */
   evidenceItems: 32,
-  /** Maximum open questions in one contract. */
   questionItems: 32,
-  /** Maximum next steps in one contract. */
   stepItems: 32,
 } as const
 
-/**
- * Bilingual error catalogue. Every validation failure maps to one entry here,
- * so the caller can show either language without re-deriving the message. The
- * `EVIDENCE_*` entries are also the reasons a pointer is marked unverified.
- */
 export const HANDOFF_ERRORS = {
   MISSING_CONCLUSION: {
     zh: '交接契约缺少“结论”：结论不能为空，必须是一行非空文字。',
@@ -158,7 +86,6 @@ export const HANDOFF_ERRORS = {
   },
 } as const satisfies Record<string, HandoffErrorText>
 
-/** Why a handoff operation failed. `field` drives test and caller branching. */
 export class HandoffContractError extends Error {
   readonly field: string
   readonly zh: string
@@ -211,13 +138,11 @@ function stringList(value: unknown, path: string, maxItems: number, maxChars: nu
   })
 }
 
-/** Collapse whitespace and cut to `max`, so an annotation always stays on one line. */
 function bound(text: string, max: number): string {
   const compact = text.replace(/\s+/g, ' ').trim()
   return compact.length <= max ? compact : `${compact.slice(0, max - 1)}…`
 }
 
-/** A compact, single-line rendering of a pointer entry, for the annotation. */
 function rawPointerText(entry: unknown): string {
   if (typeof entry === 'string') return bound(entry, HANDOFF_LIMITS.pointerChars)
   if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
@@ -237,19 +162,10 @@ function rawPointerText(entry: unknown): string {
   }
 }
 
-/** The outcome of checking one pointer: a pointer, or the reason it is not one. */
 type PointerCheck =
   | { ok: true; pointer: HandoffEvidencePointer }
   | { ok: false; reason: HandoffErrorText }
 
-/**
- * One text pointer, judged by the rule both handoffs share (`./pointer.ts`).
- * The catalogue key it answers with is mapped to the bilingual message here, so
- * the reason a desk annotation prints and the reason a rendered report prints
- * are the same sentence.
- * @param text - the pointer as written.
- * @returns the pointer, or the reason it is not one.
- */
 function checkText(text: string): PointerCheck {
   const judged = judgeEvidenceText(text)
   if (!judged.verifiable) return { ok: false, reason: HANDOFF_ERRORS[judged.code] }
@@ -311,11 +227,6 @@ function checkObject(entry: Record<string, unknown>): PointerCheck {
   return { ok: true, pointer }
 }
 
-/**
- * A pointer that already carries a valid `unverified` note is carried through
- * unchanged, so validating a validated contract is a no-op. Trusting the note
- * can only ever weaken a pointer, never fake a verification.
- */
 function carriedUnverified(entry: Record<string, unknown>): HandoffUnverifiedPointer | undefined {
   const note = entry['unverified']
   if (typeof note !== 'object' || note === null || Array.isArray(note)) return undefined
@@ -328,8 +239,6 @@ function carriedUnverified(entry: Record<string, unknown>): HandoffUnverifiedPoi
   const zh = text['zh']
   const en = text['en']
   if (typeof zh !== 'string' || typeof en !== 'string') return undefined
-  // Every other string in this contract is bounded; a reason a caller writes is no
-  // exception, or one handoff can carry an unbounded paragraph into the verdict record.
   return {
     raw: bound(raw, HANDOFF_LIMITS.pointerChars),
     reason: { zh: bound(zh, HANDOFF_LIMITS.itemChars), en: bound(en, HANDOFF_LIMITS.itemChars) },
@@ -349,12 +258,6 @@ function evidencePointer(entry: unknown): HandoffEvidencePointer {
   return { unverified: { raw: rawPointerText(entry), reason: check.reason } }
 }
 
-/**
- * Validate an unknown value as a handoff contract.
- *
- * A missing row fails closed. A weak evidence pointer does not: it is kept and
- * marked `unverified`, because the block is what the next agent reads.
- */
 export function assertHandoffContract(value: unknown): HandoffContract {
   const root = record(value, 'handoff')
   const conclusion = nonEmptyString(root['conclusion'], 'handoff.conclusion', HANDOFF_LIMITS.conclusionChars, HANDOFF_ERRORS.MISSING_CONCLUSION)
@@ -371,7 +274,6 @@ export function assertHandoffContract(value: unknown): HandoffContract {
   return { conclusion, evidence, openQuestions, nextSteps }
 }
 
-/** True when the value already satisfies the contract's shape; never throws. */
 export function isHandoffContract(value: unknown): value is HandoffContract {
   try {
     assertHandoffContract(value)
@@ -381,7 +283,6 @@ export function isHandoffContract(value: unknown): value is HandoffContract {
   }
 }
 
-/** The pointers that failed the structural check, in order. Empty when every pointer holds up. */
 export function handoffUnverifiedPointers(contract: HandoffContract): HandoffEvidencePointer[] {
   return contract.evidence.filter(pointer => pointer.unverified !== undefined)
 }

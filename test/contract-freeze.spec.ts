@@ -36,32 +36,6 @@ import {
   parseReportRound,
 } from '../src/carryover.js'
 
-/**
- * 契约冻结钉子（wave-contract-2026-11-27）：只断言冻结面现状，不引入新行为。
- *
- * 冻结了什么（读端键 + 快照现状）：
- * - progress-tab 读端键：PROGRESS_EVENT_TYPES 13 项（顺序固定）、3 个事件常量、
- *   DETAIL_FIELDS 7 项（顺序固定）、VIEW_TARGET/NODE_KIND。
- * - client 镜像白名单：src/client/index.js 内同名 PROGRESS_EVENT_TYPES 13 项、
- *   DETAIL_FIELDS、VIEW/NODE 常量，与 typed 侧逐条一致。
- * - records 的 plugin 键：TERMINAL/ROUTING/DISPOSE 三个 plugin:dsh-workflow/* 常量
- *   存在且互不相同；progress 六事件常量与 progress-tab 侧一致。
- * - delivery/carryover 现状快照：只断言当前真实行为（默认值、签名存在、
- *   固定 markers/limits），不改运行时逻辑。
- * - soak 读数 JSON 顶层字段：文件存在才断言（缺失则跳过记 NOT_RUN）。
- *
- * 三处不一致只登记不修行为（本文件断言现状，供 T2/T3/T4 引用 stub）：
- * - I1：src/progress-tab.ts 顶部注释写"四个 session 事件"（旧数），实际
- *   PROGRESS_EVENT_TYPES 为 10 项；注释未同步，不改逻辑。
- * - I2：src/records.ts 注释写"same four types"（旧数），实际 recorder 六事件
- *   常量（run/agent-start/agent-end/run-end + summary-final/rejected）；不改逻辑。
- * - I3：src/client/index.js 注释"eight progress and Guardian"（旧数），实际
- *   白名单 10 项；不改逻辑。
- *
- * T2/T3/T4 引用方式：import { PROGRESS_EVENT_TYPES } from '../src/progress-tab.js'
- * 的 stub 直接复用本文件的 toEqual 冻结值；client 侧读 DSH_WORKFLOW_PROGRESS
- * 导出；delivery/carryover 侧直接调用本文件快照的同名函数。
- */
 
 const FROZEN_EVENTS = [
   'plugin:dsh-workflow/progress/run-start',
@@ -73,13 +47,8 @@ const FROZEN_EVENTS = [
   'plugin:dsh-workflow/progress/guardian-start',
   'plugin:dsh-workflow/progress/guardian-finding',
   'plugin:dsh-workflow/progress/guardian-end',
-  // The pictures one member row produced (a foreign child's own result): one more routed
-  // fact, added on purpose with the foreign-child bridge (see src/external.ts).
   'plugin:dsh-workflow/progress/agent-image',
-  // The first task-title line for a foreign child: optional metadata for an existing row.
   'plugin:dsh-workflow/progress/agent-title',
-  // The house-rule bypass mark: one more routed fact, added with the switch's rule block
-  // (see src/house-rules.ts / src/external.ts).
   'plugin:dsh-workflow/progress/violation',
   'plugin:dsh-workflow/progress/run-end',
 ] as const
@@ -94,7 +63,6 @@ const FROZEN_DETAIL_FIELDS = [
   'nextAction',
 ] as const
 
-/** 读出 client bundle 的 DSH_WORKFLOW_PROGRESS 导出（served verbatim，不能 import）。 */
 function clientProgress(): Record<string, unknown> {
   const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
   let registration: { id: string, factory: (require: (id: string) => unknown) => Record<string, unknown> } | undefined

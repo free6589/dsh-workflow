@@ -8,13 +8,14 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
+import { provideSessionProjections, provideTestSubagents, toolRootRegistry } from './helpers.js'
 
 const roots: string[] = []
 const contexts: Context[] = []
 
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) {
-    try { await ctx.fiber.dispose() } catch { /* already disposed */ }
+    try { await ctx.fiber.dispose() } catch {  }
   }
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -49,29 +50,28 @@ describe('real DSH Loader composition', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideSessionProjections(ctx)
+    provideTestSubagents(ctx)
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(yaml).href } })
     await ctx.loader.await()
+    ctx.tools.setRoot(toolRootRegistry() as never)
 
     expect(ctx.get('systemPrompt')).toBeInstanceOf(SystemPrompt)
     expect(ctx.get('tools')).toBeInstanceOf(ToolRuntime)
-    expect(ctx.tools.schemas().map(tool => tool.name)).toContain('dsh_workflow')
+    expect(ctx.tools.getAll().map(tool => tool.name)).toContain('dsh_workflow')
 
     expect((await ctx.systemPrompt.assemble()).sections.some(section => section.name === 'tool:dsh-workflow')).toBe(true)
     const entry = [...ctx.loader.entries()].find(item => item.options.id === 'dsh-workflow')
     expect(entry?.fiber).toBeDefined()
     await entry!.fiber!.dispose()
     await ctx.loader.await()
-    expect(ctx.tools.schemas().map(tool => tool.name)).not.toContain('dsh_workflow')
+    expect(ctx.tools.getAll().map(tool => tool.name)).not.toContain('dsh_workflow')
     expect((await ctx.systemPrompt.assemble()).sections.some(section => section.name === 'tool:dsh-workflow')).toBe(false)
   })
 
   it('mounts the loop tool only while a Schedule service is composed, and withdraws it with that service', async () => {
-    // The loop service is optional by design: a headless profile without Schedule must
-    // load the plugin unchanged. This is the real Loader proving both halves — the tool
-    // appears when Schedule is composed, and disappears when that fiber is disposed,
-    // because the tool is registered inside the inject child's effect.
     const root = mkdtempSync(join(tmpdir(), 'dsh-workflow-loop-loader-'))
     roots.push(root)
     const fakeEngine = join(root, 'fake-engine.mjs')
@@ -111,12 +111,15 @@ describe('real DSH Loader composition', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideSessionProjections(ctx)
+    provideTestSubagents(ctx)
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(yaml).href } })
     await ctx.loader.await()
+    ctx.tools.setRoot(toolRootRegistry() as never)
 
-    const names = () => ctx.tools.schemas().map(tool => tool.name)
+    const names = () => ctx.tools.getAll().map(tool => tool.name)
     expect(names()).toContain('dsh_workflow')
     expect(names()).toContain('dsh_loop')
 
@@ -124,7 +127,6 @@ describe('real DSH Loader composition', () => {
     await scheduleEntry!.fiber!.dispose()
     await ctx.loader.await()
     expect(names()).not.toContain('dsh_loop')
-    // The rest of the plugin keeps working without Schedule.
     expect(names()).toContain('dsh_workflow')
   })
 
@@ -155,12 +157,15 @@ describe('real DSH Loader composition', () => {
 
     const ctx = new Context()
     contexts.push(ctx)
+    provideSessionProjections(ctx)
+    provideTestSubagents(ctx)
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(yaml).href } })
     await ctx.loader.await()
+    ctx.tools.setRoot(toolRootRegistry() as never)
 
-    expect(ctx.tools.schemas().map(tool => tool.name)).not.toContain('dsh_workflow')
+    expect(ctx.tools.getAll().map(tool => tool.name)).not.toContain('dsh_workflow')
     expect((await ctx.systemPrompt.assemble()).sections.some(section => section.name === 'tool:dsh-workflow')).toBe(false)
   })
 })

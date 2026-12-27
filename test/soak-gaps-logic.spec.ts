@@ -1,12 +1,3 @@
-/**
- * Soak 缺口的逻辑守卫：跳过上报 + 卡住三态 + blocked 无结局行 + 四胶囊（v1：先红）。
- *
- * 只补证据与守卫，不改产品行为：不碰 `src/`、`lib/`，用例直接构造数据断言，
- * 不去真机造状态（blocked 态真机造不出：引擎收尾先补 cancelled 再写 run-end）。
- * 其中「出错」一条先按「它是第六颗胶囊」的假设写，跑红后再按源码真相修正：
- * error 收尾不是第六态——stopReason 非 completed/cancelled 即 failed，chip 只有
- * 五键，error 收尾的胶囊读作「未通过」。红日志见本文件末尾注释。
- */
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,7 +8,6 @@ import { resolveConfig } from '../src/config.js'
 import { runBlockSupervisor } from '../src/supervisor/index.js'
 import { SKIPPED_JUDGE_NOTE } from '../src/supervisor/verdict.js'
 
-/* ------------------------------------------------ 跳过上报：台账直读 ---- */
 
 let ledgerDir = ''
 
@@ -26,7 +16,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch { /* 已收走 */ }
+  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch {  }
 })
 
 const CRITERIA = ['账本里有一行', '结论写出来了'] as const
@@ -109,7 +99,6 @@ describe('跳过上报：verify.blockSupervisor=false 记第三种结局', () =>
   })
 })
 
-/* ------------------------------------------------ 卡住三态：构造直断 ---- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
@@ -156,8 +145,6 @@ interface Bundle {
 }
 
 type Cells = { index: number, cells: unknown[] }
-// Never assigned: the fake useState below reads it only to decide which branch a
-// real render would take, and every case here renders the unassigned branch.
 const rendering: Cells | undefined = undefined
 
 function loadBundle(): Bundle {
@@ -275,7 +262,6 @@ function runOf(name: string, members: ProgressMember[], extra: Record<string, un
   return { runId: `r-${name}`, name: `任务团队 · ${name}`, anchorSeq: 1, members, details: [], ...extra }
 }
 
-/** 未通过：一次没过，正在重试同一任务。 */
 function failedRun(): ProgressRun {
   return runOf('没过', [
     member(1, '规划助手', '规划', 'completed', 0),
@@ -284,7 +270,6 @@ function failedRun(): ProgressRun {
   ], { stopReason: 'error' })
 }
 
-/** 没有回报：运行收尾时还有一行没结局（用例直接构造，真机造不出）。 */
 function blockedRun(): ProgressRun {
   return runOf('没有回报', [
     member(1, '规划助手', '规划', 'completed', 0),
@@ -294,7 +279,6 @@ function blockedRun(): ProgressRun {
 
 const REJECTED_REASON = 'the answer omits incomplete task b'
 
-/** 全被退回：守门把稿子全退回，运行本身走完了。 */
 function rejectedRun(): ProgressRun {
   return runOf('全被退回', [
     member(1, '规划助手', '规划', 'completed', 0),
@@ -303,12 +287,10 @@ function rejectedRun(): ProgressRun {
   ], { stopReason: 'completed', summaryRejected: { drafts: 2, stage: 'verify', reason: REJECTED_REASON } })
 }
 
-/** 等你点头：宣布了运行，还没声明任何调用。 */
 function waitingRun(): ProgressRun {
   return runOf('等你点头', [])
 }
 
-/** 已取消：读者叫停，有失败行也不算卡住。 */
 function cancelledRun(): ProgressRun {
   return runOf('取消', [
     member(1, '规划助手', '规划', 'completed', 0),
@@ -316,7 +298,6 @@ function cancelledRun(): ProgressRun {
   ], { stopReason: 'cancelled' })
 }
 
-/** 出错收尾：引擎报 error，但没有失败行（error 收尾的读法，不是第六态）。 */
 function errorRun(): ProgressRun {
   return runOf('出错', [
     member(1, '规划助手', '规划', 'completed', 0),
@@ -390,14 +371,6 @@ describe('四胶囊：等你点头 / 已取消 / 出错 / 未通过', () => {
   })
 
   it('出错：引擎 error 收尾没有失败行可指，胶囊读作未通过而非另起一态', () => {
-    // 出错不是第六颗胶囊：「出错」指 error 收尾这一页。源码真相
-    //（derivePanelGraph）：stopReason 非 completed/cancelled 即 failed；
-    // chip 只有五键（progress.chip.* 无 error），error 收尾读作未通过。
-    //
-    // 红日志（2026-11-27 跑红原文，v1 假设版）：
-    //   FAIL 四胶囊：等你点头 / 已取消 / 出错 / 未通过 > 出错：引擎 error 收尾自成一态，胶囊另起出错
-    //   AssertionError: expected 'failed' to be 'error' // Object.is equality
-    //   Expected: "error" / Received: "failed"
     const graph = progress.derivePanelGraph(errorRun(), zh)
     expect(graph.state).toBe('failed')
     const page = pageOf(errorRun())

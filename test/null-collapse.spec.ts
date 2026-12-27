@@ -17,33 +17,13 @@ import { createEngineHarness, type ChildAnswer, type ChildCall } from './engine-
 import { execution, task, verification } from './fixtures.js'
 import { roleOf, taskFromPrompt } from './helpers.js'
 
-/**
- * T1 — the null-semantics collapse.
- *
- * The published PTC engine folds "the child run died" and "the child answered
- * but never submitted a structured result" into the same `null`:
- * `WorkflowExecution.agent()` returns null for every `stopReason !== 'completed'`
- * and for a completed child whose `structured` capture is missing, and its host
- * `childResult()` forwards only `{output, stopReason, structured}` — the child's
- * own failure detail never reaches the script. The generated script therefore has
- * one shape to report both cases, and today it reports both as `format-error`.
- *
- * Measured cost (agent-99, 3691 child calls over 21 runs): 530 transport, auth
- * and timeout deaths were written down as format errors against 25 real ones.
- *
- * These cases drive the real engine over the harness's fake subagent provider, so
- * the collapse is the engine's own, not a mock of it. Each case seeds one child
- * terminal state and asks what the report says about it.
- */
 
-/** First line of a child prompt, minus the ` · task title` suffix. */
 function headOf(prompt: string): string {
   const cut = prompt.indexOf('\n')
   const line = (cut === -1 ? prompt : prompt.slice(0, cut)).trim()
   return line.split('·')[0]!.trim()
 }
 
-/** The role a child call belongs to, read the way the panel reads it. */
 function roleOfCall(call: ChildCall): RoleName | undefined {
   return roleOf(headOf(call.prompt))
 }
@@ -53,25 +33,10 @@ type Seed =
   | 'timeout'
   | 'forbidden'
   | 'cancelled'
-  /**
-   * The in-process death: the engine's result carries `stopReason: 'error'` and no
-   * diagnostic at all, and the provider's words live only in the child's own
-   * session log. This is the shape the published runtime produces for a spawn
-   * child, and the one the earlier repair could only call `unknown`.
-   */
   | 'session-refusal'
-  /** The same death, but the log ended mid-turn: only the attempt carries it. */
   | 'session-attempt-only'
-  /** A death with nothing recorded anywhere: the honest "cause unknown" case. */
   | 'dead-unknown'
 
-/**
- * One child terminal state, in the engine's own vocabulary.
- *
- * `prose-only` is a child that finished normally and only talked: `completed`
- * with no `structured` capture. The other three are the deaths that were being
- * written down as format errors.
- */
 function seedAnswer(seed: Seed) {
   const answer: Record<Seed, ChildAnswer> = {
     'prose-only': {
@@ -96,7 +61,6 @@ function seedAnswer(seed: Seed) {
     'session-refusal': {
       output: [{ type: 'text', text: '' }],
       stopReason: 'error',
-      // No `diagnostic`: that is the whole point of this case.
       sessionFailure: {
         message: '401: {"message":"virtual key is required. Provide a virtual key via the x-bf-vk header."}',
         code: 'AUTH',
@@ -120,7 +84,6 @@ function seedAnswer(seed: Seed) {
   return answer[seed]
 }
 
-/** Host config for these cases: one worker route, so one call path per attempt. */
 function config(): ReturnType<typeof resolveConfig> {
   return resolveConfig({ maxConcurrency: 1, maxTasks: 4, roles: { worker: [{ model: 'w1' }] } })
 }
@@ -128,19 +91,10 @@ function config(): ReturnType<typeof resolveConfig> {
 interface SeedRun {
   report: ReturnType<typeof assertWorkflowReport>
   calls: ChildCall[]
-  /** Rows the host repaired, as `src/run.ts` counts them. */
   rewritten: number
-  /** The child settlements the engine seam recorded during this run. */
   outcomes: number
 }
 
-/**
- * Run one task through the real engine with a seeded worker child, and report
- * what the assembled report says about the failed attempt.
- *
- * A caller task keeps the plan out of the run (`plan.source = 'caller'`), so the
- * only children are the worker and — after a passing execution — its verifier.
- */
 async function runSeed(seed: Seed): Promise<SeedRun> {
   const cfg = config()
   const objective = 'Ship the verified result'
@@ -155,8 +109,6 @@ async function runSeed(seed: Seed): Promise<SeedRun> {
   const harness = createEngineHarness(answer)
   try {
     const request = buildWorkflowRequest(objective, tasks, cfg)
-    // The plugin's own seam: the twin engine over the harness's real engine class,
-    // so the child terminal states recorded here are the engine's real ones.
     const outcomes = childOutcomeLog(harness.ctx as never)
     const engine = teamWorkflowEngine(harness.ctx as never, { warn() {} })
     const mark = outcomes.mark()
@@ -179,7 +131,6 @@ async function runSeed(seed: Seed): Promise<SeedRun> {
   }
 }
 
-/** Worker prompts that are the same-attempt resubmit, not a fresh retry. */
 function resubmits(calls: ChildCall[]): ChildCall[] {
   return calls.filter(call => roleOfCall(call) === 'worker' && call.prompt.includes('Do NOT redo work'))
 }
@@ -187,23 +138,11 @@ function resubmits(calls: ChildCall[]): ChildCall[] {
 describe('the engine seam records what each child settled as', () => {
   it('captures the stop reason and the diagnostic of a cancelled child', () => {
     return runSeed('cancelled').then(({ outcomes, rewritten }) => {
-      // The ledger is the evidence the repair rests on: without a recorded death
-      // the report could only be rewritten by guessing. A cancellation is the death
-      // the host still leaves as a null — a refused key now travels across the seam
-      // as its own class — so this is the case that still proves the rewrite path.
       expect(outcomes).toBeGreaterThan(0)
       expect(rewritten).toBeGreaterThan(0)
     })
   })
 
-  /**
-   * The spec-shape case. The published engine builds the activation spec flat
-   * (`prompt`, `agentOptions` at the top level). Reading only a nested
-   * `request.prompt` made the title empty and the route `inherit` on every real
-   * run, which left the ledger with no role to group by — the repair then never
-   * fired in production even though these unit cases were green. So the harness
-   * now sends the flat shape and this case pins what the seam reads out of it.
-   */
   it('reads the role, the attempt and the route out of the flat spec', async () => {
     const cfg = config()
     const harness = createEngineHarness(call => roleOfCall(call) === 'worker'
@@ -234,15 +173,6 @@ describe('the engine seam records what each child settled as', () => {
     }
   })
 
-  /**
-   * Both spec shapes are real, and the seam must read both.
-   *
-   * The published engine builds the activation spec flat; the older host mirror
-   * nested the same two fields under `request`. The seam read only the nested one
-   * for a whole release, so every production child came back with an empty title
-   * and an `inherit` route while the unit cases (whose fake sent the nested shape)
-   * were green. These two cases are the same assertions against each shape.
-   */
   it('reads the title and the route out of the flat spec', () => {
     const facts = activationFacts({
       label: 'engine label',
@@ -253,21 +183,9 @@ describe('the engine seam records what each child settled as', () => {
     expect(facts.route).toBe('bifrost/w1')
   })
 
-  it('reads the title and the route out of the nested spec', () => {
-    const facts = activationFacts({
-      label: 'engine label',
-      request: {
-        prompt: [{ type: 'text', text: '检查 · Task a\nbody of the prompt' }],
-        agentOptions: { provider: 'bifrost', model: 'w1' },
-      },
-    })
-    expect(facts.title).toBe('检查 · Task a')
-    expect(facts.route).toBe('bifrost/w1')
-  })
-
   it('falls back to the route label the engine uses when nothing was asked for', () => {
     expect(activationFacts({ label: 'x', prompt: [{ type: 'text', text: '执行 · a' }] }).route).toBe('inherit')
-    expect(activationFacts({ label: 'x', request: { prompt: [] } }).route).toBe('inherit')
+    expect(activationFacts({ label: 'x', prompt: [] }).route).toBe('inherit')
   })
 
   it('captures nothing to repair when every child finishes cleanly', async () => {    const cfg = config()
@@ -296,8 +214,6 @@ describe('the engine seam records what each child settled as', () => {
       const report = assertWorkflowReport(result.value, objective, cfg)
       expect(report.status).toBe('completed')
       expect(reclassifyNullCollapses(report, outcomes.since(mark))).toBe(0)
-      // Nothing to rewrite, and nothing rewritten: a healthy run's report is the
-      // script's own, byte for byte.
       expect(report.routes.filter(entry => entry.failureClass !== undefined)).toEqual([])
     } finally {
       await harness.dispose()
@@ -311,18 +227,12 @@ describe('a child that died is not reported as a format error', () => {
     const attempt = report.tasks[0]?.attempts[0]
     expect(attempt?.failure?.class).toBe('format-error')
     expect(attempt?.failure?.reason).toContain('no valid structured result')
-    // The genuine format gap is the one case the repair must leave alone.
     expect(rewritten).toBe(0)
-    // The prose-only child is the case the resubmit exists for: it already holds
-    // the work, it only failed to submit it.
     expect(resubmits(calls).length).toBeGreaterThan(0)
   })
 
   it('reports a timed-out child as a timeout, not a format error', async () => {
     const { report, rewritten } = await runSeed('timeout')
-    // Nothing left to repair here: a transport death is refused at the seam with
-    // its class, so the script wrote the cause itself (D-120 修法二). The repair
-    // keeps the classes the host must not turn into a routing decision.
     expect(rewritten).toBe(0)
     const attempt = report.tasks[0]?.attempts[0]
     expect(attempt?.failure?.class).toBe('timeout')
@@ -333,44 +243,24 @@ describe('a child that died is not reported as a format error', () => {
 
   it('reports a 403 child as model-unavailable, not a re-sendable format error', async () => {
     const { report, calls, rewritten } = await runSeed('forbidden')
-    // The seam refused this activation's result with the class the child's own
-    // session named, so the script wrote the row itself: the host repair has
-    // nothing left to rewrite.
     expect(rewritten).toBe(0)
     const attempt = report.tasks[0]?.attempts[0]
     expect(attempt?.failure?.class).toBe('model-unavailable')
     expect(attempt?.failure?.category).toBe('infrastructure')
     expect(attempt?.failure?.reason).not.toContain('no valid structured result')
-    // The route trail is the record a maintainer reads: no route may claim a
-    // format error for a child the provider refused to serve.
     expect(report.routes.filter(entry => entry.failureClass === 'format-error')).toEqual([])
     expect(report.routes.some(entry => entry.failureClass === 'model-unavailable')).toBe(true)
-    // A refused key is not a missing form: there is nothing to hand back, so the
-    // attempt ends here instead of paying a second identical refusal.
     expect(resubmits(calls)).toHaveLength(0)
   })
 
-  /**
-   * The in-process death. The engine's result carries `stopReason: 'error'` and no
-   * diagnostic (`@deepseek-ai/dsh-subagent` `captureLocalResult`), so the only
-   * place the provider's words exist is the child's own session log — the
-   * `turn/end` the child committed, whose reason is the provider's `LlmFailure`
-   * verbatim. Measured on this machine (round 077): four real 401 child deaths
-   * reached the report as `the child run ended \`error\``.
-   */
   it('names the provider failure the child session recorded, with no diagnostic on the result', async () => {
     const { report, rewritten } = await runSeed('session-refusal')
-    // The code and the provider's words the session recorded now travel across the
-    // seam, so the report is written by the script, in its own class — the host
-    // repair has nothing to rewrite.
     expect(rewritten).toBe(0)
     const failure = report.tasks[0]?.attempts[0]?.failure
     expect(failure?.class).toBe('model-unavailable')
     expect(failure?.category).toBe('infrastructure')
     expect(failure?.reason).toContain('virtual key is required')
     expect(failure?.reason).not.toContain('no valid structured result')
-    // The route trail is the record a maintainer reads: no row may still claim a
-    // format error for a child the gateway refused.
     expect(report.routes.filter(entry => entry.failureClass === 'format-error')).toEqual([])
   })
 
@@ -381,11 +271,6 @@ describe('a child that died is not reported as a format error', () => {
     expect(failure?.reason).toContain('virtual key is required')
   })
 
-  /**
-   * A death with nothing recorded is still not a format error, and it does not
-   * pretend to know more than it does: the report says the child ended abnormally
-   * and that the cause was not recorded.
-   */
   it('says the cause is unknown instead of inventing a missing form', async () => {
     const { report, rewritten } = await runSeed('dead-unknown')
     expect(rewritten).toBeGreaterThan(0)
@@ -412,13 +297,6 @@ describe('the seeded death reaches the report with its own words', () => {
   })
 })
 
-/**
- * The host classifier is a mirror of the generated script's own table: the script
- * cannot be imported (it is source text evaluated in the engine's realm), so the
- * function is lifted out of `WORKFLOW_SCRIPT` and the two are compared verdict by
- * verdict. A class that changes on one side only would make the reason a child
- * prints and the class the host writes disagree about the same event.
- */
 function guestClassifier(): (value: unknown) => string {
   const start = WORKFLOW_SCRIPT.indexOf('function classifyFailureText(')
   expect(start).toBeGreaterThan(-1)
@@ -528,26 +406,12 @@ describe('reclassifyNullCollapses', () => {
     expect(report.tasks[0]!.attempts[0]!.failure).toMatchObject({ class: 'timeout', category: 'infrastructure' })
     expect(report.tasks[0]!.attempts[0]!.failure!.reason).toContain('the child run timed out')
     expect(report.routes[0]!.failureClass).toBe('timeout')
-    // The prose a reader sees is the same sentence that was just repaired: a stale
-    // "worker failed on every route: [format-error]" would read as the old claim.
     expect(report.incomplete[0]!.reason).toContain('[timeout]')
     expect(report.incomplete[0]!.reason).not.toContain('no valid structured result')
     expect(report.errors[0]!.message).toContain('[timeout]')
     expect(report.tasks[0]!.error).toContain('[timeout]')
   })
 
-  /**
-   * The delivered answer carries its own copy of the rows.
-   *
-   * The generated script copies the *pre-repair* reason into its report-notes
-   * block and the delivery prints that block to the user, so repairing only the
-   * structured rows left the visible sentence claiming the old cause. Measured on
-   * the release soak (round 077): every structured row had been repaired while the
-   * delivered line still said "no valid structured result". The bullet is rebuilt
-   * by task id, because the sentence a reader sees has drifted from the row it came
-   * from (the delivery strips `route: [format-error]`, a model draft may paraphrase
-   * it), so a sentence-level match is the wrong key.
-   */
   it("rebuilds the answer's report-notes bullet by task id when its wording drifted", () => {
     const report = reportFixture()
     report.synthesis = {
@@ -566,7 +430,6 @@ describe('reclassifyNullCollapses', () => {
     expect(summary).not.toContain('invalid result')
     expect(summary).toContain('- 任务 a：')
     expect(summary).toContain('the child run timed out')
-    // Everything around the bullet is left exactly as the answer wrote it.
     expect(summary.startsWith('答案：这次没做成。')).toBe(true)
     expect(summary.endsWith('下一步：把没做成的部分单独再发一次。')).toBe(true)
   })
@@ -676,8 +539,6 @@ describe("the memory archive names the cause, not just the empty transcript", ()
     const { createMemoryArchiver } = await import('../src/memory/recorder.js')
     const { readArchive } = await import('../src/memory/archive.js')
     const dir = await mkdtemp(join(tmpdir(), 'workflow-null-collapse-'))
-    // A context with no reachable session store: the child left no text, which is
-    // exactly the case whose summary used to blame the transcript.
     const ctx = { sessions: undefined, get: () => undefined }
     const archiver = createMemoryArchiver({
       ctx: ctx as never,
@@ -703,7 +564,6 @@ describe("the memory archive names the cause, not just the empty transcript", ()
   })
 })
 
-/** Remove a scratch directory without letting a failure mask the assertion above. */
 async function rmDir(dir: string): Promise<void> {
   const { rm } = await import('node:fs/promises')
   await rm(dir, { recursive: true, force: true })

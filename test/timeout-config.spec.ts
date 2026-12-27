@@ -9,25 +9,9 @@ import type { ResolvedConfig } from '../src/types.js'
 import { apply } from '../src/index.js'
 import { assertWorkflowReport, renderReport } from '../src/report.js'
 import { buildWorkflowRequest, maxTotalAgentsFor, routeBudgetFor } from '../src/script.js'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { callerTask, task } from './fixtures.js'
 
-/**
- * v0.11.0: the run deadline is the ninth config key (`timeoutMs`).
- *
- * Committed contract (85541ad, updated for the 0-default change): default
- * 0 = unlimited (no timer is armed, never the opt-in it used to be); any non-negative integer up
- * to MAX_SAFE_INTEGER is accepted; negatives, fractions, NaN and non-numbers
- * fail the load with a reason naming `timeoutMs`; values above
- * MAX_TIMER_DELAY_MS are split into legal host timer slices and still enforce
- * the configured run deadline. `defineTool({timeoutMs})` omits the field when
- * 0 or above the host timer ceiling (DSH requires a positive finite number),
- * while the plugin runtime enforces the stored run deadline itself.
- *
- * Harness: the hanging-engine FakeEngine from test/plugin-lifecycle.spec.ts
- * (a started run that never settles unless cancelled), driven with fake
- * timers so the suite never waits out a real deadline.
- */
 
 class HangingRun {
   readonly id = 'run-timeout'
@@ -53,8 +37,6 @@ class HangingEngine {
     const run = new HangingRun(request)
     this.startCalls.push(request)
     this.runs.push(run)
-    // The timer aborts the signal; the engine honours it the way the real one
-    // does (belt-and-braces listener in run.ts also cancels on abort).
     request.signal?.addEventListener('abort', () => { run.cancel('signal aborted') }, { once: true })
     return run
   }
@@ -88,8 +70,6 @@ class FakeContext {
   readonly logger = () => ({ warn: () => {} })
   readonly workflowEngine = this.engine
 
-  // Real cordis Context always exposes `on`; these tool-path tests run on a
-  // runtime with the hook, so stub it (the hookless runtime is pinned in config.spec.ts).
   readonly on = (): (() => void) => () => {}
 
   effect(installer: () => () => Promise<void> | void): () => Promise<void> | void {
@@ -118,7 +98,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** The subset of a background run view these tests read. */
 interface RunView {
   runId: string
   status: string
@@ -132,7 +111,6 @@ interface RunView {
 const readRun = async (ctx: FakeContext, runId: string): Promise<RunView> =>
   await ctx.status!.execute({ run_id: runId }, exec()) as unknown as RunView
 
-/** Read a background run, polling until it leaves `running`. */
 async function settledRun(ctx: FakeContext, runId: string): Promise<RunView> {
   let view = await readRun(ctx, runId)
   await vi.waitFor(async () => {
@@ -234,9 +212,6 @@ describe('timeoutMs deadline behaviour (fake timers, hanging engine)', () => {
     const started = await ctx.tool!.execute({ objective: 'hangs with no deadline' }, exec()) as { runId: string }
     await vi.waitFor(() => expect(ctx.engine.startCalls).toHaveLength(1))
     await vi.advanceTimersByTimeAsync(24 * 3_600_000)
-    // No deadline timer is armed at 0 (the checkpoint recorder's own periodic
-    // timer may exist, so count is not asserted — the live status below is the
-    // proof: with a timer armed the run would have settled as Timeout).
     expect((await readRun(ctx, started.runId)).status).toBe('running')
     expect(ctx.engine.runs[0]!.cancel).not.toHaveBeenCalled()
     await ctx.dispose()
@@ -245,7 +220,6 @@ describe('timeoutMs deadline behaviour (fake timers, hanging engine)', () => {
 
   it('does not turn a caller abort into a cancelled run: background work outlives the turn', async () => {
     const ctx = new FakeContext()
-    // Real timers: the run has no deadline, and the turn signal is not a source.
     apply(ctx as never, { timeoutMs: 0 })
     const controller = new AbortController()
     const started = await ctx.tool!.execute({ objective: 'cancel an unlimited run', tasks: [callerTask('a')] }, exec(controller.signal)) as { runId: string }
@@ -253,7 +227,6 @@ describe('timeoutMs deadline behaviour (fake timers, hanging engine)', () => {
     controller.abort()
     expect(ctx.engine.runs[0]!.cancel).not.toHaveBeenCalled()
     expect((await readRun(ctx, started.runId)).status).toBe('running')
-    // The plugin lifetime remains the only owner that can stop it.
     await ctx.dispose()
     expect(ctx.engine.runs[0]!.cancel).toHaveBeenCalled()
   })
@@ -274,9 +247,6 @@ describe('timeoutMs tool registration (defineTool field)', () => {
   })
 
   it('carries no host tool deadline even when a run deadline is configured', () => {
-    // The tool returns before the run can reach its deadline, and declaring a host
-    // deadline would assert that the tool forwards `exec.signal` — which background
-    // mode deliberately does not do. The run deadline stays the run's own bound.
     const ctx = new FakeContext()
     apply(ctx as never, { timeoutMs: 120_000 })
     expect((ctx.tool as { timeoutMs?: number }).timeoutMs).toBeUndefined()
@@ -366,8 +336,6 @@ describe('timeoutMs report parity (args, limits, Deadline line)', () => {
   it('omits limits and the Deadline line when unlimited (0)', () => {
     const config = resolveConfig({ maxConcurrency: 1, timeoutMs: 0 })
     const request = buildWorkflowRequest(OBJECTIVE, [task('a')], config)
-    // The request still carries the configured 0 (the guest treats it as no
-    // bound); the report drops it because there is no deadline to name.
     expect((request.args as { timeoutMs: number }).timeoutMs).toBe(0)
 
     const validated = assertWorkflowReport(canonicalReport(config, undefined), OBJECTIVE, config)

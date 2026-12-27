@@ -1,23 +1,9 @@
-/**
- * Plugin lifecycle: unload observability, the interruption notice, per-session
- * run slots, and the deadline default (t45, from t41's diagnosis).
- *
- * What went wrong in t41, precisely: two runs in two different workspaces were
- * cancelled 573 ms apart, their reports read "was cancelled before it produced a
- * report", and nothing anywhere recorded who unloaded the plugin or how many runs
- * died. Separately, the active-run cap was process-wide, so two long runs in one
- * session refused three other sessions ("already has 2 active run(s)"), and the
- * 30-minute deadline killed two four-task runs at exactly 30m00s/30m01s.
- *
- * These tests pin the four fixes. They run `runWorkflow` and `disposeActiveState`
- * against a fake engine that only starts runs (and hangs them), because the
- * behaviour under test is the plugin's own — the engine contract is covered by
- * test/engine-contract.spec.ts and test/progress.spec.ts.
- */
 import { describe, expect, it, vi } from 'vitest'
-import { Session, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { FIXED_MAX_ACTIVE_RUNS, FIXED_MAX_ACTIVE_RUNS_TOTAL, FIXED_MAX_RETRIES, FIXED_SHOW_PROGRESS, resolveConfig } from '../src/config.js'
 import { DISPOSE_RECORD, TERMINAL_RECORD, callSiteFrames, classifyDisposeTrigger } from '../src/records.js'
 import {
@@ -29,7 +15,6 @@ import {
 } from '../src/run.js'
 import type { ActiveState, RunOutcome, WorkflowLogger } from '../src/run.js'
 
-/* ------------------------------------------------------------------ harness -- */
 
 class Recorder {
   readonly warnings: string[] = []
@@ -62,7 +47,6 @@ class HangingRun {
 class HangingEngine {
   readonly runs: HangingRun[] = []
   readonly startCalls: WorkflowStartRequest[] = []
-  /** When set, `start` waits for it — a run that is admitted but not yet running. */
   gate: Promise<void> | undefined
 
   async start(request: WorkflowStartRequest): Promise<HangingRun> {
@@ -74,7 +58,6 @@ class HangingEngine {
   }
 }
 
-/** The slice of a cordis context these two entry points actually touch. */
 function context(engine: HangingEngine, recorder: Recorder): never {
   return {
     workflowEngine: engine,
@@ -87,14 +70,13 @@ function agentOf(session: Session): never {
 }
 
 function session(id: string): Session {
-  return Session.create(id as SessionId)
+  return createSession(id as SessionId)
 }
 
 function configOf(overrides: Record<string, unknown> = {}): ReturnType<typeof resolveConfig> {
   return resolveConfig(overrides as never)
 }
 
-/** Start one run and wait until the engine has handed back a run object. */
 async function start(
   state: ActiveState,
   engine: HangingEngine,
@@ -112,15 +94,10 @@ async function start(
     objective: 'ship the thing',
     failureMode: 'report',
   })
-  // Wait for the plugin to have *registered* this run: `engine.start` returning is
-  // one microtask too early, and a dispose in that window would cancel nothing.
   while (state.runs.size < target) await new Promise(resolve => { setImmediate(resolve) })
-  // A bare promise returned from an async function would be adopted (awaited), so
-  // the handle is boxed: the tests need the *unsettled* run, not its outcome yet.
   return { pending }
 }
 
-/** Events this plugin wrote into one real session. */
 function disposeRecords(session_: Session): { v: number, activeRuns: number, runs: { runId: string, sessionId?: string, elapsedMs: number }[], trigger: string, callSite: string[], notices: number }[] {
   return session_.ownEvents()
     .map(event => pluginRecordOf(event))
@@ -128,16 +105,6 @@ function disposeRecords(session_: Session): { v: number, activeRuns: number, run
     .map(record => record!.data as never)
 }
 
-/**
- * Every notice the plugin kept for a session whose runs it cut.
- *
- * A disposal runs after the turn ended, so no `step/start` is open and an
- * `assistant/message` cannot be attached to one (the token meter replays an
- * unpaired row as a hard error, which stalls compaction and `/compact` for the
- * rest of the session — see `openStepOf` in `src/records.ts`). The notice's own
- * sentence is kept in the plugin's terminal record instead, and these tests read
- * it from there.
- */
 function noticeTexts(session_: Session): string[] {
   return session_.ownEvents()
     .map(event => pluginRecordOf(event))
@@ -151,7 +118,6 @@ const MANAGEMENT_STACK = [
   '    at Context.#dispose (/node_modules/@deepseek-ai/cordis/lib/index.js:900:11)',
 ].join('\n')
 
-/* ------------------------------------------------- 1. dispose is observable -- */
 
 describe('unload is observable (P0-1)', () => {
   it('treats an observed shutdown signal as proof, whatever the stack says', () => {
@@ -164,7 +130,6 @@ describe('unload is observable (P0-1)', () => {
     expect(classifyDisposeTrigger('at process.exit (node:internal/process/per_thread:210:13)')).toBe('shutdown')
     expect(classifyDisposeTrigger('at FakeContext.dispose (/repo/test/plugin-lifecycle.spec.ts:99:5)')).toBe('test')
     expect(classifyDisposeTrigger('at somethingElse (file:///x.js:1:1)')).toBe('unknown')
-    // The measured management path goes through the loader, not the manager name.
     expect(classifyDisposeTrigger('at updatePlugin (/x/@deepseek-ai/cordis-plugin-loader/lib/index.js:120:9)')).toBe('management')
     expect(classifyDisposeTrigger('')).toBe('unknown')
   })
@@ -188,7 +153,6 @@ describe('unload is observable (P0-1)', () => {
 
     const record = await disposeActiveState(state, { logger: recorder.logger, callSite: MANAGEMENT_STACK })
 
-    // The record travels with the cancellation: both runs are named, oldest first.
     expect(record.activeRuns).toBe(2)
     expect(record.trigger).toBe('management')
     expect(record.runs.map(run => run.runId)).toEqual(['run-1', 'run-2'])
@@ -197,7 +161,6 @@ describe('unload is observable (P0-1)', () => {
     expect(record.signals).toEqual([])
     expect(record.uptimeMs).toBeGreaterThanOrEqual(0)
 
-    // Each session gets the record for *its* run, not the other session's.
     for (const [session_, runId] of [[first, 'run-1'], [second, 'run-2']] as const) {
       const records = disposeRecords(session_)
       expect(records).toHaveLength(1)
@@ -208,7 +171,6 @@ describe('unload is observable (P0-1)', () => {
       expect(records[0]!.notices).toBe(1)
     }
 
-    // And the diagnostics line carries the same facts, so a log-only reader sees them.
     expect(recorder.warnings.join('\n')).toContain('disposing with 2 active and 0 starting run(s)')
     expect(recorder.warnings.join('\n')).toContain('trigger=management')
 
@@ -242,7 +204,6 @@ describe('unload is observable (P0-1)', () => {
   })
 })
 
-/* --------------------------------------------- 2. the one-shot interruption -- */
 
 describe('the unload notice (P0-2, damage-based)', () => {
   it('tells the interrupted session exactly once, and says what was lost', async () => {
@@ -250,7 +211,6 @@ describe('the unload notice (P0-2, damage-based)', () => {
     const engine = new HangingEngine()
     const state = createActiveState()
     const only = session('sess-notice')
-    // Two runs in one session: the notice must still be one row, not one per run.
     const { pending: pendingA } = await start(state, engine, recorder, only)
     const { pending: pendingB } = await start(state, engine, recorder, only)
     await disposeActiveState(state, { logger: recorder.logger, callSite: MANAGEMENT_STACK })
@@ -262,7 +222,6 @@ describe('the unload notice (P0-2, damage-based)', () => {
     expect(texts[0]).toContain('2 workflow runs')
     expect(texts[0]).toContain('unloaded inside a running process')
     expect(texts[0]).toContain('the host does not disclose which')
-    // The user is told what the silence afterwards means, in the same breath.
     expect(texts[0]).toContain('answered')
     expect(texts[0]).toContain('mandatory workflow')
   })
@@ -295,7 +254,6 @@ describe('the unload notice (P0-2, damage-based)', () => {
     expect(record.notices).toBe(0)
     expect(noticeTexts(idle)).toEqual([])
     expect(disposeRecords(idle)).toEqual([])
-    // One diagnostics line, at info level: the log keeps the fact, the user is not nagged.
     expect(recorder.infos.join('\n')).toContain('disposed with no active run')
     expect(recorder.warnings).toEqual([])
   })
@@ -313,7 +271,6 @@ describe('the unload notice (P0-2, damage-based)', () => {
         return Reflect.get(target, property, receiver)
       },
     })
-    // T4: showProgress removed (fixed on) — progress is always subscribed.
     expect(FIXED_SHOW_PROGRESS).toBe(true)
     const pending = runWorkflow({
       ctx: context(engine, recorder),
@@ -339,7 +296,6 @@ describe('the unload notice (P0-2, damage-based)', () => {
   })
 })
 
-/* ------------------------------------------------ 3. per-session run slots -- */
 
 describe('the active-run cap is per session (P1-3)', () => {
   it('one session can no longer starve every other session', async () => {
@@ -349,12 +305,9 @@ describe('the active-run cap is per session (P1-3)', () => {
     const busy = session('sess-busy')
     const other = session('sess-other')
 
-    // T4: maxActiveRuns removed — the per-session cap is fixed.
     expect(FIXED_MAX_ACTIVE_RUNS).toBe(2)
     const { pending: pendingA } = await start(state, engine, recorder, busy)
     const { pending: pendingB } = await start(state, engine, recorder, busy)
-    // Before t45 this third run was refused *and* so was every other session's,
-    // because the cap counted the whole process. Now only this session is full.
     await expect(runWorkflow({
       ctx: context(engine, recorder),
       config: configOf(),
@@ -364,7 +317,6 @@ describe('the active-run cap is per session (P1-3)', () => {
       objective: 'third in the busy session',
       failureMode: 'report',
     })).rejects.toThrow(/maxActiveRuns is 2 per session/)
-    // And the refusal names the holders with their age, so the user can act.
     await expect(runWorkflow({
       ctx: context(engine, recorder),
       config: configOf(),
@@ -393,8 +345,6 @@ describe('the active-run cap is per session (P1-3)', () => {
 
     let release!: () => void
     engine.gate = new Promise(resolve => { release = resolve })
-    // T4: the per-session cap is fixed (FIXED_MAX_ACTIVE_RUNS). A starting
-    // (admitted-but-not-yet-running) run counts against its own session only.
     const pendingA = runWorkflow({
       ctx: context(engine, recorder),
       config: configOf(),
@@ -406,7 +356,6 @@ describe('the active-run cap is per session (P1-3)', () => {
     })
     while (engine.startCalls.length === 0) await new Promise(resolve => { setImmediate(resolve) })
     expect(activeCountOfSession(state, 'sess-starting')).toBe(1)
-    // A second run in the same session is still admitted (cap is 2) and counted.
     const pendingA2 = runWorkflow({
       ctx: context(engine, recorder),
       config: configOf(),
@@ -418,7 +367,6 @@ describe('the active-run cap is per session (P1-3)', () => {
     })
     while (activeCountOfSession(state, 'sess-starting') < 2) await new Promise(resolve => { setImmediate(resolve) })
     expect(activeCountOfSession(state, 'sess-starting')).toBe(2)
-    // A different session is unaffected by the first session's starting runs.
     expect(activeCountOfSession(state, 'sess-starting-other')).toBe(0)
     const pendingOther = runWorkflow({
       ctx: context(engine, recorder),
@@ -447,10 +395,8 @@ describe('the active-run cap is per session (P1-3)', () => {
     const first = session('sess-total-a')
     const second = session('sess-total-b')
     const third = session('sess-total-c')
-    // T4: both caps are fixed (per-session 2, process-wide 8).
     expect(FIXED_MAX_ACTIVE_RUNS).toBe(2)
     expect(FIXED_MAX_ACTIVE_RUNS_TOTAL).toBe(8)
-    // Fill the process-wide backstop: 4 sessions x 2 runs each = 8.
     const allSessions = [first, second, third, session('sess-total-d')]
     const pendings: Promise<RunOutcome>[] = []
     for (const sess of allSessions) {
@@ -492,11 +438,9 @@ describe('the active-run cap is per session (P1-3)', () => {
   })
 })
 
-/* ---------------------------------------------------- 4. the deadline default -- */
 
 describe('the deadline default (P1-4; configurable since 0.11.0)', () => {
   it('is unlimited (0): a run has no deadline unless the caller sets one', () => {
-    // The default is unlimited by operator decision; a caller may set a bound.
     expect(configOf().maxRetries).toBe(FIXED_MAX_RETRIES)
     expect(configOf().timeoutMs).toBe(0)
     expect(configOf({ timeoutMs: 86_400_000 }).timeoutMs).toBe(86_400_000)
@@ -504,10 +448,6 @@ describe('the deadline default (P1-4; configurable since 0.11.0)', () => {
   })
 
   it('reports the fixed deadline it actually used', async () => {
-    // The default deadline is 0 = unlimited and cannot be awaited,
-    // config, so this test pins the message shape against a short deadline by
-    // other means is NOT_RUN here — instead assert the fixed value and that a
-    // report names it.
     expect(FIXED_MAX_RETRIES).toBe(1)
   })
 })

@@ -1,25 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * soak-gaps retry guard: the failed try and the next try stay visible.
- *
- * Background: the old lane-matrix page drew one short dashed retry line between two
- * attempt dots of the same task (seen with eyes only in
- * `.rsi/evidence/stuck-hint-2026-11-26/failed-narrow-390.png`; no readings field
- * counted it, see `docs/knowledge/VALIDATION.md`). The current branch-tree panel
- * (`flowchart LR` + branch cards) draws no such dashed line at all: `src/client/index.js`
- * has no `-.->`, no `data-gw-progress-retry`, no retry-only `stroke-dasharray` rule,
- * only one stale comment mentioning it; `test/progress-panel.spec.ts` and
- * `test/progress-connector.spec.ts` pin `gw-progress-pnode-retry` as retired.
- *
- * v1 ran red: assuming the mermaid carried a `-.->` retry edge. v2 pins what the
- * product really draws: a retry is a second branch card of the same leg
- * (`attempt: 2`), the failed branch keeps its red mark, the task card stays green.
- *
- * If readings ever count this, the suggested field name is `retryEdges`
- * (count only, no src change).
- */
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
 interface ProgressMember {
@@ -122,7 +103,6 @@ function member(seq: number, label: string, phase: string | undefined, outcome: 
   }
 }
 
-/** Execute failed once then passed on retry: same shape as recoveredRun in the model spec. */
 function recoveredRun(): ProgressRun {
   return {
     runId: 'r-soak-retry',
@@ -144,14 +124,11 @@ describe('soak-gaps retry: failed try then next try', () => {
     const graph = progress.derivePanelGraph(recoveredRun(), zh)
     const subs = graph.nodes.filter((node) => node.kind === 'sub')
     expect(subs).toHaveLength(3)
-    // The second attempt of the same leg counts as the retry: attempt 2.
     const retries = subs.filter((node) => node.subtask !== undefined && node.subtask.attempt > 1)
     expect(retries).toHaveLength(1)
-    // The failed try keeps its red mark, the next try is green.
     const states = subs.map((node) => node.state)
     expect(states[0]).toBe('failed')
     expect(states[1]).toBe('done')
-    // The task card is not dyed red by the superseded failure.
     const task = graph.nodes.find((node) => node.kind === 'task')
     expect(task).toBeDefined()
     expect(task!.state).toBe('done')

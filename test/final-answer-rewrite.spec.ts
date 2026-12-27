@@ -1,27 +1,3 @@
-/**
- * 最终答案改写 / the final-answer rewrite contract, pinned offline.
- *
- * The reported defect: the delivered answer was a 200-character telegraphic
- * narrative, and the reader got only its first sentence, sandwiched between
- * `答案：`/`下一步：`/`交付物：` style labels — the material *was* the answer, and
- * the material was a ledger digest.
- *
- * What this file pins, on the block the delivery layer composes:
- *
- * 1. The block carries the whole summary, the deliverable paths and the caveats,
- *    and the lead is the whole summary (bounded), not its first sentence; a
- *    completed run names its deliverables instead of skipping the achievement row.
- * 2. One language by default: the block follows the request's language instead of
- *    mirroring every answer in Chinese and English.
- * 3. The synthesizer may write 结果 / 怎么用 / 注意, and it **rewrites** the
- *    report's caveats instead of the appendix pasting them verbatim — the section
- *    it must keep is the caveat section, not the original sentence.
- *
- * Boundaries (read before trusting a green run): pure functions of a report value
- * plus the scripted `agent` for the synthesis half. The report validator, the
- * delivery composer and the workflow script all run for real; no engine, no model,
- * no clock, no network.
- */
 import { describe, expect, it } from 'vitest'
 import { resolveConfig, FIXED_MAX_RETRIES } from '../src/config.js'
 import { deliverReport } from '../src/delivery/index.js'
@@ -32,22 +8,18 @@ import { execution, task, verification } from './fixtures.js'
 import { roleOf, runWorkflowScript, type ScriptAgent } from './helpers.js'
 
 const LIMITS = { maxConcurrency: 2, maxTasks: 4 } as const
-/** Wire-format retry count: the report still carries maxRetries, always 1 (T4). */
 const WIRE_RETRIES = 1 as const
 const config = resolveConfig(LIMITS)
 const OBJECTIVE = '把上周的门店销量整理成一份周报，并说明周报在哪里打开'
 
-/** The deliverable the run produced: a path a reader is meant to open. */
 const DELIVERABLE = 'file:///tmp/weekly-report.md'
 
-/** The summary the synthesizer wrote: a paragraph, not one sentence. */
 const S1 = '上周四家门店的销量已经整理成一份周报，按门店和品类各自成表，缺失的两天用相邻门店均值补齐并标注。'
 const S2 = '周报里同比和环比分列两栏，方便横向比较；单价异常的行单独标了颜色，改口径前先看这几行。'
 const S3 = '数据源是门店每日上传的销售明细，其中两家门店的明细晚到一天，周报按到齐后的数据重算过一次。'
 const S4 = '如果要把周报改成月度口径，只需要换掉汇总区间再跑一次，整份周报会重算，不用手工改表。'
 const SUMMARY = [S1, S2, S3, S4].join('')
 
-/** Six caveats: the block keeps four, and the two beyond that must stay out. */
 const U1 = '第三方接口的费率还没有核实，补齐后金额可能微调。'
 const U2 = '两家门店的退货数据只到上月底，本月退货尚未回填。'
 const U3 = '品类归并沿用了旧口径，新品类暂时并入其他。'
@@ -55,7 +27,6 @@ const U4 = '周报里的同比基数取自去年同期报表，未经二次核�
 const U5 = '第五条的细节只应出现在台账里。'
 const U6 = '第六条的细节只应出现在台账里。'
 
-/** A legal COMPLETED report carrying the paragraph summary and one deliverable. */
 function paragraphReport(uncertainties: { taskId: string, text: string }[] = []): WorkflowReport {
   const planTask = task('a', ['周报已核验'])
   const checked = verification(planTask)
@@ -97,22 +68,16 @@ describe('人话块里放的是原料：整段 summary、交付物路径、cavea
     const visible = deliverReport(paragraphReport()).text
     expect(visible).toContain('交付物：')
     expect(visible).toContain(DELIVERABLE)
-    // The exception is the deliverable only: another path the report quotes is
-    // still machine detail and must not reach a reader.
     expect(visible).not.toContain('src/script.ts')
   })
 
   it('lists what was achieved on a completed run instead of skipping it', () => {
     const visible = deliverReport(paragraphReport()).text
     expect(visible).toContain('做成了：')
-    // The row names the work the way the report does (the task title), not by id.
     expect(visible).toContain('Task a')
   })
 
   it('does not double the label when the summary opens with its own heading', () => {
-    // The synthesizer writes 结果/怎么用/注意 now, so the lead can arrive with a
-    // heading the block itself already provides. `答案：结果：…` is the stutter this
-    // rules out; the sentences after the heading still travel.
     const headed = assertWorkflowReport({
       ...paragraphReport(),
       synthesis: { mode: 'model', summary: `结果：${S1}\n怎么用：${S4}\n注意：${U1}` },
@@ -125,10 +90,6 @@ describe('人话块里放的是原料：整段 summary、交付物路径、cavea
   })
 
   it('keeps a deliverable path byte-exact even when the summary names it', () => {
-    // The defect this pins (CONFIRMED): the lead was split into sentences, and the
-    // split ran through the `.` inside `weekly-report.md` — the rejoin read
-    // `weekly-report. md`, so the path stopped matching its own keep-list and the
-    // machine-detail strip ate it, leaving `打开 md 就能看` where the file should be.
     const named = assertWorkflowReport({
       ...paragraphReport(),
       synthesis: { mode: 'model', summary: `结果：${S1}\n怎么用：打开 ${DELIVERABLE} 就能看。` },
@@ -136,7 +97,6 @@ describe('人话块里放的是原料：整段 summary、交付物路径、cavea
     const visible = deliverReport(named).text
     expect(visible).toContain(DELIVERABLE)
     expect(visible).not.toContain('weekly-report. md')
-    // Named once by the answer and once by the deliverable row.
     expect(visible.split(DELIVERABLE).length - 1).toBeGreaterThanOrEqual(2)
   })
 
@@ -185,7 +145,6 @@ describe('默认一种语言，跟随用户请求的语言', () => {
   })
 })
 
-/* ------------------------------------------------------- synthesizer cage -- */
 
 function args(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -201,14 +160,12 @@ function args(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   }
 }
 
-/** A three-section polish that rewrites the caveat in its own words. */
 const THREE_SECTIONS = [
   '结果：上周门店销量已完成整理，四家门店三周的数据都在周报里。',
   '怎么用：打开周报文件就能看，门店和品类各自成表。',
   '注意：第三方接口的费率还没有核实，补齐后金额可能微调。',
 ].join('\n')
 
-/** The same polish with the caveat section dropped: the defect this round forbids. */
 const NO_CAVEAT = [
   '结果：上周门店销量已完成整理，四家门店三周的数据都在周报里。',
   '怎么用：打开周报文件就能看，门店和品类各自成表。',
@@ -230,7 +187,6 @@ describe('synthesizer：允许 结果/怎么用/注意 三段，caveat 由它重
     expect(summary).toContain('结果：')
     expect(summary).toContain('怎么用：')
     expect(summary).toContain('注意：')
-    // Rewritten, not pasted: the report's own sentence is not carried over.
     expect(summary).toContain('第三方接口的费率还没有核实')
     expect(summary).not.toContain('the third-party API rate is unverified')
   })
@@ -247,7 +203,6 @@ describe('synthesizer：允许 结果/怎么用/注意 三段，caveat 由它重
     const run = await runWorkflowScript(WORKFLOW_SCRIPT, args({ tasks: plan }), agent)
     expect(run.report.synthesis.error).toContain('caveat')
     const summary = run.report.synthesis.summary ?? ''
-    // The deterministic fallback still carries the open item, plainly.
     expect(summary).toContain('待确认')
     expect(summary).toContain('the third-party API rate is unverified')
     expect(summary).not.toContain('怎么用：')

@@ -2,25 +2,6 @@ import{  readFileSync } from 'node:fs'
 import{  describe, expect, it } from 'vitest'
 import{  EXTERNAL_RUN_PREFIX } from '../src/external.js'
 
-/**
- * 值班表 — a conversation that never ran the workflow draws the roster, not the skeleton.
- *
- * The operator's report (2026-11-29, session 22444718-88a9-4e92-8136-814f2f449d9c): a
- * session with no workflow run at all drew 起点/规划/汇总/验收/终点, a step sentence
- * ("第 5 步，共 7 步"), the three acceptance frames and a 未通过 verdict — every one of them
- * invented. The only real thing in that session was a foreign child (the `subagent` tool),
- * which `src/external.ts` had translated into a standalone `external:` run.
- *
- * Two sides are pinned here, both against fixtures:
- *
- * 1. **No plugin run** (`bg-only-38-external-only-events.json`, shaped exactly like the rows
- *    `src/external.ts` writes): the page is a duty roster — one row per foreign child, the
- *    three states 在干/干完/没过, and a row opens onto its pictures and its child session.
- *    No skeleton hook, no step sentence, no acceptance frame, no verdict.
- * 2. **A plugin run** (`panel-fixes-37-real-events.json`, a real recorded stream that also
- *    carries four foreign rows): the seven cards, the step sentence and the three frames are
- *    unchanged — the roster may not take over a run the workflow really walked.
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
@@ -79,7 +60,6 @@ type Cells ={  index: number, cells: unknown[] }
 
 let rendering: Cells | undefined
 
-/** Load the bundle the way the host does: a stub loader and a stub React with real state. */
 function loadBundle(): Bundle {
   let registration:{  id: string, factory: (require: (id: string) => unknown) => Bundle } | undefined
   const record = globalThis as unknown as{  window?:{  __ModuleLoader__?:{  load(spec: never): void } } | undefined }
@@ -117,7 +97,6 @@ function loadBundle(): Bundle {
   })
 }
 
-/** Every element of a stub tree, depth first. */
 function walk(node: unknown, out: Element[] = []): Element[] {
   if (node === null || node === undefined || typeof node !== 'object') return out
   if (Array.isArray(node)) {
@@ -132,7 +111,6 @@ function walk(node: unknown, out: Element[] = []): Element[] {
   return out
 }
 
-/** Every string of a stub tree, in document order. */
 function texts(node: unknown, out: string[] = []): string[] {
   if (typeof node === 'string') {
     out.push(node)
@@ -148,24 +126,20 @@ function texts(node: unknown, out: string[] = []): string[] {
   return out
 }
 
-/** The readable text of one element, joined for a single comparison. */
 function textOf(node: unknown): string {
   return texts(node).join(' ').trim()
 }
 
-/** Every element carrying one data hook, in document order. */
 function hooksOf(tree: unknown, name: string): Element[] {
   return walk(tree).filter((element) => Object.prototype.hasOwnProperty.call(element.props, name))
 }
 
-/** The first element carrying one data hook, or a failure that names the hook. */
 function hookOf(tree: unknown, name: string): Element {
   const found = hooksOf(tree, name)[0]
   expect(found, 'no element carries ' + name).toBeDefined()
   return found!
 }
 
-/** One attribute as the DOM would spell it. */
 function attr(element: Element, name: string): string | undefined {
   const value = element.props[name]
   if (value === undefined || value === null) return undefined
@@ -176,12 +150,10 @@ const bundle = loadBundle()
 const progress = bundle.DSH_WORKFLOW_PROGRESS
 const zh = bundle.DSH_WORKFLOW_INTERNALS.translator('zh')
 
-/** The page's own copy, without the scoped stylesheet. */
 function pageTexts(page: unknown): string[] {
   return texts(page).filter((text) => text !== progress.css)
 }
 
-/** Fold one fixture file into the runs the tab receives. */
 function runsOf(file: string): ProgressRun[] {
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/' + file, import.meta.url), 'utf8')) as {
     events: Array<Record<string, unknown>>
@@ -189,7 +161,6 @@ function runsOf(file: string): ProgressRun[] {
   return progress.fold(fixture.events)
 }
 
-/** Render one page against a fixed snapshot. */
 function pageOf(runs: ProgressRun[], active: ProgressRun | undefined, extra: Record<string, unknown> = {}): unknown {
   const snapshot ={  runs, activeRun: active }
   return progress.component({
@@ -200,7 +171,6 @@ function pageOf(runs: ProgressRun[], active: ProgressRun | undefined, extra: Rec
   })
 }
 
-/** Render one page with real hook cells, so a click is a real second render. */
 function mountOf(runs: ProgressRun[], active: ProgressRun | undefined, extra: Record<string, unknown> ={ }) {
   const cells: unknown[] = []
   const snapshot ={  runs, activeRun: active }
@@ -222,7 +192,6 @@ function mountOf(runs: ProgressRun[], active: ProgressRun | undefined, extra: Re
   }
 }
 
-/** The clock the roster prints for one recorded moment. */
 function clockOf(ms: number): string {
   const date = new Date(ms)
   return date.getHours() + ':' + String(date.getMinutes()).padStart(2, '0')
@@ -294,7 +263,6 @@ describe('没跑插件的会话：只画值班表（真实形状 fixture）', ()
       ['failed', '没过'],
       ['doing', '在干'],
     ])
-    // The row itself says its state and nothing else — no verdict, no step number.
     expect(rows).toHaveLength(3)
     expect(hookOf(page, 'data-gw-progress-roster-title').children.join('')).toBe('值班表')
   })

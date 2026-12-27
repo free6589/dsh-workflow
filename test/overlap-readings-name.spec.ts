@@ -1,13 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Wave1 任务④：两处磕碰 + 正名错图 + 过期两行只验不改 + 错键只登记。
- *
- * 背景（D-174 / D-176）：窄屏摊开展示已搬进抽屉、与卡相交 0；宽屏仍是节点下浮层、
- * 实测一张摊开展示压 2 张卡、四张压 9 张。本块把宽屏统一走抽屉（与卡相交 0），
- * 窄屏不动。过期两行只断言不改，错键只登记不修。
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 const PHONE_RAW = JSON.parse(readFileSync(new URL('./fixtures/task-panel-soak/raw-readings-phone.json', import.meta.url), 'utf8'))
@@ -119,7 +112,6 @@ function withNarrow<T>(matches: boolean, render: () => T): T {
 
 describe('overlap ④：窄屏与宽屏摊开展示都不压卡（抽屉统一）', () => {
   it('narrow: the opened list lives in the sheet under the figure, in 0 cards', () => {
-    // WHY 窄屏已是 0：列表搬出图、落到面板自己列的抽屉，只能把页面往下推。
     const phone = withNarrow(true, () => clickNode(mount(runningRun()), 't1'))
     expect(hooksOf(phone, 'data-gw-progress-sheet')).toHaveLength(1)
     for (const node of hooksOf(phone, 'data-gw-progress-pnode')) expect(hooksOf(node, 'data-gw-progress-node-calls')).toHaveLength(0)
@@ -130,8 +122,6 @@ describe('overlap ④：窄屏与宽屏摊开展示都不压卡（抽屉统一�
   })
 
   it('wide: the opened list also lives in the sheet, not floating over the next card', () => {
-    // WHY 宽屏浮层实测压卡（一张压 2、四张压 9），与窄屏统一走抽屉后相交归 0。
-    // 红：修前宽屏无抽屉、列表挂在节点下，此断言失败。
     const wide = withNarrow(false, () => clickNode(mount(runningRun()), 't1'))
     expect(hooksOf(wide, 'data-gw-progress-sheet')).toHaveLength(1)
     for (const node of hooksOf(wide, 'data-gw-progress-pnode')) expect(hooksOf(node, 'data-gw-progress-node-calls')).toHaveLength(0)
@@ -150,8 +140,6 @@ describe('overlap ④：窄屏与宽屏摊开展示都不压卡（抽屉统一�
 
 describe('overlap ④：过期两行只验不改（D-176 标注原则）', () => {
   it('phone-360-done and tablet-700-done read 0/0/0 on top and keep 1/5/19 in supersededFirstPass', () => {
-    // WHY 只验不改：顶层已是与留存 PNG 一致的 0/0/0，原值原样留在同条 supersededFirstPass 里；
-    // 改顶层或删原值都会破坏取证链（D-176：标注并取代，不原地重写）。
     for (const key of ['phone-360-done', 'tablet-700-done']) {
       const entry = PHONE_RAW[key]
       expect(entry, key).toBeDefined()
@@ -165,9 +153,6 @@ describe('overlap ④：过期两行只验不改（D-176 标注原则）', () =>
 
 describe('overlap ④：错键只登记不修（D-176：能等义订正才订正）', () => {
   it('raw-readings-desktop.json phone-390-running is the desktop done state, registered and untouched', () => {
-    // WHY 不修：该目录没有任何材料说明桌面侧这一条应该是什么，改写只能编数字；
-    // D-176 要求只登记。登记方式：断言现状（与 desktop-1500-done 逐字段相同、
-    // 与 phone 真值 390/进行中矛盾），把判断留给有真拍的下一步。
     const wrong = DESKTOP_RAW['phone-390-running']
     const done = DESKTOP_RAW['desktop-1500-done']
     expect(wrong, 'the miskeyed entry exists').toBeDefined()
@@ -181,9 +166,6 @@ describe('overlap ④：错键只登记不修（D-176：能等义订正才订正
 
 describe('overlap ④：错名图加注（改名/加注二选一中选加注，D-176）', () => {
   it('desktop-1500-trace.png shows the trace closed; the open state is desktop-1500-node-open.png', () => {
-    // WHY 加注不改名：证据文件名一改，timeline/capture 脚本与旧记忆的引用全断；
-    // D-176 只许标注。注记内容：trace.png = 第二次点击（列表收起+线全灭，0/0/0），
-    // 真正开着的是 node-open.png（1/5/19）。不断言像素，只断言读数口径。
     const byKey = new Map((READINGS.entries as Array<{ key: string, nodeCalls: number, traceActive: number, traceDim: number }>).map((entry) => [entry.key, entry]))
     expect([byKey.get('desktop-1500-trace')?.nodeCalls, byKey.get('desktop-1500-trace')?.traceActive, byKey.get('desktop-1500-trace')?.traceDim]).toEqual([0, 0, 0])
     expect([byKey.get('desktop-1500-node-open')?.nodeCalls, byKey.get('desktop-1500-node-open')?.traceActive, byKey.get('desktop-1500-node-open')?.traceDim]).toEqual([1, 5, 19])

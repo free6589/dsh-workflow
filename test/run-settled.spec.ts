@@ -1,33 +1,11 @@
-/**
- * P1-4: a settled background run tells its caller, and writes the settlement down.
- *
- * Before this change the only way to learn that a run had finished was to ask —
- * `dsh_workflow_status`, as often as the caller liked; one measured 13m34s run was
- * read three times. The contract these tests pin:
- *
- * 1. exactly one settlement record per run, naming the run, its verdict and the
- *    report's tally (`plugin:dsh-workflow/run-settled`);
- * 2. nothing is written while the run is still going, and nothing is sent;
- * 3. an idle caller is **woken** with one notice that names the run id and the read
- *    that returns the report (the host's own `Agent.followup`);
- * 4. a busy caller is not woken — the notice waits for its next step (`inject`),
- *    because an extra turn would be the plugin's spend, not the caller's;
- * 5. a caller parked on the run with a bounded wait is not told twice: its own tool
- *    result carries the settlement, so the notice is suppressed but the record is
- *    still written;
- * 6. a run nobody can be told about still finishes, and still leaves the record.
- *
- * Polling is untouched: `wait_ms` and a bare read answer exactly as before, and the
- * suite below uses both. The engine is a fake; `apply()`, the real registry, the
- * real `runWorkflow`, the real session and the real record writer are the shipped
- * ones.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Session, pluginRecordOf } from '@deepseek-ai/dsh-session'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import type { BackgroundRunView } from '../src/background.js'
 import type { WorkflowReport } from '../src/types.js'
 import { apply } from '../src/index.js'
@@ -119,7 +97,6 @@ class FakeContext {
   }
 }
 
-/** The caller's live agent, as the plugin sees it: a session, and an inbox that may exist. */
 interface CallerAgent {
   session: Session
   status?: 'idle' | 'running'
@@ -127,7 +104,6 @@ interface CallerAgent {
   inject?: ReturnType<typeof vi.fn>
 }
 
-/** An idle caller with both delivery methods, the ordinary case. */
 function wokenCaller(session: Session): Required<Pick<CallerAgent, 'followup' | 'inject'>> & CallerAgent {
   return { session, status: 'idle', followup: vi.fn(), inject: vi.fn() }
 }
@@ -136,7 +112,6 @@ function exec(agent: CallerAgent): Record<string, unknown> {
   return { agent, signal: new AbortController().signal, callId: 'call', rootCallId: 'call', name: 'dsh_workflow', token: {} }
 }
 
-/** Every settlement record the session holds, in commit order. */
 function settledRecords(session: Session): SettledRecord[] {
   const out: SettledRecord[] = []
   for (const event of session.ownEvents()) {
@@ -147,13 +122,6 @@ function settledRecords(session: Session): SettledRecord[] {
   return out
 }
 
-/**
- * Wait until the run's settlement has been written, without asking the plugin.
- *
- * The wait is on the session log, not on the query tool: asking the tool is what
- * this change is about, and a parked `wait_ms` would suppress the notice (which is
- * a separate test's subject).
- */
 async function settled(session: Session): Promise<SettledRecord> {
   await vi.waitFor(() => {
     if (settledRecords(session).length === 0) throw new Error('the settlement has not been recorded yet')
@@ -183,7 +151,7 @@ afterEach(() => {
 
 describe('a settled run writes one record', () => {
   it('names the run, its verdict and the report it left', async () => {
-    const session = Session.create('settle-record' as never)
+    const session = createSession('settle-record' as never)
     const agent = wokenCaller(session)
     const ctx = new FakeContext()
     ctx.engine.autoRun = true
@@ -203,7 +171,7 @@ describe('a settled run writes one record', () => {
   })
 
   it('writes nothing while the run is still going', async () => {
-    const session = Session.create('settle-running' as never)
+    const session = createSession('settle-running' as never)
     const agent = wokenCaller(session)
     const ctx = new FakeContext()
     apply(ctx as never, {})
@@ -218,7 +186,7 @@ describe('a settled run writes one record', () => {
 
 describe('the caller is told, instead of having to ask', () => {
   it('wakes an idle caller with one notice naming the run and the read', async () => {
-    const session = Session.create('settle-wake' as never)
+    const session = createSession('settle-wake' as never)
     const agent = wokenCaller(session)
     const ctx = new FakeContext()
     ctx.engine.autoRun = true
@@ -238,7 +206,7 @@ describe('the caller is told, instead of having to ask', () => {
   })
 
   it('does not spend a turn on a busy caller: the notice waits for its next step', async () => {
-    const session = Session.create('settle-busy' as never)
+    const session = createSession('settle-busy' as never)
     const agent: CallerAgent = { session, status: 'running', followup: vi.fn(), inject: vi.fn() }
     const ctx = new FakeContext()
     ctx.engine.autoRun = true
@@ -252,7 +220,7 @@ describe('the caller is told, instead of having to ask', () => {
   })
 
   it('does not tell a caller that is already waiting for the result', async () => {
-    const session = Session.create('settle-waited' as never)
+    const session = createSession('settle-waited' as never)
     const agent = wokenCaller(session)
     const ctx = new FakeContext()
     ctx.engine.autoRun = true
@@ -260,8 +228,6 @@ describe('the caller is told, instead of having to ask', () => {
     ctx.engine.startGate = new Promise<void>(resolve => { release = resolve })
     apply(ctx as never, {})
     const started = await ctx.tool!.execute({ objective: 'do the thing', tasks: [callerTask('a')] }, exec(agent)) as unknown as { runId: string }
-    // The bounded wait is the documented fallback for a caller that would rather
-    // wait than be woken; parking it first is what makes this run "watched".
     const waited = ctx.status!.execute({ run_id: started.runId, wait_ms: 5_000 }, exec(agent)) as Promise<{ status: string }>
     release()
     const view = await waited
@@ -269,14 +235,13 @@ describe('the caller is told, instead of having to ask', () => {
     const record = await settled(session)
     expect(agent.followup).not.toHaveBeenCalled()
     expect(agent.inject).not.toHaveBeenCalled()
-    // The record is still written: a reader of the log still learns the run ended.
     expect(record.notice).toBe('none')
     expect(record.runId).toBe(started.runId)
     await ctx.dispose()
   })
 
   it('still announces the settlement when the bounded wait timed out first', async () => {
-    const session = Session.create('settle-wait-timeout' as never)
+    const session = createSession('settle-wait-timeout' as never)
     const agent = wokenCaller(session)
     const ctx = new FakeContext()
     ctx.engine.autoRun = true
@@ -284,8 +249,6 @@ describe('the caller is told, instead of having to ask', () => {
     ctx.engine.startGate = new Promise<void>(resolve => { release = resolve })
     apply(ctx as never, {})
     const started = await ctx.tool!.execute({ objective: 'do the thing', tasks: [callerTask('a')] }, exec(agent)) as unknown as { runId: string }
-    // The wait gives up first: the caller is told "still running", so it is holding nothing
-    // and the settlement still has to reach it.
     const view = await (ctx.status!.execute({ run_id: started.runId, wait_ms: 1 }, exec(agent)) as Promise<{ status: string }>)
     expect(view.status).toBe('running')
     release()
@@ -296,7 +259,7 @@ describe('the caller is told, instead of having to ask', () => {
   })
 
   it('finishes the run when nobody can be told, and still leaves the record', async () => {
-    const session = Session.create('settle-no-consumer' as never)
+    const session = createSession('settle-no-consumer' as never)
     const bare: CallerAgent = { session }
     const ctx = new FakeContext()
     ctx.engine.autoRun = true
@@ -304,7 +267,6 @@ describe('the caller is told, instead of having to ask', () => {
     const started = await ctx.tool!.execute({ objective: 'nobody to tell', tasks: [callerTask('a')] }, exec(bare)) as unknown as { runId: string }
     const record = await settled(session)
     expect(record.notice).toBe('none')
-    // The run itself is unaffected: the report is where it always was.
     const view = await ctx.status!.execute({ run_id: started.runId }, exec(bare)) as unknown as { status: string, report?: { status: string } }
     expect(view.status).toBe('completed')
     expect(view.report?.status).toBe('completed')
@@ -314,7 +276,6 @@ describe('the caller is told, instead of having to ask', () => {
 })
 
 describe('the notice text', () => {
-  /** A settled run with a report; the notice reads only that the report exists. */
   const withReport: BackgroundRunView = {
     runId: 'wfg-9',
     status: 'completed',
@@ -324,7 +285,6 @@ describe('the notice text', () => {
     report: { status: 'completed', tasks: [] } as unknown as WorkflowReport,
   }
 
-  /** The same run with nothing to read: no report, only the cause that says so. */
   const bare: BackgroundRunView = {
     runId: 'wfg-9',
     status: 'failed',

@@ -1,19 +1,3 @@
-/**
- * 交付层契约 / the delivery contract, pinned offline.
- *
- * What a delivered message promises, and what it must never carry:
- *
- * 1. The human block is what was done, what came of it, what is next — in both
- *    languages, in short sentences, with no path, no shell command, no digest and
- *    no internal identifier.
- * 2. The machine ledger is not part of that block: `showDiagnostics` is the only
- *    way a reader sees it, and the view says whether it travelled.
- * 3. A failed run never borrows the success wording.
- *
- * Boundaries (read before trusting a green run): every case here is a pure
- * function of a report value — `assertWorkflowReport` and `deliverReport` both run
- * for real, but no DSH context, engine or model is mounted.
- */
 import { describe, expect, it } from 'vitest'
 import { resolveConfig, FIXED_MAX_RETRIES} from '../src/config.js'
 import { deliverReport, humanConclusion, machineLedger } from '../src/delivery/index.js'
@@ -23,12 +7,10 @@ import type { WorkflowReport } from '../src/types.js'
 import { execution, failingVerification, task, verification } from './fixtures.js'
 
 const LIMITS = { maxConcurrency: 2, maxTasks: 4 } as const
-/** Wire-format retry count: the report still carries maxRetries, always 1 (T4). */
 const WIRE_RETRIES = 1 as const
 const config = resolveConfig(LIMITS)
 const OBJECTIVE = '查一下新加坡这周的天气并给出出行建议'
 
-/** Labels only the machine ledger produces. */
 const LEDGER_LABELS = [
   'DSH Workflow:',
   'Objective:',
@@ -40,9 +22,7 @@ const LEDGER_LABELS = [
   'Errors:',
 ] as const
 
-/* ----------------------------------------------------------------- fixtures -- */
 
-/** A legal COMPLETED report: one verified task, its evidence confirmed. */
 function completedReport(): WorkflowReport {
   const planTask = task('a', ['天气已核验'])
   const checked = verification(planTask)
@@ -66,7 +46,6 @@ function completedReport(): WorkflowReport {
   }, OBJECTIVE, config)
 }
 
-/** A legal PARTIAL report: one verified task, one failed task. */
 function partialReport(): WorkflowReport {
   const ok = task('a', ['天气已核验'])
   const bad = task('b', ['酒店价格已核验'])
@@ -105,12 +84,6 @@ function partialReport(): WorkflowReport {
   }, OBJECTIVE, config)
 }
 
-/**
- * A legal COMPLETED report whose evidence is written the way a verifier really
- * writes it: a shell command, a digest and an absolute path. This is the exact
- * shape the reported defect showed in a chat answer, so the human block has to
- * survive it without carrying any of it.
- */
 function taintedReport(): WorkflowReport {
   const planTask = { ...task('t1', ['文件大小已核对']), title: '核对文件大小' }
   const criterion = '文件大小已核对'
@@ -139,18 +112,15 @@ function taintedReport(): WorkflowReport {
   }, OBJECTIVE, config)
 }
 
-/* -------------------------------------------------------------------- tests -- */
 
 describe('人话块：只有人能用的内容', () => {
   it('names what was done, what came of it and what is next, in both languages', () => {
     const human = deliverReport(completedReport(), { bilingual: true }).human
-    // Answer-first: the run's own conclusion opens, the count lives in the tail.
     expect(human).toContain('答案：')
     expect(human).toContain('Answer:')
     expect(human).toContain('下一步')
     expect(human).toContain('Next:')
     expect(human).toContain('以上是结论；明细已记入台账。')
-    // The run's own conclusion is carried, not a template only.
     expect(human).toContain('新加坡本周多雨，出行请带伞。')
   })
 
@@ -159,14 +129,10 @@ describe('人话块：只有人能用的内容', () => {
     for (const token of ['stat -c', 'sha256', '9f2c1b7a2c', '/home/fish', 'report.ts']) {
       expect(human, `the human block must not carry ${token}`).not.toContain(token)
     }
-    // ...while the thing the reader cares about is still there.
     expect(human).toContain('文件大小已核对')
   })
 
   it('strips a line-head CJK bare file name the run did not produce', () => {
-    // 行首 CJK 裸名：`报告.ts` 处在行首时 `\b` 不存在（CJK 不是 `\w`，
-    // `\W\W` 之间没有词边界），旧正则剥不掉，人话块会把文件名递给读者。
-    // 非交付物才剥：交付物走 keep 名单原样保留，这里断言的就是非交付物路径。
     const led = assertWorkflowReport({
       ...completedReport(),
       synthesis: { mode: 'deterministic', summary: '报告.ts 已核对，可以直接用。' },
@@ -182,7 +148,6 @@ describe('人话块：只有人能用的内容', () => {
     expect(human).toContain('This run did not finish')
     expect(human).toContain('答案：')
     expect(human).not.toContain('以上是结论；明细已记入台账。')
-    // The measured cause still reaches the reader.
     expect(human).toContain('planner unavailable')
   })
 
@@ -217,8 +182,6 @@ describe('机器台账：默认折叠，opt-in 才出现', () => {
   })
 
   it('names the supervisor chain in the ledger, in report order (R8-ledger)', () => {
-    // Same omission class round 19 closed at load time: four roles rendered,
-    // the fifth silently dropped. A supervised run must read as supervised.
     const planTask = task('a', ['天气已核验'])
     const checked = verification(planTask)
     const supervised = assertWorkflowReport({
@@ -243,18 +206,12 @@ describe('机器台账：默认折叠，opt-in 才出现', () => {
     }, OBJECTIVE, config)
     const ledger = deliverReport(supervised, { diagnostics: true }).ledger ?? ''
     expect(ledger).toContain('Model routes: planner=inherit; worker=inherit; verifier=inherit; supervisor=p1/m-sv; synthesizer=inherit')
-    // One report, one dialect: the ledger's route line is the canonical
-    // renderer's route line, so the two role lists cannot drift apart again.
     const routeLine = (text: string): string | undefined =>
       text.split('\n').find(line => line.startsWith('Model routes:'))
     expect(routeLine(ledger)).toBe(routeLine(renderReport(supervised, { showDiagnostics: true })))
   })
 
   it('counts only unrecovered failures, exactly like the canonical report (round 26)', () => {
-    // A COMPLETED run whose single failed attempt was replaced by the retry used
-    // to read `Failures: 1 infrastructure` in both renderers — a failure line on a
-    // run where every task verified. One report, one dialect: the fix has to hold
-    // in both, and a run that really did fall short must still say so.
     const planTask = task('a', ['天气已核验'])
     const checked = verification(planTask)
     const recovered = assertWorkflowReport({
@@ -288,22 +245,17 @@ describe('机器台账：默认折叠，opt-in 才出现', () => {
     expect(machineLedger(recovered)).not.toContain('Failures:')
     expect(renderReport(recovered)).not.toContain('Failures:')
     expect(renderReport(recovered)).toContain('- a: verified (2 attempts)')
-    // Control: the PARTIAL report keeps its line in both renderers.
     expect(machineLedger(partialReport())).toContain('Failures: 1 infrastructure')
     expect(renderReport(partialReport())).toContain('Failures: 1 infrastructure')
   })
 })
 
 describe('机器台账：每一行说清一件已经发生的事', () => {
-  /** The ledger's route line, which every run carries whatever its outcome. */
   function routeLine(text: string): string | undefined {
     return text.split('\n').find(line => line.startsWith('Model routes:'))
   }
 
   it('names a configured supervisor chain, in the documented execution order', () => {
-    // The fifth role was reachable from config and rendered by `src/report.ts`, but
-    // the ledger listed only four: a configured supervisor chain existed and the
-    // durable copy said nothing about it.
     const supervisorConfig = resolveConfig({
       ...LIMITS,
       roles: { supervisor: [{ provider: 'bifrost-completions', model: 'wb/cn:deepseek-v4.1-pro' }] },
@@ -313,9 +265,7 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
     const line = routeLine(ledger)
     expect(line, 'the ledger states the routes for every run').toBeDefined()
     expect(line).toContain('supervisor=bifrost-completions/wb/cn:deepseek-v4.1-pro')
-    // Execution order: planner → worker → verifier → supervisor → synthesizer.
     expect(line!.indexOf('supervisor=')).toBeLessThan(line!.indexOf('synthesizer='))
-    // One report, one dialect: the canonical renderer prints the same route line.
     expect(line).toBe(routeLine(renderReport(report, { showDiagnostics: true })))
   })
 
@@ -324,25 +274,16 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
     const degraded = { ...base, synthesis: { mode: 'deterministic' as const, error: 'model polish timed out' } }
     const ledger = machineLedger(degraded)
     const lines = ledger.split('\n')
-    // Two lines under one label meant two different facts; the mode now says whose
-    // fact it is, so a reader (or a parser) never has to guess.
     expect(ledger).not.toContain('Synthesis: deterministic')
     expect(lines.filter(line => line.startsWith('Synthesis mode:'))).toEqual(['Synthesis mode: deterministic'])
     expect(lines.filter(line => line.startsWith('Synthesis:'))).toHaveLength(1)
-    // The note itself still carries the measured cause.
     expect(ledger).toContain('Synthesis: model narrative unavailable (model polish timed out)')
 
-    // A run whose narrative was fine still states the mode, once.
     expect(machineLedger(base).split('\n').filter(line => line.startsWith('Synthesis')))
       .toEqual(['Synthesis mode: deterministic'])
   })
 
   it('prints the blocked task reason line, exactly like the canonical report (round 43)', () => {
-    // Round 43: `renderReport` printed the blocked row's `incomplete` reason but
-    // the machine ledger dropped it — the durable copy lost "did not run" and
-    // the upstream cause. One report, one dialect: the ledger prints the same
-    // line for a blocked task as for a failed one, with no invented category
-    // (a blocked task is "did not run", never a classified failure).
     const ok = task('a', ['天气已核验'])
     const blockedTask = task('b', ['代码已生成'])
     const blockedReason = 'blocked: upstream task a did not verify, so this task did not run (no attempt taken, no retry spent)'
@@ -385,27 +326,14 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
       limits: { ...LIMITS, maxRetries: WIRE_RETRIES, maxTotalAgents: maxTotalAgentsFor(2, FIXED_MAX_RETRIES, routeBudgetFor(config)) },
     }, OBJECTIVE, config)
     const ledger = machineLedger(report)
-    // The blocked row keeps its reason line, with no invented category.
     expect(ledger).toContain('- b: blocked (1 attempt)')
     expect(ledger).toContain(`  incomplete: ${blockedReason}`)
-    // And it stays one dialect: the canonical renderer prints the same row.
     expect(renderReport(report).split('\n')).toContain(`  incomplete: ${blockedReason}`)
   })
 
   it('clips an overlong ledger at a line boundary with the shared truncation marker (round 45)', () => {
-    // The ledger tail used to be a bare UTF-16 slice capped at exactly 8,000
-    // characters with a bare … marker the canonical renderer never uses: the
-    // cut could land mid-line, and nothing marked the text as shortened the
-    // way `renderReport` marks its own overlong output. One dialect: over
-    // budget, the ledger ends at a whole line with the marker `renderReport`
-    // uses (`[output truncated; …]`). The emoji pair below pins the second
-    // half of the fix: the surviving head still passes through `cutCodeUnits`,
-    // so a cut that would strand half an astral character never leaves a lone
-    // surrogate (rendered as �) behind.
     const MARKER = '[output truncated; see the canonical structured result for full details]'
     const mk = (tasks: WorkflowReport['tasks']): WorkflowReport => {
-      // Alias, do not rename: the three keys must leave `rest`, and renaming a
-      // binding would put the key back into it.
       const planTasks = tasks.map(({ status: _status, attempts: _attempts, error: _error, ...rest }) => rest)
       return assertWorkflowReport({
         schemaVersion: 'dsh-workflow/v1',
@@ -421,8 +349,6 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
         ],
         errors: Array.from({ length: 12 }, (_, index) => ({
           phase: 'Verify',
-          // An emoji pair straddling the old cut: the last error row is half
-          // emoji, so any bare slice at the budget lands inside one of them.
           message: `err${index}-${index === 11 ? '😀'.repeat(145) : 'E'.repeat(290)}`,
           category: 'infrastructure' as const,
         })),
@@ -469,9 +395,6 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
   })
 
   it('keeps the stop sentence and the guard line when the body overflows the cap (D-126)', () => {
-    // The clamp cut from the end, so an overlong ledger lost exactly the two closing
-    // lines — who stopped the run and what the watchdog saw — which is the tail a
-    // reader opens the ledger for. The trailer is reserved before the body is cut.
     const MARKER = '[output truncated; see the canonical structured result for full details]'
     const ok = task('a', ['天气已核验'])
     const checked = verification(ok)
@@ -517,7 +440,6 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
       limits: { ...LIMITS, maxRetries: WIRE_RETRIES, maxTotalAgents: maxTotalAgentsFor(4, FIXED_MAX_RETRIES, routeBudgetFor(config)) },
     }, OBJECTIVE, config)
     const ledger = machineLedger(report)
-    // The body is clipped; the closing lines still arrive, after the marker.
     expect(ledger).toContain(MARKER)
     expect(ledger.indexOf(MARKER)).toBeLessThan(ledger.indexOf('Stop: '))
     expect(ledger).toContain('Stop: This run was stopped automatically when its time limit ran out')
@@ -528,9 +450,6 @@ describe('机器台账：每一行说清一件已经发生的事', () => {
 
 describe('可见块：机器词一律不进', () => {
   it('keeps the incident machine tokens out of the visible block (Q11)', () => {
-    // The reported message: a reason quoting `RESUME code=none …` plus a
-    // `src/script.ts:12` reference. Those are ledger words, and the visible block
-    // is human text — anything left here is printed to the reader as is.
     const reason = 'the RSI heartbeat stopped early: RESUME code=none next_round=42 见 src/script.ts:12'
     const ok = task('a', ['天气已核验'])
     const bad = { ...task('b', ['酒店价格已核验']), title: '酒店价格' }
@@ -568,9 +487,7 @@ describe('可见块：机器词一律不进', () => {
       limits: { ...LIMITS, maxRetries: WIRE_RETRIES, maxTotalAgents: maxTotalAgentsFor(2, FIXED_MAX_RETRIES, routeBudgetFor(config)) },
     }, OBJECTIVE, config)
     const visible = deliverReport(report).text
-    // The reason itself survives — it is the run's own explanation (B10)...
     expect(visible).toContain('the RSI heartbeat stopped early')
-    // ...but the machine assignments and the source reference do not.
     expect(visible).not.toContain('code=')
     expect(visible).not.toContain('next_round=')
     expect(visible).not.toContain('src/script.ts')

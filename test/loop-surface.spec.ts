@@ -1,18 +1,3 @@
-/**
- * Loop *surfaces*: the model-facing tool, the browser switch route, and the lifecycle
- * cleanups that stop a heartbeat outliving its owner.
- *
- * `test/loop.spec.ts` owns the service's own semantics (rule shape, policy, state
- * machine, cleanup counting). This file owns the two callers of that one service and the
- * wiring around it:
- * - the tool must refuse `open` and may only address its own session;
- * - the route is the user path, so it opens without an acting Agent, and it sits behind
- *   the composition's connection fence;
- * - unload deletes every heartbeat, archive/stop delete one session's heartbeat.
- *
- * No timers, no network, no model: a recording fake stands in for Schedule, and the HTTP
- * pair is a `Readable` plus a tiny response recorder.
- */
 import { Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
@@ -35,7 +20,6 @@ class FakeSchedule implements LoopScheduleLike {
   readonly tasks = new Map<string, LoopScheduleTask>()
   readonly createCalls: { request: LoopScheduleCreate; actorSessionId?: string }[] = []
   readonly editCalls: LoopScheduleEdit[] = []
-  /** Set to make `create` refuse, so the route's refusal mapping is reachable. */
   failCreate?: Error
   private seq = 0
 
@@ -94,7 +78,6 @@ function serviceFor(schedule: LoopScheduleLike | undefined) {
   })
 }
 
-/* ----------------------------------------------------------------------- tool -- */
 
 describe('the agent tool cannot open or reach outside its own session', () => {
   const exec = (sessionId: string | undefined) => (sessionId === undefined ? {} : { agent: { session: { id: sessionId } } })
@@ -134,8 +117,6 @@ describe('the agent tool cannot open or reach outside its own session', () => {
       .rejects.toThrow(/calling session/)
     await expect(tool.execute({ action: 'status' } as never, exec(undefined) as never))
       .rejects.toThrow(/calling agent/)
-    // The schema refuses an unknown action before `execute` runs; the executor keeps its
-    // own branch as a second line of defence for a direct call.
     await expect(tool.execute({ action: 'restart' } as never, exec(SESSION) as never))
       .rejects.toThrow(/action/)
   })
@@ -152,7 +133,6 @@ describe('the agent tool cannot open or reach outside its own session', () => {
   })
 })
 
-/* ---------------------------------------------------------------------- wiring -- */
 
 interface FakeRoute {
   kind: string
@@ -189,7 +169,7 @@ function wiring(schedule: LoopScheduleLike | undefined, rejection?: number) {
   const loop = serviceFor(schedule)
   const routes: FakeRoute[] = []
   const tools: unknown[] = []
-  const listeners = new Map<string, (request: { sessionId?: unknown }) => unknown>()
+  const listeners = new Map<string, (request: { sessionId?: unknown; sessionIds?: unknown }) => unknown>()
   const effects: (() => unknown)[] = []
   const webServer = {
     register: (route: FakeRoute) => {
@@ -212,7 +192,7 @@ function wiring(schedule: LoopScheduleLike | undefined, rejection?: number) {
     webServer: webServer as unknown as NonNullable<LoopHostContext['webServer']>,
     connection,
     inject: (_deps: readonly string[], callback: (child: LoopHostContext) => void) => { callback(child) },
-    on: (event: string, listener: (request: { sessionId?: unknown }) => unknown) => {
+    on: (event: string, listener: (request: { sessionId?: unknown; sessionIds?: unknown }) => unknown) => {
       listeners.set(event, listener)
       return () => { listeners.delete(event) }
     },
@@ -226,13 +206,6 @@ function wiring(schedule: LoopScheduleLike | undefined, rejection?: number) {
   return { loop, routes, tools, listeners, effects }
 }
 
-/**
- * Both switches mounted on one composition: two services, two routes, one Schedule.
- *
- * This is the isolation the operator depends on — the Loop switch must never close the
- * RSI task, and the Self-iterate switch must never close the loop — proven at the layer
- * that actually dispatches a browser click (the route handler), not only in the service.
- */
 function wiringBoth(schedule: LoopScheduleLike) {
   const { logger: log } = logger()
   const loop = serviceFor(schedule)
@@ -284,8 +257,6 @@ describe('two switches, two routes: one heartbeat never drives the other', () =>
     const wired = wiringBoth(new FakeSchedule())
     expect(wired.routes.map(route => route.path)).toEqual([LOOP_ROUTE_PATH, ITERATE_ROUTE_PATH])
     expect(LOOP_ROUTE_PATH).not.toBe(ITERATE_ROUTE_PATH)
-    // One tool, and it is the loop's: the self-iteration beat is armed by the switch,
-    // never by a model-facing tool.
     expect(wired.tools).toHaveLength(1)
     expect((wired.tools[0] as { name?: string }).name).toBe(LOOP_TOOL_NAME)
   })
@@ -304,7 +275,6 @@ describe('two switches, two routes: one heartbeat never drives the other', () =>
     const titles = [...schedule.tasks.values()].map(task => task.title)
     expect(titles).toEqual([LOOP_TASK_TITLE, ITERATE_TASK_TITLE])
     const iterateTask = [...schedule.tasks.values()].find(task => task.title === ITERATE_TASK_TITLE)!
-    // The template is the stored prompt, and it carries none of the loop's marker.
     expect(iterateTask.prompt).toBe(DEFAULT_ITERATE_TEMPLATE)
     expect(iterateTask.prompt.startsWith(LOOP_PROMPT_PREFIX)).toBe(false)
   })
@@ -336,7 +306,6 @@ describe('two switches, two routes: one heartbeat never drives the other', () =>
     expect(JSON.parse(before.body)).toMatchObject({ ok: true, loop: { open: false } })
     expect(schedule.tasks.size).toBe(0)
 
-    // A live loop row is not this route's row: status still reports the RSI slot.
     await wired.loop.open({ sessionId: SESSION })
     const afterLoop = fakeResponse()
     await iterateRoute.handler(fakeRequest('POST', { action: 'status', sessionId: SESSION }), afterLoop)
@@ -398,9 +367,7 @@ describe('lifecycle wiring', () => {
     expect(stopped).toBeDefined()
     expect(archived).toBeDefined()
 
-    await stopped!({ sessionId: SESSION })
-    // The listener fires its delete without holding the archive up; the service's write
-    // queue is the barrier, so a no-op call on the same queue settles the earlier delete.
+    await stopped!({ sessionIds: [SESSION] })
     await wired.loop.forgetSession('no-such-session')
     expect([...schedule.tasks.values()].map(task => task.target.sessionId)).toEqual([OTHER])
 
@@ -410,10 +377,6 @@ describe('lifecycle wiring', () => {
   })
 
   it('activates through a real cordis context and leaves no heartbeat on dispose', async () => {
-    // The wiring above uses a hand-rolled fake; this one uses cordis itself, so the
-    // `inject` activation and the `effect` disposer are the real ones. It is the check
-    // that "the tool exists in a profile" and "an unload deletes the heartbeat" are not
-    // artifacts of the fake.
     const ctx = new Context()
     const schedule = new FakeSchedule()
     const tools: unknown[] = []
@@ -451,7 +414,6 @@ describe('lifecycle wiring', () => {
   })
 })
 
-/* ----------------------------------------------------------------------- route -- */
 
 describe('the switch route', () => {
   it('opens as a user action (no acting Agent) and reads the loop back', async () => {
@@ -551,7 +513,6 @@ describe('the switch route', () => {
   })
 })
 
-/* -------------------------------------------------------------- service lookup -- */
 
 describe('scheduleServiceOf', () => {
   it('returns the service only when all three calls exist', () => {

@@ -1,18 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Screen-reader walk (NVDA / VoiceOver automation equivalent), pinned red-first.
- *
- * The "progress" page is one task panel read top to bottom. A reader hears, in order:
- * run name + state chip -> step sentence -> task sentence -> the figure (one group) ->
- * per-card buttons (name + state, expandable) -> the opened sheet (its own region, whose
- * list names the card it belongs to) -> the stuck line, when the run is stuck.
- *
- * Every assertion below names an announcement the tree must carry. They are written
- * against the tree as it is today, so they fail today (red) and pass once the minimal
- * attributes land (green). No behaviour, copy, CSS or fixture changes here.
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 

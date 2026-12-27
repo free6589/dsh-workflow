@@ -7,6 +7,17 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [2.0.0] - 2026-12-27
+
+### Changed / 变更
+
+- **仅支持 DSH 0.4.0-rc.1 / DSH 0.4.0-rc.1 only** — 插件现在要求 DSH `^0.4.0-rc.1`；DSH 0.2 和 0.3 不再支持。 / The plugin now requires DSH `^0.4.0-rc.1`; DSH 0.2 and 0.3 are no longer supported.
+- **新的 Node 范围 / New Node range** — 要求 Node `^24.22.3 || >=26.13.1`。 / The plugin now requires Node `^24.22.3 || >=26.13.1`.
+- **自带进程内 workflow 引擎 / In-process workflow engine** — 插件改用自带的 `node:vm` workflow 引擎，不再使用 DSH 的 workflow 引擎；编排脚本由插件自己运行，子代理通过 DSH 0.4 的 subagent activation（`delivery: 'caller'`）启动。 / The plugin now uses its own in-process `node:vm` workflow engine instead of the DSH workflow engine; the plugin runs the orchestration script and starts child agents through DSH 0.4 subagent activation with `delivery: 'caller'`.
+- **结构化结果改为 JSON 文本契约 / Structured results use a JSON text contract** — 子代理的结构化结果通过 JSON 文本传递。 / Child agents now return structured results as JSON text.
+- **保留 workflow 事件与失败分类 / Workflow events and failure classification preserved** — `workflow/*` 事件和 `CHILD_DEATH` 失败分类保持不变。 / `workflow/*` events and the `CHILD_DEATH` failure classification are preserved.
+- **CI 与文档同步 / CI and docs** — CI 使用 Node 24 和 Node 26，并加入 `check:comments`；README、架构文档、本地测试和对比文档已同步。 / CI now runs Node 24 and Node 26 and includes `check:comments`; the READMEs, architecture, local testing, and comparison docs are updated.
+
 ## [1.3.29] - 2026-12-15
 
 ### Changed / 变更

@@ -1,4 +1,5 @@
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
@@ -10,46 +11,17 @@ import {
 } from '../src/schedule-verified.js'
 import { DEFAULT_SCHEDULE_VERIFIED_WORK, resolveConfig } from '../src/config.js'
 
-/**
- * Scheduler-triggered verified work: one instruction on a delivery, and nothing else.
- *
- * What is pinned here, and why each pin exists:
- *
- * - **A scheduled turn is told to produce a verified report.** The instruction has to
- *   name the workflow tool, ask for one acceptance check per outcome, and say that a pass
- *   without evidence is not a pass. This is the whole feature: without those three the
- *   block is decoration, and a delivery keeps running as an unverified chat turn.
- * - **Only a delivery is touched.** The batch's other messages come back as the very
- *   same objects, and a batch with no delivery comes back as the very same decision.
- *   `agent/pre-step` is a shared waterfall: rewriting a message this listener was not
- *   asked about would change a user's own turn.
- * - **Identity survives the append.** The delivery keeps its id, its source and its
- *   original text as a byte-identical prefix, so the row the Host commits is the row it
- *   delivered plus one block.
- * - **Off is inert, and the default is off.** With the switch off no listener is
- *   registered at all, and with the live read off nothing is appended — the second form
- *   matters because a flip can happen while the plugin is loaded.
- * - **No Schedule service means no delivery.** A profile that composes no Schedule cannot
- *   receive one, so a message claiming to be one is forged and is left alone; the
- *   ordinary path is untouched either way.
- * - **A child's delivery is not the parent's work**, and a downstream `reject` is handed
- *   back exactly as it arrived.
- */
 
-/* ---------------------------------------------------------------- fixtures -- */
 
-/** The model-facing tool name a default configuration resolves to. */
 const TOOL = resolveConfig({} as never).toolName
 
-/** A session with a head, so a plugin-written `user/message` is a legal append. */
 function headed(id: string): Session {
-  const session = Session.create(id as never)
+  const session = createSession(id as never)
   session.append('step/start', { turn: 0, step: 1 })
   session.append('step/end', { turn: 0, step: 1 })
   return session
 }
 
-/** One message of a claimed batch, with an explicit source kind. */
 function sourced(text: string, kind: string): UserMessage {
   return createUserMessage({ content: [{ type: 'text', text }], source: { kind } as never }) as UserMessage
 }
@@ -72,15 +44,11 @@ interface Harness {
 }
 
 interface InstallOptions {
-  /** The load-time switch; `false` means "register nothing". */
   enabled?: boolean
-  /** The live configuration value, which can differ from the load-time one. */
   live?: boolean
-  /** The Schedule probe; omitted means the probe is not asked at all. */
   scheduleAvailable?: (() => boolean) | undefined
 }
 
-/** Install the real listener over a capture-only context. */
 function harness(options: InstallOptions = {}): Harness {
   const handlers: Array<(payload: Payload, next: () => Promise<Decision>) => Promise<Decision>> = []
   const warnings: string[] = []
@@ -115,14 +83,12 @@ function harness(options: InstallOptions = {}): Harness {
   }
 }
 
-/** Every text block of one message, in order. */
 function texts(message: UserMessage): string[] {
   return message.content
     .filter((block): block is { type: 'text', text: string } => block.type === 'text')
     .map(block => block.text)
 }
 
-/* ------------------------------------------------------------- instruction -- */
 
 describe('the instruction states the verified path, in the delivery language', () => {
   it('names the workflow tool and the evidence rule in both languages', () => {
@@ -142,14 +108,11 @@ describe('the instruction states the verified path, in the delivery language', (
   })
 
   it('is a command, not a suggestion', () => {
-    // The case this exists for is the model that already decided to answer on its own, so
-    // the block states a constraint on the shape of the turn.
     expect(scheduleVerifiedInstruction('zh', TOOL)).not.toContain('请你')
     expect(scheduleVerifiedInstruction('en', TOOL).toLowerCase()).not.toContain('could you')
   })
 })
 
-/* ---------------------------------------------------------------- delivery -- */
 
 describe('only a scheduler delivery is read as one', () => {
   it('reads the Host source kind', () => {
@@ -162,7 +125,6 @@ describe('only a scheduler delivery is read as one', () => {
   })
 })
 
-/* --------------------------------------------------------------- injection -- */
 
 describe('a scheduled turn is told to produce a verified report', () => {
   it('appends exactly one block to the delivery and none to the rest of the batch', async () => {
@@ -172,7 +134,6 @@ describe('a scheduled turn is told to produce a verified report', () => {
     const decision = await dispatch({ messages: [delivery, typed] })
     expect(decision.kind).toBe('enter')
     if (decision.kind !== 'enter') return
-    // The user's own message is handed back as the same object.
     expect(decision.messages[1]).toBe(typed)
     expect(texts(decision.messages[0]!)).toHaveLength(2)
     expect(texts(decision.messages[0]!)[1]).toBe(scheduleVerifiedInstruction('en', TOOL))
@@ -217,7 +178,6 @@ describe('a scheduled turn is told to produce a verified report', () => {
   })
 })
 
-/* ------------------------------------------------------------------ inert -- */
 
 describe('off is inert and the ordinary path is untouched', () => {
   it('registers no listener when the load-time switch is off', () => {
@@ -260,7 +220,6 @@ describe('off is inert and the ordinary path is untouched', () => {
   })
 })
 
-/* -------------------------------------------------------------- boundaries -- */
 
 describe('the boundaries a shared waterfall has to keep', () => {
   it('does not instruct a delivery inside a delegated child', async () => {
@@ -281,7 +240,6 @@ describe('the boundaries a shared waterfall has to keep', () => {
   })
 })
 
-/* --------------------------------------------------------------- appendix -- */
 
 describe('the append helper is the only writer', () => {
   it('adds the block and changes nothing else', () => {

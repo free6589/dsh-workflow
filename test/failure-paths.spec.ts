@@ -7,24 +7,7 @@ import { createEngineHarness } from './engine-harness.js'
 import { execution, failingVerification, task, verification } from './fixtures.js'
 import {runWorkflowScript, type ScriptAgent, roleOf, idOfPhase} from './helpers.js'
 
-/**
- * G-4: infrastructure failures must not delete the report.
- *
- * Before this change a child failure raised `WorkflowError(AGENT_RESULT)` with
- * the engine's default `fatal: true`; the script noticed the flag and rethrew,
- * the throw escaped the task and the guest turned the whole run into
- * `stopReason: 'error'`, so *no* per-task report existed at all. A `try/catch`
- * inside the workflow script cannot prevent that on its own — the fatal flag is
- * host-controlled — which is why the fix lives in the plugin's fatal policy:
- * classified infrastructure/setup failures stop the route chain but are
- * returned, never rethrown, and every task carries a failure category into the
- * report so a reader can tell a dead provider from work that fell short.
- */
 
-/**
- * Host config for these tests; every case uses one attempt per route.
- * @returns Resolved config used for both the request args and validation.
- */
 function config(overrides: Record<string, unknown> = {}): ReturnType<typeof resolveConfig> {
   const base = { maxConcurrency: 1, maxTasks: 4 }
   const rolesOverride = overrides.roles as Record<string, unknown> | undefined
@@ -33,24 +16,16 @@ function config(overrides: Record<string, unknown> = {}): ReturnType<typeof reso
   return resolveConfig({ ...base, roles: { ...resolved.roles, ...rolesOverride } })
 }
 
-/**
- * Build script args exactly as the plugin does, so the reported limits and the
- * agent budget always match the config the report is validated against.
- * @param overrides - role chains or caller tasks for one case.
- * @returns The `args` object the generated script consumes.
- */
 function args(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const tasks = (overrides.tasks as NormalizedTask[] | undefined) ?? [task('a')]
   const request = buildWorkflowRequest('Ship the verified result', tasks, config(overrides))
   return { ...request.args, ...overrides }
 }
 
-/** Build a roles object, omitting empty chains (config rejects an explicit empty chain). */
 const roles = (worker: unknown[], verifier: unknown[] = []) => ({ worker, verifier })
 
 const cfg = config
 
-/** The engine wraps every child failure as `WorkflowError(code: 'AGENT_RESULT')`. */
 function agentResultError(message: string): Error {
   return Object.assign(new Error(`child agent run failed: ${message}`), { code: 'AGENT_RESULT', fatal: true })
 }
@@ -92,14 +67,11 @@ describe('infrastructure failures still produce a report (G-4)', () => {
 
   it('treats a crashed child as infrastructure even when its text cannot be classified', async () => {
     const agent: ScriptAgent = async (_prompt, options) => {
-      // No status code, no timeout wording: only the engine code identifies this.
       if (roleOf(options.label) === 'worker') throw agentResultError('workflow execution failed (abort): runtime disposed')
       return verification(task('a'))
     }
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: roles([{ model: 'w1' }]) }), agent)
     expect(report.status).toBe('failed')
-    // The class stays honest ('unknown' — the text names no cause) while the
-    // category is decided by the engine code, so it is still infrastructure.
     expect(report.tasks[0]?.attempts[0]?.failure).toEqual({
       class: 'unknown',
       reason: expect.stringContaining('runtime disposed') as unknown as string,
@@ -148,8 +120,6 @@ describe('infrastructure failures still produce a report (G-4)', () => {
     )
     const byTask = Object.fromEntries(report.incomplete.map(item => [item.taskId, item.category]))
     expect(byTask).toEqual({ flaky: 'infrastructure', weak: 'quality' })
-    // T4: maxRetries is fixed at 1, so each failed task retries once: 2
-    // attempts per task, 2 failures per category.
     expect(failureSummary(report)).toEqual(expect.arrayContaining([
       { category: 'infrastructure', count: 2 },
       { category: 'quality', count: 2 },
@@ -161,9 +131,6 @@ describe('infrastructure failures still produce a report (G-4)', () => {
   })
 
   it('does not count an attempt that a later retry recovered as a failure', async () => {
-    // Round 26: a COMPLETED run used to print `Failures: 1 infrastructure` for an
-    // attempt that the retry replaced. The retry stays visible as the attempt
-    // count on the task row; the failure line names only what stayed broken.
     const only = task('flaky')
     let workerCalls = 0
     const agent: ScriptAgent = async (_prompt, options) => {
@@ -194,12 +161,9 @@ describe('infrastructure failures still produce a report (G-4)', () => {
       return verification(task('a'))
     }
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: roles([{ model: 'w1' }, { model: 'w2' }]) }), agent)
-    // The old behaviour was a bare exception; now the run always returns a
-    // report that states the status, the failed task and why it failed.
     expect(report.status).toBe('failed')
     expect(report.incomplete).toHaveLength(1)
     expect(report.errors.length).toBeGreaterThan(0)
-    // T4: maxRetries is fixed at 1, so 2 attempts x 2 routes = 4 trail rows.
     expect(report.routes.filter(entry => entry.role === 'worker')).toHaveLength(4)
     const twoRoutes = config({ roles: roles([{ model: 'w1' }, { model: 'w2' }]) })
     expect(assertWorkflowReport(report, 'Ship the verified result', twoRoutes).status).toBe('failed')
@@ -236,8 +200,6 @@ describe('infrastructure failure through the real engine (G-4)', () => {
     const engine = createEngineHarness(() => ({ reject: new Error('429 Too Many Requests') }))
     try {
       const result = await engine.run(WORKFLOW_SCRIPT, { args: runArgs() })
-      // The fatal flag on AGENT_RESULT used to escape the task and turn this
-      // into stopReason 'error' with a null value: the report vanished.
       expect(result.stopReason).toBe('completed')
       const validated = assertWorkflowReport(result.value, 'Ship the verified result', cfg())
       expect(validated.status).toBe('failed')
@@ -249,13 +211,6 @@ describe('infrastructure failure through the real engine (G-4)', () => {
   })
 })
 
-/**
- * Task-stage and pool safety nets.
- *
- * A task-stage exception is isolated to that task by its stage wrapper. A failure
- * in the shared pool itself is caught at the wave scheduler boundary and produces
- * one report row per task rather than aborting the run without a report.
- */
 describe('task-level safety nets', () => {
   const sabotage = (needle: string, replacement: string): string => {
     expect(WORKFLOW_SCRIPT).toContain(needle)
@@ -291,10 +246,6 @@ describe('task-level safety nets', () => {
   })
 
   it('does not rethrow an error merely because the engine marked it fatal', async () => {
-    // Mutation guard: restoring \`if (error?.fatal) throw error\` in the call
-    // classifier makes this run reject instead of reporting, which is G-4 all
-    // over again. The engine sets \`fatal\` on every WorkflowError, so the flag
-    // must not decide whether a report exists.
     const fatal = Object.assign(new Error('429 Too Many Requests'), { code: 'AGENT_RESULT', fatal: true })
     const run = await runWorkflowScript(WORKFLOW_SCRIPT, args(), async () => {
       throw fatal
@@ -311,17 +262,13 @@ describe('same-attempt resubmit (A)', () => {
     const agent: ScriptAgent = async (prompt, options) => {
       if (roleOf(options.label) === 'worker') {
         workerCalls += 1
-        // First call prose-answers: no structured value, like the child that
-        // fetched everything but never called the submit tool.
         if (workerCalls === 1) return null
-        // The resubmit must say why it exists and forbid redoing work.
         expect(prompt).toContain('produced no structured result')
         expect(prompt).toContain('Do NOT redo work')
         return execution('resubmitted')
       }
       return verification(t)
     }
-    // maxRetries 0: without the resubmit this task could never recover.
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: roles([{ model: 'w1' }]) }), agent)
     expect(report.status).toBe('completed')
     expect(report.tasks[0]?.status).toBe('verified')
@@ -340,8 +287,6 @@ describe('same-attempt resubmit (A)', () => {
     }
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: roles([{ model: 'w1' }]) }), agent)
     expect(report.status).toBe('failed')
-    // T4: maxRetries is fixed at 1 — the empty resubmit fails, then the retry
-    // fails the same way: 2 attempts, neither marked resubmitted.
     expect(report.tasks[0]?.attempts).toHaveLength(2)
     expect(report.tasks[0]?.attempts[0]?.resubmitted).toBeUndefined()
     expect(report.tasks[0]?.attempts[0]?.failure?.class).toBe('format-error')
@@ -359,9 +304,6 @@ describe('same-attempt resubmit (A)', () => {
     }
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: roles([{ model: 'w1' }]) }), agent)
     expect(report.status).toBe('failed')
-    // One call per route per attempt, no resubmit: a dead provider is not a
-    // missing form. T4 fixed retry (maxRetries=1) retries the failed attempt
-    // once, so 2 worker calls total.
     expect(workerCalls).toBe(2)
     expect(report.tasks[0]?.attempts[0]?.failure?.class).not.toBe('format-error')
   })

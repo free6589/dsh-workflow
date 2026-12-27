@@ -1,19 +1,5 @@
-/**
- * Session-poison guard: progress and Guardian facts must never poison the log.
- *
- * Context: two real sessions stopped opening because progress travelled as raw
- * `tool-workflow/*` session events (`ignorable != true` + unknown type = the
- * harness refuses the whole log). The fix moved all ten facts to the plugin
- * record channel (`plugin:dsh-workflow/progress/*` via `appendPluginRecord`,
- * every event `ignorable: true`). Old sessions still carry the retired names,
- * so the fold normalizes them on read — but nothing may *write* them again.
- *
- * What this pins that the fold specs do not: the fold specs read types and
- * payloads and drop the envelope, so a regression to raw appends (same new
- * names, `ignorable` missing) would pass them and still poison sessions.
- */
 import { describe, expect, it } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import type { Session as SessionType } from '@deepseek-ai/dsh-session'
 import {
   PROGRESS_AGENT_END,
@@ -33,7 +19,6 @@ import {
 } from '../src/records.js'
 import { PROGRESS_EVENT_TYPES } from '../src/progress-tab.js'
 
-/** The thirteen routed progress record names, including optional row metadata. */
 const NINE = [
   PROGRESS_RUN_START,
   PROGRESS_AGENT_START,
@@ -50,7 +35,6 @@ const NINE = [
   PROGRESS_RUN_END,
 ] as const
 
-/** The retired channel: readable through the normalizer, writable nowhere. */
 const RETIRED = [
   'tool-workflow/run-start',
   'tool-workflow/agent-start',
@@ -67,7 +51,6 @@ function envelopeOf(session: SessionType): { type: string, ignorable?: unknown }
   return session.ownEvents() as unknown as { type: string, ignorable?: unknown }[]
 }
 
-/** Record one full run through the real recorder into a real session. */
 function recordFullRun(session: SessionType): string[] {
   const warnings: string[] = []
   const recorder = createWorkflowProgressRecorder(session, {
@@ -87,27 +70,22 @@ describe('session-poison-events: progress writes never poison the log', () => {
     for (const type of NINE) {
       expect(type.startsWith('plugin:dsh-workflow/progress/')).toBe(true)
     }
-    // The routing whitelist carries the same thirteen, entry for entry: an event
-    // named only here is routed away before the fold ever sees it.
     expect([...PROGRESS_EVENT_TYPES]).toEqual([...NINE])
   })
 
   it('everything the recorder writes is ignorable (the poison property)', () => {
-    const session = Session.create('sess-poison-guard' as never)
+    const session = createSession('sess-poison-guard' as never)
     const warnings = recordFullRun(session)
     expect(warnings).toEqual([])
     const events = envelopeOf(session)
     expect(events).toHaveLength(6)
     for (const event of events) {
-      // Absent means required: a reader meeting this type without the marker
-      // must refuse the session instead of skipping the event. `true` is what
-      // keeps the two real sessions that stopped opening from recurring.
       expect(event.ignorable).toBe(true)
     }
   })
 
   it('the recorder never writes the retired tool-workflow lifecycle names', () => {
-    const session = Session.create('sess-poison-guard-names' as never)
+    const session = createSession('sess-poison-guard-names' as never)
     recordFullRun(session)
     const types = envelopeOf(session).map(event => event.type)
     expect(types).toHaveLength(6)

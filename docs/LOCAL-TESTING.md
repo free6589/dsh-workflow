@@ -2,13 +2,12 @@
 
 ## Requirements
 
-- Node.js 22+ (verified locally with Node 26.8.1)
+- Node.js `^24.22.3` or `>=26.13.1` (verified locally with Node v26.15.1)
 - npm or pnpm
-- DSH CLI `0.2.1-rc.2` (full runs) or `0.2.2-rc.3` (activation and settings projection, RSI
-  round 8)
+- DSH CLI `0.4.0-rc.1` (the version this build targets)
 - A DSH profile with `@deepseek-ai/dsh-base` / `dsh-web-app` or
-  `dsh-headless`; those bundles provide `workflow-ptc`, `subagent`, and the
-  `spawn` provider.
+  `dsh-headless`; those bundles provide the `subagents` service and the
+  `spawn` and `fork` providers.
 
 ## Install dependencies and build
 
@@ -21,7 +20,11 @@ npm run build
 ```
 
 `npm test` uses deterministic unit tests and a real DSH Loader integration
-test with a fake subagent boundary. It does not call a model.
+test with a fake subagent boundary. Most engine tests drive the plugin's own
+in-process engine: `test/engine-harness.ts` wires `createWorkflowEngine` to a
+fake subagent host, and `test/session-fixture.ts` builds DSH 0.4 `Session`
+objects from `ArraySessionData`. No upstream workflow-engine package is
+involved. The suite does not call a model.
 
 ## Install into a DSH profile (development mode)
 
@@ -63,7 +66,8 @@ The plugin accepts exactly twenty-four keys (`toolName`, `workflowDefault`, `tas
 `iterateTemplate`, `blockIntake`, `forceTeamRouting`, `scheduleVerifiedWork`, `configVersion`);
 everything else is fixed inside the plugin (`maxRetries=1`,
 `maxActiveRuns=2` per session / `8` per process) and a patch that still carries
-a removed key is rejected at load. `timeoutMs` defaults to `0` (unlimited);
+a removed key is ignored, with the key named in the load log and settings page.
+`timeoutMs` defaults to `0` (unlimited);
 `0` means unlimited. `childTimeoutMs` defaults to `7200000` (120 min, ceiling
 `7200000`, floor `1000`): one `agent()` call runs this long before the run stops
 waiting on it, while the run deadline still caps the whole run. Values are tightened by the calling profile,
@@ -72,14 +76,17 @@ not by editing this repository.
 ## Enable
 
 The bundle patch inserts the plugin row automatically, but **a row in the graph is
-not an activated plugin**. The plugin injects `workflowEngine` (the seam owned by
-`@deepseek-ai/dsh-workflow`), and that seam only exists while a workflow *provider*
-row is active. `@deepseek-ai/dsh-web-app` ships `workflow-ptc` with
-`disabled: true`, so a stock web profile leaves this plugin **pending** forever:
-`apply()` never runs, no `dsh_workflow` tool is registered, no settings namespace
-is served and no gate claims messages — while `--dump-config` still prints the row.
-Measured on DSH 0.2.1-rc.2 in t32/t33 (see
-the archived validation log).
+not an activated plugin**. The plugin declares
+`inject = ['tools', 'systemPrompt', 'subagents']`, so it activates when those
+services are composed. The DSH 0.4 base bundle, part of the web and headless
+profiles, provides the `subagent` service and the `spawn` and `fork` providers.
+DSH 0.4 has no `workflow-ptc` provider row and no `workflowEngine` service; the
+plugin runs its own in-process engine. If a profile patch still carries an old
+`workflow-ptc` row, remove it. Measured on DSH 0.4.0-rc.1 (2026-12-27, isolated
+`DSH_HOME`): `dsh plugin --profile web add "file:$PWD"` exits 0, `--dump-config`
+contains the `dsh-workflow` row, boot output is only the URL line (no `pending`,
+no `did not activate`), and `POST /api/settings/describe` lists the
+`dsh-workflow` namespace with `autoGenerate: true`.
 
 Verified activation, step by step (anyone can repeat it):
 
@@ -88,19 +95,13 @@ Verified activation, step by step (anyone can repeat it):
 dsh --profile dsh-workflow-dev --from-default-profile web
 
 # 2. install the packed plugin (adds the dependency AND the bundle row)
-dsh plugin --profile dsh-workflow-dev add ./dsh-workflow-1.3.29.tgz
+dsh plugin --profile dsh-workflow-dev add ./dsh-workflow-2.0.0.tgz
 
-# 3. re-enable a workflow provider in the profile patch
-#    <profile>/cordis.patch.yml:
-#      - id: workflow-ptc
-#        config: { provider: spawn }
-#        disabled: false
-
-# 4. start it (a new instance on its own port; never restart a running one)
+# 3. start it (a new instance on its own port; never restart a running one)
 dsh --profile dsh-workflow-dev --host 127.0.0.1 --port 3199 --no-open
 ```
 
-Acceptance for "it is really active" (all four, in this order):
+Acceptance for "it is really active" (all five, in this order):
 
 | Check | Expected |
 | --- | --- |
@@ -110,12 +111,17 @@ Acceptance for "it is really active" (all four, in this order):
 | Plugins page (web GUI) | a card `DSH Workflow`; opening it shows the same settings page |
 | a real session's `request/header.tools` | contains `dsh_workflow` |
 
-Verified again on `0.2.2-rc.3` (RSI round 8, 2026-11-18): a fresh profile created from the
-`web` template, `dsh plugin add` of this checkout (installed as a `link:` dependency), the
-`workflow-ptc` row re-enabled, then a boot on `127.0.0.1:3199` whose only output was the URL
-line — no `pending` row and no `did not activate` warning — and a settings projection with 23
-namespaces, one of them `dsh-workflow` with `autoGenerate: true`. The model-backed message
-was not run: see "Real-model smoke" for the `MISSING_CREDENTIAL` line.
+On DSH 0.4.0-rc.1 the boot output, the settings projection, the four
+`/dsh-workflow/*` routes (401 unauthenticated, handled when authenticated), and
+the twelve plugin tools in `request/header.tools` were observed in an isolated
+profile; a workflow ran to `completed` against a local mock model and once
+against a real model through a local gateway. The two Web GUI panel checks in
+the table were not repeated in that run and come from the earlier 0.2.x runs.
+
+Earlier verification on `0.2.2-rc.3` (RSI round 8, 2026-11-18) required
+re-enabling the then-shipped `workflow-ptc` row; that provider no longer exists
+in DSH 0.4. The model-backed message was not run there: see "Real-model smoke"
+for the `MISSING_CREDENTIAL` line.
 
 Traps that cost real time (all reproduced):
 
@@ -133,11 +139,12 @@ Traps that cost real time (all reproduced):
   fails with `error: too many arguments. Expected 0 arguments but got 2: headless, task`
   (and `--host` is an unknown option in a `headless` profile). Recreate the profile from the
   template whose app you want before using that form. Reproduced on `0.2.2-rc.3` (round 8).
-- **`subagentProvider` is a DSH subagent provider, not an LLM provider.** It must
-  be `spawn` or `fork` (the names the profile registers through
-  `@deepseek-ai/dsh-subagent-spawn-in-process` / `-fork-in-process`). Setting it to
-  an LLM provider id (`bifrost-completions`, …) makes every run fail closed with
-  `no subagent provider registered for "<id>"`.
+- **A subagent provider must be registered.** The plugin starts children with
+  the `spawn` provider (`@deepseek-ai/dsh-subagent-spawn-in-process`, part of
+  `dsh-base`). If the profile omits `spawn`, every run fails closed with
+  `no subagent provider registered for "spawn"`. The removed
+  `subagentProvider` config key is ignored; the plugin config no longer selects
+  a subagent provider.
 - **A symlinked plugin root does not load correctly — copy the build in instead.** Pointing
   `<profile>/node_modules/dsh-workflow` at the checkout makes Node resolve the *real*
   path, so the plugin loads the checkout's own dev copies of `@deepseek-ai/*` (`0.2.1-rc.2`)
@@ -174,22 +181,19 @@ cp "$DSH_HOME/profiles/<name>/cordis.patch.yml" \
 # 2. install the packed plugin. A *new path* every time: `dsh plugin add` with the same
 #    `file:` spec is a pnpm no-op, so an unchanged path can silently keep the old contents.
 DEST="/tmp/install-$(date +%s%N)"      # a spec this profile has never been given
-mkdir -p "$DEST" && cp dsh-workflow-1.3.29.tgz "$DEST/"
-dsh plugin --profile <name> add "$DEST/dsh-workflow-1.3.29.tgz"
+mkdir -p "$DEST" && cp dsh-workflow-2.0.0.tgz "$DEST/"
+dsh plugin --profile <name> add "$DEST/dsh-workflow-2.0.0.tgz"
 
 # 3. verify the installed bytes, not the pack
 node -p "require('$DSH_HOME/profiles/<name>/node_modules/dsh-workflow/package.json').version"
 md5sum "$DSH_HOME/profiles/<name>/node_modules/dsh-workflow/lib/client.js"
 # compare with: tar -xzOf <tgz> package/lib/client.js | md5sum
 
-# 4. re-assert the bundle layer (see the reconcile boundary below) and enable a workflow provider
+# 4. re-assert the bundle layer (see the reconcile boundary below)
 #    expected for a web profile: ["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","dsh-workflow"]
 #    (plus whatever other bundles the profile already had — a missing dsh-workflow entry means
 #    the layer was dropped, not that the install failed)
 node -p "JSON.stringify(require('$DSH_HOME/profiles/<name>/package.json').dsh.profile.bundles)"
-#   - id: workflow-ptc
-#     config: { provider: spawn }
-#     disabled: false
 
 # 5. 🔴 RESTART THE RUNNING INSTANCE — REQUIRES THE USER'S EXPLICIT AUTHORISATION.
 #    Never run this on a service the user is using without being asked to.
@@ -198,7 +202,7 @@ DSH_HOME=/home/fish/dsh-layerfs \
   /home/fish/.local/bin/dsh web --host 100.111.111.88 --port 3090 --no-open   # same flags as today
 ```
 
-After the restart, prove activation with the four checks in [Enable](#enable). A settings edit
+After the restart, prove activation with the checks in [Enable](#enable). A settings edit
 made later applies to the **next** message; the restart in step 5 is only needed for the plugin
 *build* (and for a hand-edited patch file).
 
@@ -292,18 +296,20 @@ The `remove` command removes the bundle and its layer.
 ## Troubleshooting
 
 - `no subagent provider registered for "spawn"`: the profile is missing
-  `@deepseek-ai/dsh-subagent-spawn-in-process` or the engine's provider name
-  differs. Set `provider` in the plugin config or use a profile with the base
-  composition.
-- `pending` plugin row `dsh-workflow (…): pending (waiting for service: workflowEngine)`:
-  the web app ships `workflow-ptc` as `disabled: true`, so nothing provides the
-  engine. Enable it in the profile patch (see [Enable](#enable)). `--dump-config`
-  shows the plugin row *and* the disabled provider side by side — composition is
-  not activation.
+  `@deepseek-ai/dsh-subagent-spawn-in-process` or the provider row is disabled.
+  Use a profile with the base composition.
+- A plugin row that stays `pending`, or a `did not activate` warning: check
+  that the profile composition provides `tools`, `systemPrompt`, and `subagents`.
+  `--dump-config` shows the plugin row *and* the surrounding composition side
+  by side — composition is not activation.
 - `… did not activate`: the plugin's own `resolveConfig` rejected the config and the
   line quotes the reason, for example
-  `unknown configuration key "triageModel"; accepted keys: toolName, mode, workflowDefault,
-  roles, synthesis, maxConcurrency, maxTasks, timeoutMs, configVersion`, or
+  `unknown configuration key "triageModel"; accepted keys: toolName, workflowDefault,
+  taskTitleLanguage, roles, guardianModel, synthesis, maxConcurrency, maxTasks,
+  timeoutMs, childTimeoutMs, replan, warnOnCrossRunWriteOverlap, switchOnRateLimit,
+  verificationLevel, loopEnabled, loopMaxRounds, loopFailStreak, loopIntervalMin,
+  iterateIntervalMin, iterateTemplate, blockIntake, forceTeamRouting,
+  scheduleVerifiedWork, configVersion`, or
   `synthesis must be "model" or "layered", got "deterministic"`. Two stored values are
   *repaired* on the same line instead of being refused: `synthesis: "deterministic"`
   takes effect as `layered`, and `synthesis: "model"` with an empty `roles.synthesizer`

@@ -1,22 +1,3 @@
-/**
- * Host surfaces of the loop service: the model-facing tool, the browser switch's HTTP
- * route, and the two lifecycle cleanups that keep a heartbeat from outliving its owner.
- *
- * One operation, two callers. Both the tool and the route call the same
- * {@link LoopService} method — `status` from either, `close` from either, `open` from
- * the route only. That asymmetry is the authorization: the route is a browser request
- * and therefore carries no acting Agent, so `open(request)` is a user action; the tool
- * always has an Agent, so `open` refuses before it reaches Schedule.
- *
- * Both surfaces are optional in a composition and are mounted only when the services
- * they need exist (`schedule` + `tools` for the tool, `webServer` + `connection` for the
- * route). A headless profile without Schedule therefore loads this plugin unchanged;
- * it simply gets no loop command.
- *
- * The route is guarded by the composition's own `connection.requestRejection`, the same
- * fence DSH's shipped routes use (Host/Origin check plus browser authentication), so the
- * switch cannot be driven by a cross-site request or an unauthenticated one.
- */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolveConnection, trustFenceRejection } from './connection-trust.js'
@@ -28,10 +9,8 @@ import type { LoopService, LoopSnapshot } from './loop.js'
 import { redactError } from './redact.js'
 import type { WorkflowLogger } from './run.js'
 
-/** Largest browser body this route accepts; the switch sends three short fields. */
 const MAX_BODY_BYTES = 64 * 1024
 
-/** A body past {@link MAX_BODY_BYTES}; its own answer is 413, not an internal fault. */
 class BodyTooLarge extends Error {
   constructor() {
     super(`request body exceeds ${MAX_BODY_BYTES} bytes`)
@@ -39,7 +18,6 @@ class BodyTooLarge extends Error {
   }
 }
 
-/** The route carrier slice this module registers on. */
 export interface LoopWebServer {
   register(route: {
     readonly kind: 'exact'
@@ -48,71 +26,51 @@ export interface LoopWebServer {
   }): unknown
 }
 
-/** The connection trust fence slice this module asks for a rejection. */
 export type LoopConnection = ConnectionTrustFence
 
-/**
- * The Host context slice the wiring needs.
- *
- * Typed structurally (like this repository's `SettingsFormsLike`): the plugin is an
- * external bundle, and `webServer`/`connection`/`schedule` are services its own type
- * graph does not own. `inject` is optional because a test harness may hand over the
- * services directly.
- */
 export interface LoopHostContext {
   readonly tools?: { register(tool: unknown): unknown }
   readonly webServer?: LoopWebServer
   readonly connection?: LoopConnection
   readonly get?: ((name: string) => unknown) | undefined
   readonly inject?: unknown
-  readonly on?: (event: string, listener: (request: { readonly sessionId?: unknown }) => unknown) => unknown
+  readonly on?: (event: string, listener: (request: { readonly sessionId?: unknown; readonly sessionIds?: unknown }) => unknown) => unknown
   readonly effect?: (installer: () => undefined | (() => unknown)) => unknown
 }
 
-/** Everything {@link installLoop} needs. */
 export interface InstallLoopOptions {
   readonly ctx: LoopHostContext
   readonly loop: LoopService
   readonly logger: WorkflowLogger
-  /**
-   * The self-iteration service, when the composition arms one. Mounted as its own
-   * exact route and nothing else: no tool, no unload sweep, no archive cleanup —
-   * the self-iteration beat is the repository's own workflow and deliberately
-   * outlives the plugin (`docs/knowledge/HEARTBEATS.md` §1); it is disarmed by the
-   * same switch that armed it, or through DSH's own Automation tasks.
-   */
   readonly iterate?: LoopService
 }
 
-/**
- * Mount the optional surfaces and the lifecycle cleanups.
- *
- * Cleanups, and why each exists:
- * - `workspace/session-stop` and `workspace/session-archived` both delete this session's
- *   heartbeat. Stop runs when the caller archived with `stopActivity`, archived runs
- *   after the durable write; whichever lands first removes the row and the other finds
- *   nothing, so no ordering leaves a heartbeat targeting an archived session.
- * - The unload disposer deletes **every** row this plugin owns. A heartbeat is only
- *   meaningful while the plugin that opened it is loaded; leaving one behind would be an
- *   obligation nobody owns, which is exactly the residual work this service exists to
- *   avoid. The cleanup is awaited so the disposer does not report done before the deletes
- *   were issued.
- */
 export function installLoop(options: InstallLoopOptions): void {
   const { ctx, loop, logger } = options
 
+  const forgetSession = (sessionId: string): Promise<void> => {
+    try {
+      return Promise.resolve(loop.forgetSession(sessionId)).catch((error: unknown) => {
+        logger.warn(`loop cleanup for archived session ${sessionId} failed: ${redactError(error)}`)
+      }).then(() => undefined)
+    } catch (error) {
+      logger.warn(`loop cleanup for archived session ${sessionId} failed: ${redactError(error)}`)
+      return Promise.resolve()
+    }
+  }
   const onArchived = (request: { readonly sessionId?: unknown }): void => {
     const sessionId = typeof request?.sessionId === 'string' ? request.sessionId : ''
     if (sessionId === '') return
-    void loop.forgetSession(sessionId).catch((error: unknown) => {
-      logger.warn(`loop cleanup for archived session ${sessionId} failed: ${redactError(error)}`)
-    })
+    void forgetSession(sessionId)
   }
-  // These listeners own the loop service's session cleanup, so they must share the plugin
-  // lifetime. A reload otherwise leaves the old handler attached and the next event is handled
-  // by both the stale and current plugin instance.
+  const onStopped = (request: { readonly sessionIds?: unknown }): Promise<void> => {
+    const ids = Array.isArray(request?.sessionIds)
+      ? request.sessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
+      : []
+    return Promise.all(ids.map((id) => forgetSession(id))).then(() => undefined)
+  }
   ctx.effect?.(() => {
-    const stop = ctx.on?.('workspace/session-stop', onArchived)
+    const stop = ctx.on?.('workspace/session-stop', onStopped)
     const archived = ctx.on?.('workspace/session-archived', onArchived)
     return () => {
       asDisposer(stop)?.()
@@ -142,17 +100,9 @@ export function installLoop(options: InstallLoopOptions): void {
   }
 
   mount(['schedule', 'tools'], (child) => {
-    // Registered inside `effect` so the tool is withdrawn with the fiber that mounted
-    // it (a Schedule reload restarts this child); `ctx.effect` is the only lifetime the
-    // tool registry itself gives us.
     child.effect?.(() => asDisposer(child.tools?.register(createLoopTool(loop))))
   })
 
-  // DSH 0.2.3 builds its `connection` service from a `connection.authentication` sub-service,
-  // and the service proxy refuses `this.authentication` unless the reading fiber named that
-  // sub-service in its own inject list: the read throws `cannot get property
-  // "connection.authentication" without inject` and the route answers 500. 0.2.2 has no such
-  // sub-service, so its first mount below never fires and the second one takes over.
   let routeMounted = false
   const mountRoute = (child: LoopHostContext): void => {
     if (routeMounted) return
@@ -182,29 +132,15 @@ export function installLoop(options: InstallLoopOptions): void {
       }
       return asDisposer(dispose)
     }
-    // `register` returns the route disposer; handing it to `effect` ties the route to
-    // this plugin's lifetime instead of leaving it registered after an unload.
     child.effect?.(register)
   }
-  mount(['webServer', 'connection', 'connection.authentication'], mountRoute)
+  mount(['webServer', 'connection', 'connection:authentication'], mountRoute)
   mount(['webServer', 'connection'], (child) => {
-    // A Host that provides no authentication sub-service (0.2.2) mounts here; 0.2.3 waits
-    // on the mount above, whose inject list the proxy accepts.
-    if (child.get?.('connection.authentication') !== undefined) return
+    if (child.get?.('connection:authentication') !== undefined) return
     mountRoute(child)
   })
 }
 
-/**
- * Build the model-facing tool.
- *
- * `open` is in the schema on purpose: a model that tries it gets a stated refusal with
- * the reason (only the user may open a loop) instead of a "no such action" dead end, and
- * the refusal is testable. `status` and `close` are the operations an agent may use — it
- * may report the loop and stop it, never start one on the user's behalf.
- * @param loop - the Host loop service.
- * @returns the definition to hand to `ctx.tools.register`.
- */
 export function createLoopTool(loop: LoopService) {
   return defineTool({
     name: LOOP_TOOL_NAME,
@@ -259,21 +195,17 @@ export function createLoopTool(loop: LoopService) {
       const loopState = action === 'close'
         ? await loop.close({ sessionId: requested }, agentSessionId)
         : await loop.status({ sessionId: requested })
-      // The tool output is a JSON canonical value; the snapshot is plain data, cast at
-      // this one boundary exactly as the workflow tool casts its report.
       return { ok: true, action, loop: loopState } as never
     },
   })
 }
 
-/** Tool result: the action taken plus the loop as it stands afterwards. */
 export interface LoopToolResult {
   readonly ok: boolean
   readonly action?: string
   readonly loop?: LoopSnapshot
 }
 
-/** One text block for the model; no second report format. */
 function renderLoopResult(result: LoopToolResult): string {
   const loop = result.loop
   if (loop === undefined) return 'Loop heartbeat: no state was read.'
@@ -286,23 +218,6 @@ function renderLoopResult(result: LoopToolResult): string {
   return `Loop heartbeat: open for session ${loop.sessionId} (${every}, ${rounds}; ${next}).`
 }
 
-/**
- * Answer one browser request.
- *
- * The body is one JSON object: `{ action, sessionId, intervalMinutes?, prompt? }`.
- * `open` and `close` mutate; `status` only reads. Deliberately no GET form: a status
- * read and a toggle share one body shape, so the switch has one code path.
- *
- * Exported as the production-path test seam: the page-level tests drive this exact
- * handler behind a real HTTP server with the page's own `fetch`, so a hand-mocked
- * success can never stand in for the transport (the v0.11.21 lesson).
- * @param loop - the service this route acts on.
- * @param connection - the trust fence, when the composition has one.
- * @param req - the request.
- * @param res - the response.
- * @param dispatch - action dispatch; the iterate route passes one that ignores
- *   `prompt`/`intervalMinutes`, so the stored template governs every open.
- */
 export async function handleLoopRoute(
   loop: LoopService,
   connection: LoopConnection | undefined,
@@ -343,7 +258,6 @@ export async function handleLoopRoute(
   }
 }
 
-/** Route one validated action to the shared service method. */
 async function dispatchLoopAction(
   loop: LoopService,
   action: unknown,
@@ -362,8 +276,6 @@ async function dispatchLoopAction(
     if (prompt !== undefined && typeof prompt !== 'string') {
       throw new LoopError('loop/prompt', 'prompt must be a string')
     }
-    // No actor argument: a browser request is a user action, which is exactly what
-    // `open` accepts and what an Agent-attributed caller is refused for.
     return loop.open({
       sessionId,
       ...intervalMinutes === undefined ? {} : { intervalMinutes },
@@ -373,14 +285,6 @@ async function dispatchLoopAction(
   throw new LoopError('loop/action', `unknown action ${JSON.stringify(action)}; expected open, close or status`)
 }
 
-/**
- * Route one validated action to the self-iteration service.
- *
- * The body carries only `{ action, sessionId }`: no prompt, no interval override.
- * The template persisted in the profile is the one source of the stored prompt, so
- * a stray field in a request can never arm a heartbeat that disagrees with what the
- * settings page shows.
- */
 export async function dispatchIterateAction(
   loop: LoopService,
   action: unknown,
@@ -393,7 +297,6 @@ export async function dispatchIterateAction(
   throw new LoopError('loop/action', `unknown action ${JSON.stringify(action)}; expected open, close or status`)
 }
 
-/** HTTP status for one stated loop failure. */
 function statusForLoopCode(code: string): number {
   switch (code) {
     case 'loop/user-only': return 403
@@ -404,7 +307,6 @@ function statusForLoopCode(code: string): number {
   }
 }
 
-/** Read one bounded JSON object body; `undefined` for anything else. */
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
   const raw = await new Promise<string>((resolve, reject) => {
     let size = 0
@@ -433,12 +335,10 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>
 }
 
-/** Accept a registry disposer of unknown shape, or nothing to dispose. */
 function asDisposer(value: unknown): undefined | (() => unknown) {
   return typeof value === 'function' ? value as () => unknown : undefined
 }
 
-/** JSON response with `no-store`, because a loop's state is a live fact. */
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status
   res.setHeader('content-type', 'application/json; charset=utf-8')

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { resolveConfig } from '../src/config.js'
 import { parseMemberLabel } from '../src/naming.js'
 import { REPLAN_LIMITS, mergeReplan, replanMergeSource } from '../src/replan.js'
@@ -19,18 +19,6 @@ import { createEngineHarness, type ChildAnswer, type ChildCall } from './engine-
 import { execution, verification } from './fixtures.js'
 import { roleOf, runWorkflowScript, settledWithin, taskFromPrompt, type ScriptAgent } from './helpers.js'
 
-/**
- * Mid-run replan (L2): the planner behind a run accepts a new demand without
- * restarting the round.
- *
- * Two layers are pinned here:
- *
- * - the merge itself (host, pure): what it may change, what it must refuse, and
- *   that a refusal leaves the plan byte-identical;
- * - the generated script end to end: a demand merged at a wave boundary runs in the
- *   next wave, completed tasks keep their single execution, and the report carries
- *   the plan version and the boundary ledger.
- */
 
 function config(overrides: Record<string, unknown> = {}) {
   return resolveConfig({ maxConcurrency: 4, maxTasks: 8, ...overrides })
@@ -117,7 +105,6 @@ describe('merge API: what a boundary may change', () => {
     if (outcome.ok) return
     expect(outcome.reason).toMatch(/already settled as verified/)
     expect(outcome.reason).toMatch(/preserved/)
-    // A refusal changes nothing: the caller's plan is still exactly what it was.
     expect(before.waves.map(wave => wave.map(item => item.id))).toEqual([['b'], ['c']])
     expect(before.version).toBe(1)
   })
@@ -196,9 +183,6 @@ describe('merge API: what a boundary may change', () => {
   })
 
   it('reads a task body written beside "action" (a live boundary wrote one there)', () => {
-    // The words are the live boundary child's own, copied out of the 2026-11-26 soak
-    // (`soak-pull-and-merge.txt`): it put id/title/objective beside `action` instead
-    // of under `task`, and the merge refused a demand it had understood.
     const flat = {
       action: 'add' as const,
       id: 'task-4',
@@ -214,9 +198,6 @@ describe('merge API: what a boundary may change', () => {
     expect(outcome.addedTaskIds).toEqual(['task-4'])
     expect(outcome.waves.map(wave => wave.map(item => item.id))).toEqual([['b'], ['c'], ['task-4']])
     expect(outcome.waves[2]![0]!.title).toBe('报告 CHANGELOG 与 README 行数差值')
-    // Lifting is about the nesting level only: the dependency the same child made up
-    // ("changelog_count" is a name it invented, no task has that id) is still refused
-    // and named, because a silently dropped dependency is a task that runs too early.
     const invented = { ...flat, dependsOn: ['changelog_count'] }
     const refused = mergeReplan(state(), { version: 2, edits: [invented] })
     expect(refused.ok).toBe(false)
@@ -261,7 +242,6 @@ describe('steering queue: bounded, consumed exactly once', () => {
   it('closes only its own token, so an older run cannot unsteer a newer one', () => {
     const first = openSteering('session-3')
     const second = openSteering('session-3')
-    // One queue per session: the newest run owns it.
     expect(steeringForSession('session-3')?.token).toBe(second.token)
     closeSteering(first.token)
     expect(steeringForSession('session-3')?.token).toBe(second.token)
@@ -308,26 +288,17 @@ describe('script: a demand merged at a wave boundary does not restart the round'
         ],
       ),
     )
-    // Every completed task executed exactly once: the merge kept the settled rows
-    // and only appended the new one.
     const workerIds = run.calls.filter(call => roleOf(call.label) === 'worker').map(call => taskFromPrompt(call.prompt).id)
     expect(workerIds).toEqual(['a', 'b', 'c', 'd'])
     expect(run.report.plan.version).toBe(2)
     expect(run.report.plan.waves).toEqual([['a'], ['b'], ['c'], ['d']])
     expect(run.report.tasks.map(row => row.status)).toEqual(['verified', 'verified', 'verified', 'verified'])
-    // Four waves means three boundaries: one merged, two found nothing to merge.
     expect(run.report.plan.replans?.map(row => row.decision)).toEqual(['applied', 'none', 'none'])
     expect(run.report.plan.replans?.[0]?.addedTaskIds).toEqual(['d'])
-    // P2-2 (Issue #86 audit): no two ledger rows claim the same number. The old
-    // code wrote `version + 1` on every refusal while the plan never moved, so
-    // the two `none` rows here both claimed version 3.
     expect(run.report.plan.replans?.map(row => row.version)).toEqual([2, 3, 4])
-    // Progress in the session: one member group per boundary, and a log line that
-    // names the version and the decision.
     const boundaryCall = run.calls.find(call => call.prompt.includes('REPLAN:'))
     expect(boundaryCall?.phase).toBe('规划 · 波 1 边界')
     expect(run.events.some(event => event.includes('replan v2 applied at wave 1 boundary'))).toBe(true)
-    // The report the run produced is a valid report, not just an object.
     expect(() => assertWorkflowReport(run.report, OBJECTIVE, config({ replan: true }))).not.toThrow()
   })
 
@@ -345,21 +316,11 @@ describe('script: a demand merged at a wave boundary does not restart the round'
     expect(run.report.plan.version).toBe(1)
     expect(run.report.plan.replans?.[0]?.decision).toBe('rejected')
     expect(run.report.plan.replans?.[0]?.reason).toMatch(/already settled as verified/)
-    // Work is preserved and not re-executed.
     expect(run.calls.filter(call => roleOf(call.label) === 'worker')).toHaveLength(2)
     expect(run.report.tasks.every(row => row.status === 'verified')).toBe(true)
     expect(run.report.status).toBe('completed')
   })
 
-  /**
-   * P2-2 (Issue #86 audit): a refused boundary changed nothing, so its ledger row
-   * must not claim the number a later applied merge legitimately takes. The old
-   * code wrote `version + 1` on every refusal while the plan never moved, so two
-   * consecutive refusals both claimed "version 2" and the apply that finally
-   * produced version 2 made the ledger contradict itself. Refused rows now claim
-   * a per-run decision-sequence number (never a plan version) and their reason
-   * names the plan version the boundary decided at.
-   */
   it('keeps refused boundaries from claiming a plan version the plan never reached', async () => {
     const run = await runWorkflowScript(
       WORKFLOW_SCRIPT,
@@ -367,8 +328,6 @@ describe('script: a demand merged at a wave boundary does not restart the round'
       scripted(
         { waves: [[planTask('a')], [planTask('b')], [planTask('c')], [planTask('d')]] },
         [
-          // Boundary 1 and 2 refuse: both name the settled task `a`, which the
-          // merge refuses to touch. Boundary 3 applies cleanly.
           { action: 'apply', reason: 'rewrite settled work', edits: [{ action: 'update', id: 'a', task: { title: 'Task a again' } }] },
           { action: 'apply', reason: 'rewrite settled work again', edits: [{ action: 'update', id: 'a', task: { title: 'Task a once more' } }] },
           { action: 'apply', reason: 'the demand needs E', edits: [{ action: 'add', task: planTask('e') }] },
@@ -376,24 +335,15 @@ describe('script: a demand merged at a wave boundary does not restart the round'
       ),
     )
     const rows = run.report.plan.replans ?? []
-    // Four waves open four boundaries: refuse, refuse, apply, then the last
-    // boundary finds nothing queued.
     expect(rows.map(row => row.decision)).toEqual(['rejected', 'rejected', 'applied', 'none'])
-    // The two refusals claim distinct ledger numbers (the old code gave both the
-    // same "version 2"), and the applied row carries the plan version the merge
-    // actually produced.
     expect(rows[0]!.version).not.toBe(rows[1]!.version)
     expect(rows[2]!.version).toBe(run.report.plan.version)
     expect(run.report.plan.version).toBe(2)
     expect(rows[3]!.version).not.toBe(rows[2]!.version)
-    // The refusals are marked as decisions, not plan states: the reason names
-    // the attempt and the plan version the boundary decided at.
     expect(rows[0]!.reason).toMatch(/attempt 1 at plan v1: cannot update task a: it already settled as verified/)
     expect(rows[1]!.reason).toMatch(/attempt 2 at plan v1: cannot update task a: it already settled as verified/)
-    // Every task ran exactly once, including the late addition.
     const workerIds = run.calls.filter(call => roleOf(call.label) === 'worker').map(call => taskFromPrompt(call.prompt).id)
     expect(workerIds).toEqual(['a', 'b', 'c', 'd', 'e'])
-    // And the ledger stays a valid one under the report gate.
     expect(() => assertWorkflowReport(run.report, OBJECTIVE, config({ replan: true }))).not.toThrow()
   })
 
@@ -409,15 +359,6 @@ describe('script: a demand merged at a wave boundary does not restart the round'
     expect(run.report.plan.replans).toEqual([])
   })
 
-  /**
-   * The two cases below replay, word for word, the answer a live boundary child
-   * gave on 2026-11-26 (`.rsi/evidence/inbox-steering-2026-11-26/soak-pull-and-merge.txt`).
-   * It had read the queued demand correctly and argued it correctly; the merge still
-   * refused, because the task's own fields sat beside `action` instead of under
-   * `task` and two mandatory fields were never written at all. Those are two
-   * different faults and the plan answers them differently: the nesting is lifted,
-   * the missing content is refused with the field named.
-   */
   const LIVE_BODY = {
     id: 'task-4',
     title: '报告 CHANGELOG 与 README 行数差值',
@@ -435,7 +376,6 @@ describe('script: a demand merged at a wave boundary does not restart the round'
           {
             action: 'apply',
             reason: LIVE_REASON,
-            // The live shape: the body's fields live on the edit, not under `task`.
             edits: [
               { ...LIVE_BODY, action: 'add', expectedOutput: '一行差值，带算式', acceptanceCriteria: ['差值等于 CHANGELOG 行数减 README 行数'], dependsOn: ['c'] },
             ],
@@ -471,8 +411,6 @@ describe('script: a demand merged at a wave boundary does not restart the round'
     expect(run.report.plan.version).toBe(1)
     const decision = run.report.plan.replans?.[0]
     expect(decision?.decision).toBe('rejected')
-    // The nesting was tolerated (no "no body"), and the refusal names what is
-    // missing: a task with no expected output and no criterion cannot be verified.
     expect(decision?.reason).not.toMatch(/no body/)
     expect(decision?.reason).toMatch(/missing or unusable: expectedOutput, acceptanceCriteria/)
     expect(run.report.status).toBe('completed')
@@ -480,19 +418,9 @@ describe('script: a demand merged at a wave boundary does not restart the round'
   })
 })
 
-/**
- * The boundary prompt is the only place a settled task is described to the child
- * that edits the plan. Until 2026-11-26 the script handed `replanPrompt` a bare
- * id → status map while the prompt reads `row.status` and `row.task.title`, so a
- * live boundary read every settled line as `- count-agents [undefined] ` — the
- * child could not see what had already passed, and its only evidence about the
- * settled half of the plan was a blank. This case drives the real engine (script
- * VM, twin, generated script) and pins the line the child actually reads.
- */
 describe('script: the boundary prompt names what already settled', () => {
   const OBJECTIVE = 'Ship the settled rows'
 
-  /** The role a child belongs to, read the way the panel reads it (prompt first line). */
   function roleOfCall(call: { prompt: string }): string {
     const head = call.prompt.split('\n')[0]!.trim()
     return parseMemberLabel(head, 'zh')?.role
@@ -500,7 +428,6 @@ describe('script: the boundary prompt names what already settled', () => {
       ?? ''
   }
 
-  /** Run the generated script over the real engine and the plugin's twin. */
   async function runReal(
     answer: (call: ChildCall) => ChildAnswer,
     cfg: ReturnType<typeof resolveConfig>,
@@ -538,8 +465,6 @@ describe('script: the boundary prompt names what already settled', () => {
 
     const boundary = run.children.find(call => call.prompt.includes('REPLAN:'))
     expect(boundary).toBeDefined()
-    // task `a` has already verified when the boundary asks, so the row the child
-    // reads carries both the verdict and the title the plan gave it.
     const settledLine = boundary!.prompt.split('\n').find(line => line.startsWith('- a '))
     expect(settledLine).toBe('- a [verified] Task a')
     expect(boundary!.prompt).not.toContain('undefined')
@@ -547,18 +472,6 @@ describe('script: the boundary prompt names what already settled', () => {
   })
 })
 
-/**
- * Wiring: the run itself owns the live channel.
- *
- * The queue, the pull tool and the boundary merge were all in place, but nothing
- * opened a queue any more: the entry chain that used to do it was deleted as a
- * whole, taking `openSteering` with it, so a demand queued for a live run had no
- * channel to land in. These cases pin the restored wiring at the seam that can
- * prove it without a model — the request the engine is actually handed, and the
- * module-level registry the pull tool reads — and they pin both directions of the
- * switch, because "a channel exists" and "the payload never changed for callers
- * that did not ask for one" are the two halves of the same claim.
- */
 describe('wiring: the run owns the live channel', () => {
   const OBJECTIVE = 'Ship the replanned waves'
 
@@ -600,7 +513,6 @@ describe('wiring: the run owns the live channel', () => {
     return { warn: (message: string) => { warnings.push(message) }, info: () => {} }
   }
 
-  /** Start one run against the fake engine; `steering: false` asks for no channel. */
   function begin(
     engine: WireEngine,
     warnings: string[],
@@ -608,13 +520,11 @@ describe('wiring: the run owns the live channel', () => {
   ): Promise<RunOutcome> {
     const logger = loggerWith(warnings)
     return runWorkflow({
-      // The fake engine is the whole context these cases touch: no event bus, no
-      // session store, no filesystem seam beyond the suite's scratch directories.
       ctx: { workflowEngine: engine, logger: () => logger } as never,
       config: config(options.config ?? {}),
       state: createActiveState(),
       logger,
-      agent: { session: Session.create('sess-wire' as SessionId) } as never,
+      agent: { session: createSession('sess-wire' as SessionId) } as never,
       objective: OBJECTIVE,
       callerTasks: [normalized('a')],
       resumeLister: 'skip',
@@ -638,17 +548,12 @@ describe('wiring: the run owns the live channel', () => {
     const replan = (request.args as { replan?: { enabled?: boolean, token?: string, tool?: string } }).replan
     expect(replan).toEqual({ enabled: true, token: expect.any(String), tool: STEERING_TOOL_NAME })
 
-    // The queue the pull tool reads is the one this run quotes: this is the whole
-    // wiring — a demand pressed into `dsh_steer` lands here, and the boundary
-    // child's one call takes it away.
     const queue = steeringForSession('sess-wire')
     expect(queue?.token).toBe(replan!.token)
     queue!.push('also do D')
     expect(pullSteering(replan!.token).intents.map(intent => intent.text)).toEqual(['also do D'])
     expect(pullSteering(replan!.token).intents).toEqual([])
 
-    // A demand that arrives after the last boundary is counted, never silently
-    // dropped and never carried under this token into a later run.
     queue!.push('and cover E')
     engine.runs[0]!.settle('cancelled')
     const outcome = await pending
@@ -675,8 +580,6 @@ describe('wiring: the run owns the live channel', () => {
     const pending = begin(engine, warnings, { config: { replan: false } })
     const request = await waitForStart(engine)
     expect('replan' in (request.args as Record<string, unknown>)).toBe(false)
-    // No channel, so `dsh_steer` says "no live run" instead of queueing into a
-    // run that will never visit a boundary.
     expect(steeringForSession('sess-wire')).toBeUndefined()
     engine.runs[0]!.settle('cancelled')
     await pending

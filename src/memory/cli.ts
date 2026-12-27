@@ -1,38 +1,14 @@
-/**
- * Command-line reader for the incremental memory archive.
- *
- * This is the surface a *later* session uses to answer "what has already been
- * researched?" without holding any of the state that produced the entries: it
- * reads one append-only file and prints the newest entries. It is deliberately a
- * separate executable rather than a plugin-side API so the answer is identical
- * in a fresh shell, in a new DSH session, and in a cron job:
- *
- * ```
- * node lib/memory/cli.js recent --limit 5
- * node lib/memory/cli.js path
- * node lib/memory/cli.js recent --json
- * ```
- *
- * The directory resolves the same way the writer resolves it
- * (`--dir`, then `DSH_WORKFLOW_MEMORY_DIR`, then `$DSH_HOME/memory/dsh-workflow`,
- * then `~/.dsh/memory/dsh-workflow`), so a reader never has to be told where to
- * look.
- *
- * @module dsh-workflow/memory/cli
- */
 
 import { pathToFileURL } from 'node:url'
 import { archiveDir, archiveFile, readArchive, recentArchiveDigest } from './archive.js'
 import type { ArchiveKind } from './archive.js'
 import { captainBrief, readCaptainMemory, rememberCaptainProfile } from '../captain-memory.js'
 
-/** Where the CLI writes; injectable so a test can capture the output. */
 export interface ArchiveCliIo {
   out(line: string): void
   err(line: string): void
 }
 
-/** The one-line usage text. */
 const USAGE = [
   'usage: node lib/memory/cli.js <command> [options]',
   '',
@@ -51,7 +27,6 @@ const USAGE = [
   '  --json                 print the entries as JSON',
 ].join('\n')
 
-/** Parse `--flag value` pairs, ignoring unknown flags so a typo cannot crash a reader. */
 function parseArgs(argv: readonly string[]): {
   command: 'recent' | 'path'
   limit: number
@@ -96,7 +71,6 @@ function parseArgs(argv: readonly string[]): {
   }
 }
 
-/** Words of one `profile add <text>` command, with option pairs left out. */
 function addTextOf(rest: readonly string[]): string {
   const words: string[] = []
   for (let index = 0; index < rest.length; index += 1) {
@@ -111,12 +85,6 @@ function addTextOf(rest: readonly string[]): string {
   return words.join(' ').trim()
 }
 
-/**
- * Run the archive CLI.
- * @param argv - arguments after the script name.
- * @param io - output sink (defaults to stdout/stderr).
- * @returns A process exit code (0 success, 2 usage error).
- */
 export function runArchiveCli(argv: readonly string[], io: ArchiveCliIo = {
   out: line => process.stdout.write(`${line}\n`),
   err: line => process.stderr.write(`${line}\n`),
@@ -127,8 +95,6 @@ export function runArchiveCli(argv: readonly string[], io: ArchiveCliIo = {
   }
   const parsed = parseArgs(argv)
   const dirOptions = parsed.dir === undefined ? {} : { dir: parsed.dir }
-  // The captain's sheets (round-071): same directory as the ledger, so one reader
-  // answers "what does the captain remember" without a live session.
   if (argv[0] === 'captain') {
     const brief = captainBrief(readCaptainMemory(dirOptions))
     io.out(brief === '' ? `captain memory: empty (${archiveDir(dirOptions)})` : brief)
@@ -178,7 +144,6 @@ export function runArchiveCli(argv: readonly string[], io: ArchiveCliIo = {
   return 0
 }
 
-/** True when this module is the program the runtime started. */
 function isEntryPoint(): boolean {
   const entry = process.argv[1]
   if (entry === undefined) return false

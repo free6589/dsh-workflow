@@ -1,19 +1,3 @@
-/**
- * L1 dispatcher: whitelist, prohibitions, and session lifecycle.
- *
- * The dispatcher is a pure decision layer the gate can call: it records,
- * dispatches and reclaims tasks, never executes or judges them. Task-8's
- * store (`src/taskboard/`) satisfies the `TaskReader` surface (`get`/`has`
- * by id), so the policy functions below plug straight into it; the bundled
- * `DispatcherSession` is the self-contained board until task-8 lands.
- *
- * - Four whitelisted operations pass: create, update-pending, reassign,
- *   mark-blocked.
- * - Three prohibitions are refused with explicit errors: editing completed
- *   tasks, editing running tasks, writing the verifier's verdict.
- * - Start/stop/resume: `start()` opens empty, `stop()` persists and
- *   deactivates, `resume()` reloads the persisted board.
- */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -222,7 +206,6 @@ describe('dispatcher session lifecycle', () => {
       expect(second.isActive).toBe(true)
       expect(second.get('task-1')).toMatchObject({ status: 'blocked' })
 
-      // The restored board still enforces the policy: reclaim via reassign.
       const reclaimed = await handleDispatcherRawIntent(second, {
         op: 'reassign',
         id: 'task-1',
@@ -255,7 +238,6 @@ describe('dispatcher queue: arrival order survives a restart', () => {
     try {
       const first = new DispatcherSession(dir)
       first.start()
-      // Deliberately not alphabetical: a queue is ordered by arrival, not by id.
       for (const [id, title] of [
         ['beta', 'Second in the alphabet, first in the queue'],
         ['alpha', 'First in the alphabet, second in the queue'],
@@ -271,8 +253,6 @@ describe('dispatcher queue: arrival order survives a restart', () => {
       expect(resumed.restored).toBe(true)
       expect(resumed.tasks).toBe(3)
       expect(resumed.pending).toBe(3)
-      // The store file is written sorted by id, so this order can only come
-      // from the row itself — it is the same order the first session left.
       expect(second.pending().map(task => task.id)).toEqual(['beta', 'alpha', 'gamma'])
       expect(second.list().map(task => task.id)).toEqual(['alpha', 'beta', 'gamma'])
     } finally {
@@ -283,8 +263,6 @@ describe('dispatcher queue: arrival order survives a restart', () => {
   it('refuses to rewrite a corrupt store instead of guessing (fail closed)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dispatcher-corrupt-'))
     try {
-      // A store that exists but is unreadable must never be replaced by an
-      // empty one, and the session must stay inactive after the refusal.
       writeFileSync(join(dir, 'store.jsonl'), '{not json', 'utf8')
       const session = new DispatcherSession(dir)
       const error = await resumeDispatcherBoard(session).catch((cause: unknown) => cause)
@@ -327,8 +305,6 @@ describe('dispatcher addressing: full subagent path, results to the creator', ()
       expect(session.get('task-1')).toMatchObject({ creator: 'lead', owner: 'lead/worker-1' })
       expect(resultRecipient(session.get('task-1') as DispatcherTask)).toBe('lead')
 
-      // The result address must not follow reassignment: the owner executes,
-      // the creator still receives.
       expect((await handleDispatcherRawIntent(session, {
         op: 'reassign',
         id: 'task-1',
@@ -367,7 +343,6 @@ describe('dispatcher is bookkeeping only: no execution, no judgment', () => {
       const decision = decideRawIntent(reader({ id: 'task-1', title: 'T', status: 'pending' }), { op, id: 'task-1' })
       expect(decision.ok, op).toBe(false)
       if (decision.ok) continue
-      // set-verdict is the verdict ban; everything else is outside the whitelist.
       expect(['invalid:unknown-op', 'forbidden:verdict-immutable']).toContain(decision.code)
     }
   })
@@ -375,8 +350,6 @@ describe('dispatcher is bookkeeping only: no execution, no judgment', () => {
   it('changes nothing when it refuses a completed task or a verdict write', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dispatcher-refusal-'))
     try {
-      // A completed row cannot be produced through the dispatcher (it may not
-      // execute), so the board is driven directly and the session only reads it.
       const board = await openTaskboard(dir)
       await board.create({ id: 'done-1', title: 'Done' })
       await board.claim('done-1', 'lead/agent-8')

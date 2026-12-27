@@ -14,9 +14,9 @@ every message was deleted with the front desk it belonged to.
 
 | Capability | DSH package/service | How this plugin uses it |
 |---|---|---|
-| Workflow execution | `ctx.workflowEngine` (`@deepseek-ai/dsh-workflow`) via `src/team-engine.ts` | Starts a generated plain-JavaScript orchestration script; awaits `run.result`; always disposes. For task-team runs the engine is a private twin of the runtime's own PTC engine whose `subagents` view derives each child's durable display label from its prompt's first line; on any non-PTC engine the injected engine is used unchanged. |
-| Script sandbox and child fan-out | `@deepseek-ai/dsh-workflow-ptc` | Executes the script in DSH's PTC runtime; `agent()` delegates to subagents. |
-| Subagent lifecycle | `ctx.subagents` (`@deepseek-ai/dsh-subagent`) | Provides child admission, cancellation, structured output, and teardown through the engine. |
+| Workflow execution | In-process engine (`src/workflow-engine.ts`), wired by `src/team-engine.ts` | Starts a generated plain-JavaScript orchestration script in a `node:vm` context; awaits `run.result`; always disposes. `teamWorkflowEngine()` returns a host-supplied `workflowEngine` service with `start()` when one exists (a compatibility seam) and otherwise a local `createWorkflowEngine` bound to `ctx.subagents`. |
+| Script execution and child fan-out | `node:vm` (`src/workflow-engine.ts`) and `ctx.subagents.startActivation` (`@deepseek-ai/dsh-subagent`) | Executes the script with frozen `agent`, `parallel`, `pipeline`, `phase`, `log`, and `args` globals; `agent()` starts a child through a flat activation spec and awaits the activation result. |
+| Subagent lifecycle | `ctx.subagents` (`@deepseek-ai/dsh-subagent`) | Provides child admission, cancellation, and teardown through the engine. Child output is text; a call with a `schema` gets a JSON text contract in the prompt and a validated object, or `null`. |
 | Tool registration | `ctx.tools` (`@deepseek-ai/dsh-tools`) | Registers `dsh_workflow` with typed parameters and a JSON canonical result. |
 | Prompt guidance | `ctx.systemPrompt` | Adds a short usage section explaining when the tool applies. |
 | Plugin lifecycle | Cordis effects and `ctx.effect()` | Unregisters the tool/prompt and disposes active workflow runs on unload. |
@@ -35,9 +35,10 @@ Grok Build's deep-research workflow establishes a useful pattern:
 
 This plugin adopts the strategy and the fail-closed evidence discipline, not
 the implementation. Grok Build's Rhai scripts, Rust manager, journal, budget
-leases, and pause/resume statuses are not ported. DSH's workflow engine already
-provides sandboxed script execution, bounded child counts, cancellation, and
-cleanup; the plugin adds the domain-specific plan/verify/retry/report policy.
+leases, and pause/resume statuses are not ported. The plugin's own in-process
+engine provides the bounded script execution: a `node:vm` context, a total
+child cap, cancellation, and teardown. On top of that the plugin adds the
+domain-specific plan/verify/retry/report policy.
 
 ## Execution design
 
@@ -51,7 +52,7 @@ validate objective + optional caller-supplied tasks
 build a static JS workflow script + args JSON
         |
         v
-ctx.workflowEngine.start({ script, meta, args, parent, signal })
+teamWorkflowEngine(ctx).start({ script, meta, args, parent, signal, maxTotalAgents })
         |
         +--> Plan: planner agent (if no tasks supplied) with JSON schema
         |
@@ -81,8 +82,59 @@ ctx.workflowEngine.start({ script, meta, args, parent, signal })
 redact credentials recursively -> tool canonical JSON -> text render
 ```
 
-The script is static; the objective, caller tasks, and limits cross the sandbox
-as `args` JSON data. No user text is interpolated into code.
+The script is static; the objective, caller tasks, and limits cross the engine
+boundary as `args` JSON data. No user text is interpolated into code.
+
+### In-process workflow engine (`src/workflow-engine.ts`)
+
+The engine is self-contained and imports only `node:crypto`, `node:os`, and
+`node:vm`. It exports its own types instead of importing any DSH workflow
+package: `WorkflowMeta`, `WorkflowStartRequest`, `WorkflowResult`, `WorkflowRun`,
+`WorkflowError`, `WorkflowEngine`, and the factory `createWorkflowEngine`.
+
+- **Script execution.** `vm.Script` compiles `(async () => { <script> })()` and
+  `vm.createContext` exposes frozen `agent`, `parallel`, `pipeline`, `phase`,
+  `log`, and `args` globals. `agent()` accepts only `label`, `phase`, `schema`,
+  `provider`, and `model`; any other option fails with `UNSUPPORTED_OPTION` or
+  `INVALID_ARGUMENT`. The first synchronous slice is bounded by `syncTimeoutMs`
+  (default 5000 ms). Values returned to the host are materialized into plain
+  JSON; an unserializable value ends the run with `RESULT_UNSERIALIZABLE`.
+- **Limits and cancellation.** `maxTotalAgents` backs the script's own pool with
+  `AGENT_CAP`, and `parallel()` / `pipeline()` lists have a per-call item cap
+  (`maxItemsPerCall`, default 4096). `maxConcurrentAgents` slots queue `agent()`
+  calls; an omitted value (or `0`) uses `min(16, max(1, availableParallelism() - 2))`.
+  `run.cancel()` aborts the internal signal, disposes every live activation,
+  ends in-flight children as `cancelled`, and settles `result` with
+  `stopReason: 'cancelled'` and `value: null`. `result` never rejects.
+- **Events.** The engine emits `workflow/start`, `workflow/phase`, `workflow/log`,
+  `workflow/agent-start`, `workflow/agent-end`, and `workflow/end` through
+  `ctx.emit`, with the `info = { id, meta }` and member payload shapes the
+  guardian, checkpoints, and run records already consume.
+- **Child activation.** `agent()` builds a flat DSH 0.4 activation spec:
+  `{ provider, label, prompt: [{ type: 'text', text }], parent, signal,
+  delivery: 'caller', agentOptions? }`. The provider defaults to `spawn`, and
+  `agentOptions` carries `provider` / `model` only when the call names them.
+  The engine awaits `activation.result`, reads the concatenated `type === 'text'`
+  blocks, disposes the activation on every path, and maps a start failure to
+  `AGENT_START` and a rejected result to `AGENT_RESULT`.
+- **Structured output is a text contract.** DSH 0.4 subagents return text, not
+  structured objects. When a call passes a `schema`, the engine appends an
+  `OUTPUT FORMAT` instruction and the schema JSON to the child prompt, extracts
+  JSON from the final text (the whole text, a fenced JSON block, or the first
+  balanced object), and validates it against the supported schema subset
+  (object root; `type`, `oneOf`, `properties`, `required`,
+  `additionalProperties`, `items`, `enum`, `const`). A valid answer becomes the
+  object the script receives. A missing or invalid answer, or any stop reason
+  other than `completed`, emits `agent-end` with outcome `failed` and returns
+  `null`, so the script's resubmit and `format-error` paths take over. Without
+  a schema, a completed child returns its concatenated text.
+- **Compatibility seam and child-death receipts.** `teamWorkflowEngine(ctx)`
+  returns a ctx-supplied `workflowEngine` service (or `ctx.get('workflowEngine')`)
+  when it has `start()`; otherwise it caches one local engine per ctx. Its
+  `startActivation` wrapper turns a child failure in the death families
+  (`timeout`, `connection`, `server-error`, `rate-limit`, `model-unavailable`)
+  into a rejected result carrying `CHILD_DEATH: <class>: …`, so a child that
+  died without an answer is not mistaken for one that answered badly.
 
 ### Plan
 
@@ -583,11 +635,13 @@ The bundle patch inserts one row:
       name: dsh-workflow
 ```
 
-The plugin exports `name`, `inject`, `Config`, and `apply`. It requires
-`tools`, `workflowEngine`, and `systemPrompt`; the DSH base/web/headless
-compositions provide the workflow engine and a subagent provider (`spawn`).
-If they are absent, the plugin remains pending/fails loudly rather than
-silently degrading.
+The plugin exports `name`, `inject`, `Config`, and `apply`. Its inject list is
+`['tools', 'systemPrompt', 'subagents']`; the DSH base/web/headless compositions
+provide the subagent service and the `spawn` and `fork` providers. Its system
+prompt section (`tool:dsh-workflow`) takes the `TOOL_SUBAGENT` section order
+(`ctx.systemPrompt.getSectionOrder('TOOL_SUBAGENT')`), so it sits beside the
+host's subagent guidance. If a required service is absent, the plugin remains
+pending/fails loudly rather than silently degrading.
 
 ### Settings surface
 
@@ -1084,13 +1138,14 @@ time for the six block tools.
 
 CI can run:
 
-- TypeScript typecheck, lint, unit tests with a fake workflow engine and fake
-  agent boundary;
-- engine contract tests (`test/engine-contract.spec.ts`) that run the generated
-  script against the **real** `@deepseek-ai/dsh-workflow-ptc` engine with a fake
-  subagent provider — the real `dsh-ptc-runtime`, `dsh-sandbox`, `dsh-scope`,
-  `dsh-session` and `dsh-workflow-ptc` devDependencies exist for that suite, not
-  for the published plugin;
+- TypeScript typecheck, lint, unit tests with fake subagent and fake legacy
+  workflow-engine boundaries;
+- engine contract tests (`test/engine-contract.spec.ts`,
+  `test/workflow-engine.spec.ts`) that run the generated script through the
+  plugin's own in-process engine (`createWorkflowEngine`; `test/engine-harness.ts`
+  provides a fake subagent host). No upstream workflow-engine package is
+  involved; these fixtures come from the plugin's own source and a fake subagent
+  host;
 - entry-boundary tests (`test/block-flag-baseline.spec.ts`,
   `test/block-flag.spec.ts`, `test/house-rules.spec.ts`, `test/m3-intake.spec.ts`)
   that drive `agent/pre-step` through a fake agent boundary: the default load answers

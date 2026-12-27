@@ -1,16 +1,3 @@
-/**
- * The Host trust fence, asked the same question on two DSH releases.
- *
- * DSH 0.2.2 answered through `connection.requestRejection(request)`; 0.2.3 removed that
- * method and kept `connection.admit(request)`, whose 0.2.2 implementation the removed
- * method was already a wrapper over. These cases pin the shared helper's contract:
- * - a 0.2.2 Host keeps using its own method, unchanged;
- * - a 0.2.3 Host reaches the same status through `admit()`, including its 503;
- * - a Host carrying neither, or no `connection` service at all, lets the request through.
- *
- * No Host, no DSH connection package, no network: the fake carries only the member under
- * test, which is also what keeps the helper's structural type honest.
- */
 import { describe, expect, it } from 'vitest'
 import { trustFenceRejection } from '../src/connection-trust.js'
 

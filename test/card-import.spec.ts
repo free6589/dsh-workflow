@@ -1,28 +1,7 @@
-/**
- * Task board → one run, pinned offline.
- *
- * What the projection promises:
- *
- * 1. Only `todo` cards are taken, in a stable order: the board's own order for a scan and
- *    the caller's order for a named list. Every card left out gets a line and a reason —
- *    another column, a filter, the cap.
- * 2. Acceptance criteria are read out of the card and never invented: `freeze.next` first,
- *    then a criteria section in the prompt. A card with neither is skipped, and the reason
- *    says which two places were looked in.
- * 3. The projection is the inverse of the export where the card was exported by this
- *    plugin: `Objective:`, `Expected output:`, the criteria bullets, `Constraints:` and
- *    `Write only these paths:` are read back, and the exporter's "Why it is back" tail
- *    does not become part of the objective.
- * 4. An empty board is an empty answer, not an error; a snapshot that cannot be read says
- *    so instead of throwing.
- *
- * Boundaries: pure functions over fake snapshots. No board service, no DSH context, no run.
- */
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CARD_RUN_LIMIT, criteriaFromNext, criteriaFromPrompt, planCardRun, selectCards } from '../src/card-import/index.js'
 import type { BoardCard } from '../src/card-import/index.js'
 
-/** A card as the board's snapshot carries it: only the fields this projection reads. */
 function boardCard(id: string, extra: Partial<BoardCard> = {}): BoardCard {
   return {
     id,
@@ -34,7 +13,6 @@ function boardCard(id: string, extra: Partial<BoardCard> = {}): BoardCard {
   }
 }
 
-/** A snapshot as `taskBoard.snapshot()` answers it: a revision and the task list. */
 function snapshot(tasks: unknown[]): unknown {
   return { schemaVersion: 1, revision: 7, tasks }
 }
@@ -281,7 +259,6 @@ describe('card run defaults', () => {
 })
 
 describe('a card whose summary was cut', () => {
-  /** The card a long report produces: a partial `freeze.next` plus the full prompt list. */
   const cut = {
     id: 't-cut',
     title: 'Cut card',

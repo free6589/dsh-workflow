@@ -3,16 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_ITERATE_TEMPLATE } from '../src/config.js'
 import { MAX_LOOP_PROMPT_CHARS } from '../src/loop.js'
 
-/**
- * The shipped self-iteration prompt has three homes: `docs/iterate-template.md`
- * (what a reader reads), `DEFAULT_ITERATE_TEMPLATE` in `src/config.ts` (what the
- * schema default and the whitespace fallback deliver), and the hand-written
- * settings bundle's copy, which `test/client.spec.ts` pins to the constant.
- *
- * This file closes the remaining edge — the document and the code — and states
- * the content contract the default must satisfy: the rules a round is judged by
- * cannot be dropped from the template without failing here.
- */
 
 const DOC = readFileSync(new URL('../docs/iterate-template.md', import.meta.url), 'utf8')
 const START = '<!-- iterate-template:start -->'
@@ -55,7 +45,6 @@ describe('the shipped self-iteration template', () => {
     expect(DEFAULT_ITERATE_TEMPLATE).toMatch(/Small fix/)
     expect(DEFAULT_ITERATE_TEMPLATE).toMatch(/Big change/)
     expect(DEFAULT_ITERATE_TEMPLATE).toMatch(/RESEARCH/)
-    // A big change needs the pool's approval before it is this round's work.
     expect(DEFAULT_ITERATE_TEMPLATE).toMatch(/approved in `\.rsi\/POOL\.md`/)
     expect(DEFAULT_ITERATE_TEMPLATE).toMatch(/Never cite a paper/)
     expect(DEFAULT_ITERATE_TEMPLATE).toMatch(/invented references/i)

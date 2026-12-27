@@ -1,20 +1,3 @@
-/**
- * S1 逐字引文关的钉子（`startBlock` 的第四道校验）。
- *
- * 只钉机制存在性，不钉文案、不钉批准语义：
- *
- * - CARVED-QUOTE：从用户原话里切词、只取片段、拆到两条消息、打乱词序——只要不是
- *   整句连续出现，就必须 `approval-required`。引文关是「整句连续子串」，不是关键词
- *   命中；谁把 `includes` 换成按词/按标点命中的匹配，这组用例就会放过，钉子变红。
- * - WHOLE-QUOTE：整句逐字原样出现时，引文关必须放行。放行只锁引文关本身：`approved`
- *   不是 true 时报 `not-approval`（引文关在前，所以这个码本身就证明引文关过了），
- *   `approved: true` 时落一行。
- * - 打字差异：用户把整句复制过来时折了行、多了空格（同一句话，只是空白不同），也
- *   必须放行——真话不能因为一个换行被挡回去。空白以外的差异（标点、词序、缺字）仍然
- *   不算整句。
- *
- * 每个用例都在 `.tmp/` 下的临时目录里跑，绝不碰真实 `$DSH_HOME`。
- */
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -47,13 +30,10 @@ function freshDir(): string {
   return mkdtempSync(join(scratchRoot, `case-${caseNo}-`))
 }
 
-/** 2026-01-01T00:00:00.000Z — a fixed clock, so the expiry check never interferes. */
 const T0 = 1_767_225_600_000
 
-/** 用户真实说的那一句；引文关要的是这一整句，不是其中几个词。 */
 const QUOTE = '确认，按这个切法开工吧'
 
-/** 真实批准话通常有好几个分句；切词绕过在这里最容易发生。 */
 const LONG_QUOTE = '确认，先做预览，再做校验，别碰线上'
 
 beforeEach(() => {
@@ -102,7 +82,6 @@ async function intakeError(work: Promise<unknown>): Promise<BlockIntakeError> {
   throw new Error('expected a BlockIntakeError, but the call resolved')
 }
 
-/** 引文关的判据：这条消息算不算「整句逐字出现」。用 approved=false 探，不落盘。 */
 async function refusedAsApprovalRequired(messages: string[], quote = QUOTE): Promise<string> {
   const dir = freshDir()
   const preview = previewBlocks(previewInput())

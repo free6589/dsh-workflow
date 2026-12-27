@@ -1,29 +1,10 @@
-/**
- * Round 70 / experience pack — five reader-facing fixes, pinned offline.
- *
- * Each test below fails on the pre-round-70 code and passes on this one; the
- * red/green pairs are recorded in `.rsi/evidence/round-070/`.
- *
- * 1. A cancelled run says *why* in everyday words and what survived — an unload
- *    used to read as "stopped on purpose", and nothing said "resend continues".
- * 2. The guard's conclusion is in the answer body: one fixed tail line naming the
- *    findings, that no subagent was terminated, and who ended the round.
- * 3. Child calls that were still running when the run stopped are written into the
- *    checkpoint (child id + last observed step), and the report says so.
- * 4. `/workflow status` answers with the last run's state, cause, guard conclusion,
- *    resumable checkpoint and unfinished list.
- * 5. The archive can be corrected: a later round that carried the work through
- *    leaves a `superseded by` link on the earlier cancelled/failed round.
- *
- * Boundaries: real report validator, real delivery composer, real archive writer,
- * real checkpoint writer/reader and a real `Session`; the engine and the model are
- * not involved (no clock, no network).
- */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Session, appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { workflowCommand } from '../src/command.js'
 import { deliverReport, machineLedger } from '../src/delivery/index.js'
 import { FIXED_MAX_RETRIES, resolveConfig } from '../src/config.js'
@@ -43,7 +24,6 @@ const LIMITS = { maxConcurrency: 2, maxTasks: 4 } as const
 const config = resolveConfig(LIMITS)
 const OBJECTIVE = '查一下新加坡这周的天气并给出出行建议'
 
-/** Directory the checkpoint reader resolves, pinned per test so nothing touches $HOME. */
 let scratch: string
 let previousCheckpointDir: string | undefined
 let previousArchiveDir: string | undefined
@@ -64,9 +44,7 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/* --------------------------------------------------------------- fixtures -- */
 
-/** A legal PARTIAL report: one task verified, one not — the shape an unload leaves. */
 function stoppedReport(cause: 'unloaded' | 'caller' | 'deadline' | 'engine' = 'unloaded'): WorkflowReport {
   const ok = task('a', ['天气已核验'])
   const aborted = { ...task('b', ['酒店价格已核验']), title: '酒店价格' }
@@ -102,9 +80,6 @@ function stoppedReport(cause: 'unloaded' | 'caller' | 'deadline' | 'engine' = 'u
       reason: 'interrupted: the run was stopped before this task produced a verified result',
       category: 'cancelled',
     }],
-    // The error phase and category are what `src/run.ts` records for each cause, and
-    // the delivery layer reads the category back — so the fixture has to be shaped
-    // like the real exit, not like a generic failure.
     errors: [{
       phase: cause === 'unloaded' ? 'Unloaded' : cause === 'deadline' ? 'Timeout' : 'Cancelled',
       message: 'the run was stopped in flight',
@@ -121,21 +96,14 @@ function stoppedReport(cause: 'unloaded' | 'caller' | 'deadline' | 'engine' = 'u
       maxTotalAgents: maxTotalAgentsFor(2, FIXED_MAX_RETRIES, routeBudgetFor(config)),
     },
   }, OBJECTIVE, config)
-  // `stop` is written by `src/run.ts`, after validation — the same order the run uses.
   return { ...built, stop: { cause } }
 }
 
-/**
- * A legal report with no task rows at all: the shape a run leaves when it is cut
- * before the plan produced anything. `runWorkflow` builds it through
- * `failureReport`, so this fixture does too.
- */
 function noTaskReport(cause: 'unloaded' | 'caller' = 'unloaded'): WorkflowReport {
   const built = failureReport(OBJECTIVE, config, 'Unloaded', 'the plugin was unloaded while the run was in flight', 'cancelled')
   return { ...built, stop: { cause } }
 }
 
-/** A legal COMPLETED report, for the guard line's "nobody cancelled" half. */
 function completedReport(): WorkflowReport {
   const only = task('a', ['天气已核验'])
   const checked = verification(only)
@@ -167,7 +135,6 @@ function completedReport(): WorkflowReport {
   }
 }
 
-/** One child call record as the checkpoint schema accepts it. */
 function checkpointInput(overrides: {
   status?: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
   inFlight?: { seq: number, childId?: string, lastStep: string }[]
@@ -190,21 +157,16 @@ function checkpointInput(overrides: {
   }
 }
 
-/* ------------------------------------------------------- 1. plain-language -- */
 
 describe('1 — a stopped run says why, what survived, and that resending continues', () => {
   it('names the unload in everyday words and never blames the reader', () => {
     const text = deliverReport(stoppedReport('unloaded'), { lang: 'zh' }).human
-    // The cause, stated as the reader's own question asks it.
     expect(text).toContain('插件在运行中被卸载')
     expect(text).toContain('不是超时')
     expect(text).toContain('也不是你手动停的')
-    // The tally: one finished, one not.
     expect(text).toContain('已经做完 1 项')
     expect(text).toContain('还剩 1 项没做完')
-    // The instruction, in the reader's own words.
     expect(text).toContain('原样再发一次就接着跑')
-    // And the wrong-actor advice it replaced is gone.
     expect(text).not.toContain('这次是被主动停下的')
   })
 
@@ -213,15 +175,11 @@ describe('1 — a stopped run says why, what survived, and that resending contin
     expect(english).toContain('the plugin was unloaded')
     expect(english).toContain('not a timeout')
     expect(english).toContain('1 item was finished')
-    // A deadline keeps its existing advice: that text already says "not your fault".
     const deadline = deliverReport(stoppedReport('deadline'), { lang: 'zh' }).human
     expect(deadline).toContain('这次卡在外部服务或时限上')
   })
 
   it('never calls a run with no task rows "all finished and nothing left over"', () => {
-    // The soak found this: a run cut before any task row existed printed
-    // "已经做完 0 项，没有剩下的。" — which reads as a clean sweep of no work. The
-    // tally has three cases, and zero is its own: nothing produced a result yet.
     const zh = deliverReport(noTaskReport(), { lang: 'zh' }).human
     expect(zh).toContain('还没跑出任何一项')
     expect(zh).not.toContain('没有剩下的')
@@ -232,7 +190,6 @@ describe('1 — a stopped run says why, what survived, and that resending contin
   })
 
   it('breaks the English sentences apart instead of running them together', () => {
-    // "…not a manual stop.All 1 items…" was the ledger's own output before this.
     const ledger = machineLedger(stoppedReport('unloaded'))
     expect(ledger).not.toMatch(/stop\.[A-Z]/)
     expect(ledger).toMatch(/not a manual stop\. 1 item was finished/)
@@ -248,7 +205,6 @@ describe('1 — a stopped run says why, what survived, and that resending contin
   })
 })
 
-/* ------------------------------------------------------------- 2. guard -- */
 
 describe('2 — the guard conclusion is a fixed line in the report body', () => {
   it('closes the human block with findings, "nothing killed", and who cancelled', () => {
@@ -292,19 +248,17 @@ describe('2 — end to end: a real run puts the guard line in the answer it deli
       config: resolveConfig({ maxConcurrency: 1, maxTasks: 2 }),
       state: createActiveState(),
       logger: { warn: () => {} },
-      agent: { session: Session.create('sess-exp-pack-guard' as never) } as never,
+      agent: { session: createSession('sess-exp-pack-guard' as never) } as never,
       objective: OBJECTIVE,
       callerTasks: [only],
       failureMode: 'report',
     })
     expect(outcome.ok).toBe(true)
-    // The data and the text agree, and the line is the last one a reader sees.
     expect(outcome.report.guard).toEqual({ findings: 0, terminated: 0 })
     expect(outcome.delivery?.human.split('\n').at(-1)).toBe('守卫：0 条发现，未终止任何子代理；本轮无人取消（正常跑完）。')
   })
 })
 
-/* --------------------------------------------------- 3. in-flight children -- */
 
 describe('3 — child calls cut by the stop are recorded, and the report says so', () => {
   it('keeps child id and last observed step in the checkpoint', () => {
@@ -312,7 +266,6 @@ describe('3 — child calls cut by the stop are recorded, and the report says so
       inFlight: [{ seq: 2, childId: 'child-42', lastStep: '执行' }],
     }), 1_700_000_000_000)
     expect(checkpoint.inFlight?.[0]).toMatchObject({ seq: 2, childId: 'child-42', lastStep: '执行' })
-    // The read side accepts it, checksum included.
     const reread = assertCheckpoint(JSON.parse(JSON.stringify(checkpoint)))
     expect(reread.inFlight?.[0]?.childId).toBe('child-42')
     expect(reread.inFlight?.[0]?.lastStep).toBe('执行')
@@ -339,8 +292,6 @@ describe('3 — child calls cut by the stop are recorded, and the report says so
       limits: { maxConcurrency: 2, maxRetries: 1, maxTasks: 4 },
     })
     recorder.adopt({ id: 'run-exp-1', meta: { name: '天气与酒店' } })
-    // The engine's own payload shape: a run info first, then the `WorkflowAgentInfo`
-    // member (seq, label, phase, childId) — see `emitWorkflowEvent('workflow/agent-start', info, agent)`.
     listeners.get('workflow/agent-start')?.({ id: 'run-exp-1' }, { seq: 1, label: '任务 2 · 酒店价格', phase: '执行', childId: 'child-42' })
     expect(recorder.stats.inFlight).toBe(1)
     const written = await recorder.unload('the dsh-workflow plugin was unloaded')
@@ -359,11 +310,10 @@ describe('3 — child calls cut by the stop are recorded, and the report says so
   })
 })
 
-/* ------------------------------------------------------------- 4. status -- */
 
 describe('4 — /workflow status answers from the session journal and the checkpoint', () => {
   function realSession(id: string): Session {
-    return Session.create(id as never)
+    return createSession(id as never)
   }
 
   it('reports an empty session honestly instead of guessing', async () => {
@@ -376,14 +326,8 @@ describe('4 — /workflow status answers from the session journal and the checkp
 
   it('reports the run state, the guard conclusion and the in-flight child', async () => {
     const session = realSession('status-run')
-    // The plugin's own record types, written through the real session so the fold
-    // reads exactly what a live run leaves behind.
     appendPluginRecord(session, PROGRESS_RUN_START, { runId: 'run-exp-1', name: '天气与酒店' })
     appendPluginRecord(session, PROGRESS_AGENT_START, { runId: 'run-exp-1', seq: 1, label: '任务 2 · 酒店价格', phase: '执行', childId: 'child-42' })
-    // Old sessions carry the same fact under the retired name; command.ts reads
-    // the session journal raw, so one old-name event proves the dual recognition.
-    // The retired name is outside the session map, so the write goes through the
-    // untyped surface (exactly how the old build wrote it).
     const appendLegacy = (session.append as unknown as (type: string, data: Record<string, unknown>) => unknown).bind(session)
     appendLegacy('tool-workflow/guardian-end', { runId: 'run-exp-1', cancelled: false, findingCount: 2 })
     appendPluginRecord(session, PROGRESS_GUARDIAN_END, { runId: 'run-exp-1', cancelled: false, findingCount: 2 })
@@ -418,7 +362,6 @@ describe('4 — /workflow status answers from the session journal and the checkp
     expect(result.text).toContain('Checkpointed in-flight calls: child-42 — 执行')
     expect(result.text).toContain('- Unfinished (1): b')
     expect(result.text).toContain('send the same request again')
-    // The file the status line quotes is a real, checksummed checkpoint.
     const sealedText = readFileSync(file, 'utf8')
     expect(sealedText).toContain('"checksum"')
     expect(sealedText).toContain('"inFlight"')
@@ -432,7 +375,6 @@ describe('4 — /workflow status answers from the session journal and the checkp
   })
 })
 
-/* ------------------------------------------------------------ 5. archive -- */
 
 describe('5 — the ledger can be corrected with a superseded-by link', () => {
   it('appends a correction and reads it back as one', () => {
@@ -447,9 +389,7 @@ describe('5 — the ledger can be corrected with a superseded-by link', () => {
     expect(correction?.supersedes).toBe('run:old')
     expect(correction?.supersededBy).toBe('run:new')
     expect(supersessionMap(entries).get('run:old')?.by).toBe('run:new')
-    // Repeating the same correction is a no-op, by identity.
     expect(appendSupersedeEntry({ supersedes: 'run:old', supersededBy: 'run:new' }).written).toBe(false)
-    // A correction with a missing side is refused, never written as a dangling link.
     expect(appendSupersedeEntry({ supersedes: '', supersededBy: 'run:new' }).reason).toBe('invalid')
   })
 
@@ -492,7 +432,6 @@ describe('5 — the ledger can be corrected with a superseded-by link', () => {
   })
 })
 
-/* --------------------------------------------------------------- sanity -- */
 
 describe('the fixtures this file rests on', () => {
   it('builds a partial report the real validator accepts', () => {

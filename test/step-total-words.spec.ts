@@ -1,23 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * P1① step-total-words: 顶上"第 X 步，共 7 步"的 7 是七层流程，不是任务数。
- *
- * 背景见 `docs/knowledge/DESIGN-progress-tab.md` §26.1/§26.6：`total` 恒为 7
- * （起点 → 规划 → 任务 → 子任务 → 汇合 → 验收 → 终点，共七层），而一次运行的
- * 计划任务通常只有 3 个左右。旧文案只写"第 X 步，共 7 步"，普通读者会误以为
- * 7 步 = 7 个任务。
- *
- * 最小解耦（`total` 不动）：
- *
- * 1. 顶上句点出七层含义：`progress.panel.step` 拼出"{total} 层流程 / {total} levels"；
- * 2. 任务数另起一句单独表：`progress.panel.tasks`（图上 N 个任务），与步句不在同一元素；
- * 3. 模型同时给出 `taskCount`（任务卡数），换任务数时 `total` 仍为 7。
- *
- * 普通人测试：一个不懂代码的人看到顶上两句，能说出"7 步是流程的 7 层，
- * 3 任务是图上的任务卡"，两者不混。
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
@@ -94,7 +77,6 @@ function loadBundle(): Bundle {
   })
 }
 
-/** Every element of a stub tree, depth first. */
 function walk(node: unknown, out: Element[] = []): Element[] {
   if (node === null || node === undefined || typeof node !== 'object') return out
   if (Array.isArray(node)) {
@@ -109,7 +91,6 @@ function walk(node: unknown, out: Element[] = []): Element[] {
   return out
 }
 
-/** Every string of a stub tree, in document order. */
 function texts(node: unknown, out: string[] = []): string[] {
   if (typeof node === 'string') {
     out.push(node)
@@ -125,17 +106,14 @@ function texts(node: unknown, out: string[] = []): string[] {
   return out
 }
 
-/** The readable text of one element, joined for a single comparison. */
 function textOf(node: unknown): string {
   return texts(node).join(' ').trim()
 }
 
-/** Every element carrying one data hook, in document order. */
 function hooksOf(tree: unknown, name: string): Element[] {
   return walk(tree).filter((element) => Object.prototype.hasOwnProperty.call(element.props, name))
 }
 
-/** The first element carrying one data hook, or a failure that names the hook. */
 function hookOf(tree: unknown, name: string): Element {
   const found = hooksOf(tree, name)[0]
   expect(found, `no element carries ${name}`).toBeDefined()
@@ -147,10 +125,8 @@ const progress = bundle.DSH_WORKFLOW_PROGRESS
 const zh = bundle.DSH_WORKFLOW_INTERNALS.translator('zh')
 const en = bundle.DSH_WORKFLOW_INTERNALS.translator('en')
 
-/** Local wall-clock base of every fixture, built from local parts. */
 const BASE = new Date(2026, 10, 25, 8, 2).getTime()
 
-/** One plan row plus one completed work row per plan task. */
 function runWithTasks(count: number): ProgressRun {
   const members: ProgressMember[] = [{
     seq: 1,
@@ -178,7 +154,6 @@ function runWithTasks(count: number): ProgressRun {
   return { runId: `r-tasks-${count}`, name: `任务团队 · ${count} 个任务`, anchorSeq: 1, members, details: [] }
 }
 
-/** One page, rendered against a fixed snapshot (a single pass, no clicks). */
 function pageOf(run: ProgressRun): unknown {
   const snapshot = { runs: [run], activeRun: run }
   return progress.component({
@@ -190,7 +165,6 @@ function pageOf(run: ProgressRun): unknown {
 
 describe('step-total-words: the 7 is seven process levels, the tasks are counted apart', () => {
   it('keeps total at 7 when the task count changes', () => {
-    // 1 个任务与 3 个任务：任务数换了，步总数不动——它数的是七层，不是任务。
     for (const count of [1, 3]) {
       const graph = progress.derivePanelGraph(runWithTasks(count), zh)
       expect(graph.total).toBe(7)
@@ -199,26 +173,22 @@ describe('step-total-words: the 7 is seven process levels, the tasks are counted
   })
 
   it('names the task count on the model, apart from the step count', () => {
-    // 任务卡数跟任务数走：1 个任务就是 1，3 个任务就是 3，与 total 无关。
     expect(progress.derivePanelGraph(runWithTasks(1), zh).taskCount).toBe(1)
     expect(progress.derivePanelGraph(runWithTasks(3), zh).taskCount).toBe(3)
     expect(progress.derivePanelGraph(runWithTasks(3), zh).headline.taskCount).toBe(3)
   })
 
   it('says the step sentence counts process levels, in both languages', () => {
-    // 顶上句自己点出七层含义：中文见"层流程"，英文见"levels"。
     expect(zh('progress.panel.step', { at: 4, total: 7 })).toBe('第 4 步，共 7 步（7 层流程）')
     expect(en('progress.panel.step', { at: 4, total: 7 })).toBe('Step 4 of 7 (7 levels)')
   })
 
   it('counts the tasks in their own sentence, in both languages', () => {
-    // 任务数另起一句，中英同步，钉死措辞。
     expect(zh('progress.panel.tasks', { count: 3 })).toBe('图上 3 个任务')
     expect(en('progress.panel.tasks', { count: 3 })).toBe('3 tasks in the figure')
   })
 
   it('renders the task sentence in its own place, and it moves with the tasks', () => {
-    // 任务句与步句是两个元素：任务数换了，任务句跟着换，步句的总数仍是 7。
     for (const count of [1, 3]) {
       const page = pageOf(runWithTasks(count))
       const step = hookOf(page, 'data-gw-progress-line')

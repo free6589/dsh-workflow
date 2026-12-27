@@ -6,19 +6,7 @@ import type { NormalizedTask } from '../src/types.js'
 import { execution, task, verification } from './fixtures.js'
 import { roleOf, runWorkflowScript, type ScriptAgent } from './helpers.js'
 
-/**
- * Same-attempt format resubmit for the two judging roles (verifier, supervisor).
- *
- * session-6cd6053d: a check/review child answered with an unescaped ASCII double
- * quote inside a JSON string, the host could not parse its structured output and
- * handed back `null`, and the verdict that was really `pass` was lost. The worker
- * already resubmits once inside the same attempt; the verifier and the supervisor
- * did not, so the whole task was redone (~19.5 minutes burned for one quoting
- * mistake). These cases pin the mirrored resubmit, the prompt/schema hints that
- * make the mistake rarer, and the failure text that makes it visible next time.
- */
 
-/** Host config for these cases; one attempt unless a case overrides retries. */
 function config(overrides: Record<string, unknown> = {}): ReturnType<typeof resolveConfig> {
   const base = { maxConcurrency: 1, maxTasks: 4 }
   const resolved = resolveConfig(base)
@@ -27,7 +15,6 @@ function config(overrides: Record<string, unknown> = {}): ReturnType<typeof reso
   return resolveConfig({ ...base, roles: { ...resolved.roles, ...rolesOverride } })
 }
 
-/** Build script args exactly as the plugin does for one case. */
 function args(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const tasks = (overrides.tasks as NormalizedTask[] | undefined) ?? [task('a')]
   const request = buildWorkflowRequest('Ship the verified result', tasks, config(overrides))
@@ -42,11 +29,7 @@ describe('verifier same-attempt resubmit (B1)', () => {
       if (roleOf(options.label) === 'worker') return execution('did the work')
       if (roleOf(options.label) === 'verifier') {
         verifierCalls += 1
-        // First call: the host could not parse the structured output (unescaped
-        // double quote), which the script observes as no value at all.
         if (verifierCalls === 1) return null
-        // The resubmit must not re-verify: same verdict, same evidence, quoted
-        // safely, and short enough to stay parseable.
         expect(prompt).toContain('SAME verdict')
         expect(prompt).toContain('800 characters')
         expect(prompt).toContain('single quotes')
@@ -74,12 +57,9 @@ describe('verifier same-attempt resubmit (B1)', () => {
     }
     const run = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: { verifier: [{ model: 'v1' }] } }), agent)
     expect(run.report.status).toBe('failed')
-    // One resubmit per attempt , then the normal retry policy: 2 attempts.
     expect(run.report.tasks[0]?.attempts).toHaveLength(2)
     for (const attempt of run.report.tasks[0]?.attempts ?? []) {
       expect(attempt.failure?.class).toBe('format-error')
-      // The reason has to be diagnosable from the report alone: which role, and
-      // that the structured output was missing or unparsable.
       expect(attempt.failure?.reason).toContain('verifier')
       expect(attempt.failure?.reason).toContain('structured')
     }
@@ -88,11 +68,6 @@ describe('verifier same-attempt resubmit (B1)', () => {
   })
 
   it('re-fires a verifier transport failure in the same attempt instead of failing the attempt', async () => {
-    // The second cut for a judging leg (test/judge-leg-retry.spec.ts). A 503 is
-    // a transport death: it declares route evidence, so the verifier is asked once
-    // more inside the SAME attempt instead of the retry policy re-running the
-    // worker — whose execution result is still the work that was done. Only the
-    // missing FORM case above is corridor B; a died route is this one.
     let verifierCalls = 0
     let workerCalls = 0
     const agent: ScriptAgent = async (_prompt, options) => {
@@ -102,8 +77,6 @@ describe('verifier same-attempt resubmit (B1)', () => {
       }
       if (roleOf(options.label) === 'verifier') {
         verifierCalls += 1
-        // The re-fire dies the same way, so the attempt keeps the transport class
-        // and the fixed retry policy runs (1 retry: 2 attempts).
         throw Object.assign(new Error('503 Service Unavailable'), { code: 'AGENT_RESULT', fatal: true })
       }
       throw new Error(`unexpected label ${options.label}`)
@@ -112,12 +85,9 @@ describe('verifier same-attempt resubmit (B1)', () => {
     expect(run.report.status).toBe('failed')
     expect(run.report.tasks[0]?.attempts).toHaveLength(2)
     for (const attempt of run.report.tasks[0]?.attempts ?? []) {
-      // First call + one re-fire per attempt, whatever the re-fire returned.
       expect(attempt.judgeRetried).toBe(true)
       expect(attempt.failure?.class).toBe('server-error')
     }
-    // Two attempts x two verifier calls, and the worker is paid once per attempt:
-    // that is the property this case exists to protect.
     expect(verifierCalls).toBe(4)
     expect(workerCalls).toBe(2)
   })
@@ -214,8 +184,6 @@ describe('child cap covers the resubmits', () => {
     const budget = { planner: 1, worker: 2, verifier: 2, supervisor: 1, synthesizer: 0 }
     const tasks = 3
     const retries = 1
-    // Worst case per attempt: the first call of every role may spend its whole
-    // chain again on the resubmit, so the per-attempt block counts twice.
     const perAttempt = 2 * (budget.worker + budget.verifier + budget.supervisor)
     expect(maxTotalAgentsFor(tasks, retries, budget)).toBeGreaterThanOrEqual(tasks * (retries + 1) * perAttempt)
   })

@@ -3,13 +3,13 @@
 <p align="center"><img src="docs/images/banner.svg" alt="DSH Workflow：规划、执行、核验和汇报" width="100%"></p>
 <p align="center"><strong>给 DSH 增加一套可拆分、可并行、可检查的任务工作流。</strong><br>让模型把复杂目标拆成任务，分波执行，逐项核验，再如实汇报。</p>
 <p align="center"><a href="README.md">English</a> · <a href="https://github.com/free6589/dsh-workflow/releases/latest">发布版本</a> · <a href="docs/LOCAL-TESTING.md">安装与排错</a></p>
-<p align="center"><a href="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml/badge.svg?branch=main"></a> <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white"> <img alt="DSH 0.2.x" src="https://img.shields.io/badge/DSH-0.2.x-536DFE"> <a href="https://github.com/free6589/dsh-workflow/releases/latest"><img alt="最新发布版" src="https://img.shields.io/github/v/release/free6589/dsh-workflow"></a> <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a></p>
+<p align="center"><a href="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml/badge.svg?branch=main"></a> <img alt="Node.js 24.22.3+" src="https://img.shields.io/badge/Node.js-24.22.3%2B-339933?logo=node.js&logoColor=white"> <img alt="DSH 0.4.0-rc.1" src="https://img.shields.io/badge/DSH-0.4.0--rc.1-536DFE"> <a href="https://github.com/free6589/dsh-workflow/releases/latest"><img alt="最新发布版" src="https://img.shields.io/github/v/release/free6589/dsh-workflow"></a> <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a></p>
 
 ## 它是什么？
 
 **DSH Workflow 是一个给 DSH 增加多步骤任务处理能力的插件。** 当你提出一件需要多个步骤才能完成的事情时，模型可以调用 `dsh_workflow`，把目标拆成任务、执行任务、检查结果，最后返回一份带证据的汇总。
 
-DSH 本身提供 Agent 运行环境、工具、工作流引擎和子代理服务。这个插件补上任务拆分、依赖波次、阶段检查、有限重试和结果汇报。你不用写工作流脚本，插件也不会替换 DSH。
+DSH 本身提供 Agent 运行环境、工具和子代理服务。插件自带一个进程内工作流引擎：它运行生成的 JavaScript 编排脚本，并通过 DSH 的子代理激活接口启动每个子代理。插件在此基础上补上任务拆分、依赖波次、阶段检查、有限重试和结果汇报。你不用写工作流脚本，插件也不会替换 DSH。
 
 **普通消息不会被插件拦截或改写。** 你输入的内容会原样交给模型，由模型决定是否调用 `dsh_workflow`。简单问答不需要走这套流程。
 
@@ -49,7 +49,7 @@ DSH 本身提供 Agent 运行环境、工具、工作流引擎和子代理服务
 
 ## 安装
 
-**安装要求：** Node.js 22 或更高版本；DSH `>=0.2.1-rc.2 <0.3.0`；profile 中有工作流引擎和子代理服务（标准 base / headless 套件已提供这些服务）。
+**安装要求：** Node.js `^24.22.3` 或 `>=26.13.1`；DSH `^0.4.0-rc.1`；profile 中有 `subagents` 服务和子代理提供方（默认 `spawn`；标准 base / headless 套件已包含）。
 
 先检查版本：
 
@@ -70,7 +70,7 @@ dsh --profile dsh-workflow-dev --from-default-profile headless --dump-config
 # 跟随最新代码
 dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main
 # 固定到当前发布版本
-dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v1.3.29
+dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v2.0.0
 ~~~
 
 启动或重启该 profile：
@@ -87,20 +87,11 @@ dsh --profile dsh-workflow-dev
 dsh --profile dsh-workflow-dev --dump-config | grep -A4 'dsh-workflow'
 ~~~
 
-应能看到 `id: dsh-workflow` 和 `name: DSH Workflow`。DSH 还需要成功组合 `workflowEngine` 服务；进入真实会话后，确认模型可用工具列表中出现 `dsh_workflow`。
+应能看到 `id: dsh-workflow` 和 `name: DSH Workflow`。profile 还需成功组合 `subagents` 服务；进入真实会话后，确认模型可用工具列表中出现 `dsh_workflow`。
 
 ### DSH Web 用户
 
-DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.patch.yml` 中启用已有的 `workflow-ptc` 行：
-
-~~~yaml
-- id: workflow-ptc
-  config:
-    provider: spawn
-  disabled: false
-~~~
-
-重启 Web profile，启动日志中不应再出现 `pending (waiting for service: workflowEngine)`。完整步骤见[本地测试文档](docs/LOCAL-TESTING.md)。
+DSH Web profile 不需要额外配置。旧版 DSH 自带一个默认禁用的 `workflow-ptc` 提供方行，只有启用它才会有工作流引擎；DSH 0.4 已移除这个提供方，本插件也不再依赖它。如果你以前启用过该行，可以从 `<profile>/cordis.patch.yml` 中删掉。完整步骤见[本地测试文档](docs/LOCAL-TESTING.md)。
 
 ## 第一次使用
 
@@ -139,7 +130,7 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 
 <p align="center"><img src="docs/images/architecture-overview.zh-CN.svg" alt="DSH、插件、工作流 Agent、Guardian 和结果报告之间的关系" width="100%"></p>
 
-插件把 `dsh_workflow` 注册到 DSH，通过 DSH 自带的工作流引擎启动生成的 JavaScript 工作流，再由 DSH 子代理执行任务。结果返回前会检查报告结构，并对疑似敏感值做脱敏处理。
+插件把 `dsh_workflow` 注册到 DSH，在自带的进程内引擎里运行生成的 JavaScript 编排脚本，再通过 DSH 的子代理激活接口启动子代理。脚本要求子代理返回结构化结果时，JSON Schema 会写进子代理的提示词，子代理用 JSON 文本作答；引擎解析并校验这段文本，不合格就记为一次失败尝试。结果返回前会检查报告结构，并对疑似敏感值做脱敏处理。
 
 ## 基础配置
 
@@ -219,8 +210,8 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 
 | 遇到的情况 | 检查方法 |
 |---|---|
-| 找不到 `dsh_workflow` 工具 | 重启正确的 profile，确认 bundle 行存在，并检查 DSH 是否成功组合 `workflowEngine` 和子代理服务。 |
-| Headless 能用，Web 不能用 | 按上面的说明，在 Web profile 中启用 `workflow-ptc`。 |
+| 找不到 `dsh_workflow` 工具 | 重启正确的 profile，确认 bundle 行存在，并检查 DSH 是否成功组合 `subagents` 服务且已注册提供方。 |
+| 运行启动子代理失败 | 确认 profile 注册了子代理提供方，比如 `spawn`（`@deepseek-ai/dsh-subagent-spawn-in-process`）；报错会写 `no subagent provider registered`。 |
 | 模型调用或某条路由失败 | 检查 provider ID 和模型 ID 是否存在，并查看报告中的失败类别与路由记录。 |
 | 任务没有通过验证 | 查看失败的验收标准和证据。未验证的任务不会被当成完成，最终状态会是 `partial` 或 `failed`。 |
 | 任务看起来卡住 | 检查 `timeoutMs` 和 `childTimeoutMs`。Guardian 必要时最多发送一次恢复提示；不会打断子代理正在运行的轮次，也不会取消整个工作流。 |
@@ -232,6 +223,8 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 | 路径 | 用途 |
 |---|---|
 | `src/index.ts` | 插件入口和服务注册。 |
+| `src/workflow-engine.ts` | 进程内工作流引擎：在 `node:vm` 上下文里跑编排脚本，经 DSH 子代理启动子代理。 |
+| `src/team-engine.ts` | 把引擎接到 DSH 子代理上；宿主提供旧式 `workflowEngine` 服务时优先用它。 |
 | `src/script-parts/` | 工作流规划、波次、路由、提示词和汇总。 |
 | `src/run.ts` | 运行生命周期、结果交付和资源清理。 |
 | `src/report.ts` | 报告校验和最终状态。 |
@@ -256,7 +249,7 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 <details>
 <summary><strong>版本信息与已发布标签</strong></summary>
 
-最新 DSH Workflow 版本的 package.json 已声明版本 `1.3.29`，`v1.2.4` GitHub Release 让没跑工作流会话的值班表显示真任务标题。已有的 [`v0.13.73` Release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) 发布于本次改名前，上传的安装包仍叫 `dsh-grok-workflow-0.13.73.tgz`。不要用这个标签安装 DSH Workflow。想跟最新代码，用 `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main` 从 `main` 安装；需要固定版本时使用已发布的 `v1.3.29` 标签。
+最新 DSH Workflow 版本的 package.json 已声明版本 `2.0.0`，`v1.2.4` GitHub Release 让没跑工作流会话的值班表显示真任务标题。已有的 [`v0.13.73` Release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) 发布于本次改名前，上传的安装包仍叫 `dsh-grok-workflow-0.13.73.tgz`。不要用这个标签安装 DSH Workflow。想跟最新代码，用 `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main` 从 `main` 安装；需要固定版本时使用已发布的 `v2.0.0` 标签。
 
 历史发布版本（当时使用旧包名）：`v0.1.0`、`v0.2.0`、`v0.2.1`、`v0.2.2`、`v0.2.3`、`v0.2.4`、`v0.2.5`、`v0.2.6`、`v0.2.7`、`v0.3.0`、`v0.4.0`、`v0.5.0`、`v0.5.1`、`v0.6.0`、`v0.7.0`、`v0.8.0`、`v0.9.0`、`v0.9.1`、`v0.9.2`、`v0.9.3`、`v0.9.4`、`v0.10.0`、`v0.10.1`、`v0.10.2`、`v0.11.0`、`v0.11.1`、`v0.11.2`、`v0.11.3`、`v0.11.4`、`v0.11.5`、`v0.11.6`、`v0.11.7`、`v0.11.8`、`v0.11.9`、`v0.11.10`、`v0.11.11`、`v0.11.12`、`v0.11.13`、`v0.11.14`、`v0.11.15`、`v0.11.16`、`v0.11.17`、`v0.11.18`、`v0.11.19`、`v0.11.20`、`v0.11.21`、`v0.12.0`、`v0.12.1`、`v0.12.2`、`v0.12.3`、`v0.12.4`、`v0.12.5`、`v0.12.6`、`v0.12.7`、`v0.12.8`、`v0.12.9`、`v0.12.10`、`v0.12.11`、`v0.12.12`、`v0.12.13`、`v0.12.14`、`v0.12.15`、`v0.12.16`、`v0.12.18`、`v0.12.19`、`v0.13.0`、`v0.13.1`、`v0.13.2`、`v0.13.3`、`v0.13.4`、`v0.13.5`、`v0.13.6`、`v0.13.7`、`v0.13.8`、`v0.13.9`、`v0.13.10`、`v0.13.11`、`v0.13.12`、`v0.13.13`、`v0.13.14`、`v0.13.15`、`v0.13.16`、`v0.13.17`、`v0.13.18`、`v0.13.19`、`v0.13.20`、`v0.13.21`、`v0.13.22`、`v0.13.23`、`v0.13.24`、`v0.13.25`、`v0.13.26`、`v0.13.28`、`v0.13.29`、`v0.13.30`、`v0.13.31`、`v0.13.32`、`v0.13.33`、`v0.13.34`、`v0.13.35`、`v0.13.36`、`v0.13.37`、`v0.13.38`、`v0.13.39`、`v0.13.40`、`v0.13.41`、`v0.13.42`、`v0.13.43`、`v0.13.44`、`v0.13.45`、`v0.13.46`、`v0.13.47`、`v0.13.48`、`v0.13.49`、`v0.13.50`、`v0.13.51`、`v0.13.52`、`v0.13.53`、`v0.13.54`、`v0.13.55`、`v0.13.56`、`v0.13.57`、`v0.13.58`、`v0.13.59`、`v0.13.60`、`v0.13.61`、`v0.13.63`、`v0.13.68`、`v0.13.69`、`v0.13.70`、`v0.13.72`、`v0.13.73`。未固定版本的命令跟随 `main`。GitHub 上的 `v0.2.0-rc.1` 不是正式发布版本，因为它早于发布流程，包内仍声明 `0.1.0`。`v0.13.27` 因测试门禁失败而没有发布，同一改动随 `v0.13.28` 发布。`v0.11.14` 因提交中的 `lib/` 与 `src/` 构建不一致而没有发布；需要回到这段历史时使用 `v0.11.15`。
 
@@ -264,8 +257,8 @@ DSH Web profile 默认禁用了工作流 provider。需要在 `<profile>/cordis.
 
 ## 安全与兼容性
 
-- 包声明的 DSH 兼容范围是 `engines.dsh: ">=0.2.1-rc.2 <0.3.0"`，Node.js 需要 22 或更高版本。
-- 插件复用 DSH 工作流引擎、沙箱、工具策略和子代理运行时，不绕过 DSH 审批，也不会自动获得额外权限。
+- 包声明的兼容范围是 `engines.dsh: "^0.4.0-rc.1"` 和 `engines.node: "^24.22.3 || >=26.13.1"`。
+- 插件复用 DSH 的工具策略和子代理运行时。编排脚本在插件自带的进程内 `node:vm` 上下文里运行，不在 DSH 沙箱里。插件不绕过 DSH 审批，也不会自动获得额外权限。
 - 子代理继承父会话可用的工具和权限。验证者是独立检查，不是形式证明，也不是只读沙箱。
 - 凭据脱敏属于尽力而为。不要把密钥写进任务目标、提示词或日志。
 - 项目使用 MIT 许可证，见 [LICENSE](LICENSE)。

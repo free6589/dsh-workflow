@@ -1,31 +1,13 @@
-/**
- * Faithful reproductions of the in-tree `agent/pre-step` listeners that share a
- * real DSH composition with this plugin. Provenance for every entry is the
- * installed DSH 0.2.1-rc.2 source, quoted with file:line in the header of each
- * factory. They exist so the composition test can run in CI without a DSH
- * installation; `docs/ARCHITECTURE.md` records the drift risk and the audit
- * command that re-derives this list from the installation.
- *
- * Only the decision-relevant control flow is reproduced. Reservation bookkeeping,
- * projections, narration text and persistence calls are reduced to recorded side
- * effects, because they cannot change whether a rejected batch reaches a model.
- */
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 
-/** One `agent/pre-step` listener and the placement options it registers with. */
 export interface ComposedListener {
-  /** Package that ships the listener, as installed. */
   package: string
-  /** `file:line` of the `ctx.on('agent/pre-step', …)` call. */
   provenance: string
-  /** `true` when the real listener registers with `{prepend: true}`. */
   prepend?: boolean
-  /** The listener body. */
   handler: (payload: ComposedPayload, next: () => Promise<ComposedDecision>) => Promise<ComposedDecision>
 }
 
-/** The `agent/pre-step` payload subset every listener reads. */
 export interface ComposedPayload {
   agent: ComposedAgent
   messages: UserMessage[]
@@ -34,18 +16,15 @@ export interface ComposedPayload {
   signal: AbortSignal
 }
 
-/** `PreStepDecision` as the waterfall carries it. */
 export type ComposedDecision =
   | { kind: 'reject' }
   | { kind: 'enter'; messages: UserMessage[]; startsRequestSeries?: true }
 
-/** The agent fields the listeners read: session header plus id. */
 export interface ComposedAgent {
   id: string
   session: { id: string; header: { id: string; origin?: string; parentSession?: string; agentPreset?: string } }
 }
 
-/** Deterministic user message builder used by every fixture. */
 export function message(text: string, kind: string, extra: Record<string, unknown> = {}): UserMessage {
   return createUserMessage({
     content: [{ type: 'text', text }],
@@ -53,13 +32,9 @@ export function message(text: string, kind: string, extra: Record<string, unknow
   }) as UserMessage
 }
 
-/** What the reproductions observed, for assertions. */
 export interface ComposedEffects {
-  /** Decisions each post-processing listener saw from its `next()`. */
   observed: { package: string; kind: string }[]
-  /** Context messages a listener appended to a decision. */
   appended: { package: string; kind: string; text: string }[]
-  /** Non-decision side effects (compaction, flush, goal transitions). */
   effects: { package: string; effect: string; detail?: string }[]
 }
 
@@ -75,14 +50,6 @@ function appendContext(
   return { ...decision, messages: [...decision.messages, message(text, kind)] }
 }
 
-/**
- * Archived-session gate.
- * Provenance: @deepseek-ai/dsh-api-session-controller lib/index.js:2513-2519
- * (`ArchivedSessionGate`) and the lineage walk at :2528-2540.
- *
- * Rejects **without** calling `next()`, so in a real composition it pre-empts
- * every listener registered after it (this plugin's gate included).
- */
 export function archivedSessionGate(effects: ComposedEffects, archived: string[], sessions: Map<string, ComposedAgent['session']>): ComposedListener {
   const underArchived = (agent: ComposedAgent): boolean => {
     const seen = new Set<string>()
@@ -110,18 +77,6 @@ export function archivedSessionGate(effects: ComposedEffects, archived: string[]
   }
 }
 
-/**
- * Goal-round driver.
- * Provenance: @deepseek-ai/dsh-goal-round-driver lib/index.js:291-352, source
- * predicate at :32-34 (`source.kind === 'goal' && source.round > 0`).
- *
- * Two behaviours matter for the gate:
- * - a rejected goal round is turned into `ctx.goals.block(…, 'prompt-rejected')`,
- *   so any listener that rejects a goal round has an externally visible effect;
- * - an entered goal round is forced to `startsRequestSeries: true`.
- * The reservation validation that runs before `next()` is reduced to "the round
- * is current" because it never applies to a `source.kind === 'user'` message.
- */
 export function goalRoundDriver(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-goal-round-driver',
@@ -149,7 +104,6 @@ export function goalRoundDriver(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/** Plan-mode narration. Provenance: @deepseek-ai/dsh-plan-mode lib/index.js:151-171. */
 export function planMode(effects: ComposedEffects, active: boolean): ComposedListener {
   return {
     package: 'dsh-plan-mode',
@@ -163,13 +117,6 @@ export function planMode(effects: ComposedEffects, active: boolean): ComposedLis
   }
 }
 
-/**
- * Step-pressure compaction. Provenance: @deepseek-ai/dsh-compaction-basic
- * lib/index.js:839-853.
- *
- * Compacts the surface **before** calling `next()`, so it runs its side effect
- * even for a batch this plugin later rejects; it never rewrites the decision.
- */
 export function compactionBasic(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-compaction-basic',
@@ -183,10 +130,6 @@ export function compactionBasic(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/**
- * Workspace instructions. Provenance: @deepseek-ai/dsh-agent-instructions
- * lib/index.js:1406-1424 (honours both `reject` and an empty `enter` batch).
- */
 export function agentInstructions(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-agent-instructions',
@@ -201,10 +144,6 @@ export function agentInstructions(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/**
- * Session references. Provenance: @deepseek-ai/dsh-session-reference
- * lib/index.js:470-479, registered with `{ prepend: true }`.
- */
 export function sessionReference(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-session-reference',
@@ -219,10 +158,6 @@ export function sessionReference(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/**
- * Skill invocation and catalog. Provenance: @deepseek-ai/dsh-tool-skill
- * lib/index.js:896-928 (invoked skills) and :931-… (catalog snapshot).
- */
 export function toolSkill(effects: ComposedEffects): ComposedListener[] {
   return [{
     package: 'dsh-tool-skill',
@@ -245,7 +180,6 @@ export function toolSkill(effects: ComposedEffects): ComposedListener[] {
   }]
 }
 
-/** Time context. Provenance: @deepseek-ai/dsh-time-context lib/index.js:215-227. */
 export function timeContext(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-time-context',
@@ -259,7 +193,6 @@ export function timeContext(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/** Tmux context. Provenance: @deepseek-ai/dsh-tmux-context lib/index.js:2265-2281. */
 export function tmuxContext(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-tmux-context',
@@ -273,7 +206,6 @@ export function tmuxContext(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/** Repeat-tool reminder bookkeeping. Provenance: @deepseek-ai/dsh-repeat-tool-reminder lib/index.js:2261-2265. */
 export function repeatToolReminder(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-repeat-tool-reminder',
@@ -287,7 +219,6 @@ export function repeatToolReminder(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/** Session checkpoint policy. Provenance: @deepseek-ai/dsh-session-checkpoint-policy lib/index.js:72-75. */
 export function sessionCheckpointPolicy(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-session-checkpoint-policy',
@@ -299,7 +230,6 @@ export function sessionCheckpointPolicy(effects: ComposedEffects): ComposedListe
   }
 }
 
-/** Extra context a listener appends on an `enter` decision. */
 export function authContext(effects: ComposedEffects): ComposedListener {
   return {
     package: 'dsh-client-connection',
@@ -312,12 +242,9 @@ export function authContext(effects: ComposedEffects): ComposedListener {
   }
 }
 
-/** Every in-tree listener above, in the load order a real composition produces. */
 export function inTreeListeners(effects: ComposedEffects, options: { archived?: string[]; sessions?: Map<string, ComposedAgent['session']>; planModeActive?: boolean; listenerOrder?: 'goal-driver-outer' | 'archived-outer' } = {}): ComposedListener[] {
   const archived = archivedSessionGate(effects, options.archived ?? [], options.sessions ?? new Map())
   const driver = goalRoundDriver(effects)
-  // The relative order of these two is fixed by plugin load order in a real
-  // profile; both orders are exercised because they differ observably.
   const order = options.listenerOrder === 'goal-driver-outer' ? [driver, archived] : [archived, driver]
   return [
     sessionReference(effects),

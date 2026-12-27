@@ -1,48 +1,3 @@
-/**
- * The block-intake ledger on disk: the two append-only JSONL files this module owns.
- *
- * ## Model
- *
- * - `blocks.jsonl` holds one line per **version** of an intake row. Starting the
- *   same row again appends `version + 1`; nothing is ever rewritten in place, so
- *   the ledger is a log of what was accepted, not a mutable table. The version
- *   is not the caller's to invent: the writer computes `上一版 + 1` and refuses
- *   a line that claims anything else, which is what makes "the 21st version" a
- *   real, checkable limit rather than a convention.
- * - `verdicts.jsonl` holds one line per supervisor verdict. Append-only, with
- *   no update and no delete path anywhere in this module: a veto that was later
- *   overridden is still part of the record.
- * - Every block row carries `rowHash` — the sha-256 of its own canonical JSON
- *   with `rowHash` removed. Writing validates it; reading re-derives it. A
- *   hand-edited or torn line is therefore detectable.
- *
- * ## Durability
- *
- * The same recipe as `src/taskboard/store.ts`: read the current file, build the
- * next body in memory, write it to a hidden `*.tmp` file in the same directory,
- * `fsync` it, and only then `rename` it over the target. A reader never sees a
- * half-written file, and a failed write leaves the previous file byte-identical
- * — the temporary file is removed on every failure path.
- *
- * ## Corrupt lines
- *
- * Reading never throws on a bad line. One torn or hand-edited line must not make
- * the rest of the ledger unreadable, so a bad line is skipped and reported in
- * `skipped` (line number, reason, and a truncated copy of the text) next to the
- * rows that did parse. Writing is the strict side: a row that does not validate
- * is refused before any byte is written.
- *
- * ## Write serialization
- *
- * Writes to each ledger file are serialized by a path-keyed promise queue in
- * this Node process. The queue covers the full read → version check → atomic
- * replacement transaction, not just the final rename. This prevents concurrent
- * tool calls in one plugin process from overwriting one another.
- *
- * The queue is not an inter-process lock. Two separate Node processes sharing
- * the same ledger directory still require an OS-level lock; that deployment
- * remains outside this module's current guarantee.
- */
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
@@ -57,17 +12,10 @@ import {
   type VerdictRow,
 } from './types.js'
 
-/** Where the ledger lives; `dir` wins over the environment (see `./paths.ts`). */
 export type BlockStoreOptions = BlockLedgerOptions
 
-/**
- * Per-file write queues. A queue is deliberately process-local: it serializes
- * concurrent tool calls within this plugin instance without claiming to be an
- * inter-process lock.
- */
 const ledgerWriteQueues = new Map<string, Promise<void>>()
 
-/** Run one read-modify-replace transaction after earlier writes to the same file. */
 async function serializeLedgerWrite<T>(file: string, work: () => Promise<T>): Promise<T> {
   const key = resolve(file)
   const previous = ledgerWriteQueues.get(key) ?? Promise.resolve()
@@ -81,23 +29,16 @@ async function serializeLedgerWrite<T>(file: string, work: () => Promise<T>): Pr
   }
 }
 
-/** One line the reader could not use, kept so the caller can say why. */
 export interface SkippedLedgerLine {
-  /** 1-based line number in the file. */
   line: number
-  /** Why it was skipped, in one sentence. */
   reason: string
-  /** The first 200 characters of the line, so a human can find it again. */
   text: string
 }
 
-/** Rows that parsed, plus the lines that did not (an array, so `rows[0]` still works). */
 export type BlockRowsRead = BlockRow[] & { skipped: SkippedLedgerLine[] }
 
-/** Same shape as `BlockRowsRead`, for the verdicts file. */
 export type VerdictRowsRead = VerdictRow[] & { skipped: SkippedLedgerLine[] }
 
-/** Sort object keys so a hash is reproducible offline, with no spaces anywhere. */
 export function canonicalJson(value: unknown): string {
   if (value === null || value === undefined) return 'null'
   if (typeof value !== 'object') return JSON.stringify(value) ?? 'null'
@@ -108,36 +49,20 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
 }
 
-/** Lower-case hex sha-256 of a UTF-8 string. */
 export function sha256Hex(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-/**
- * The row's own hash: sha-256 over its canonical JSON with `rowHash` removed.
- * @param row - the row to hash; its current `rowHash` is ignored.
- */
 export function rowHashOf(row: BlockRow): string {
   const payload: Record<string, unknown> = { ...row }
   delete payload['rowHash']
   return sha256Hex(canonicalJson(payload))
 }
 
-// ---------------------------------------------------------------------------
-// Validation: strict on the write path, lenient (skip) on the read path.
-// ---------------------------------------------------------------------------
 
 const APPROVAL_KINDS = new Set(['preview', 'user', 'question-reply', 'request', 'operator', 'policy'])
-/** Statuses a writer may produce. */
 const BLOCK_STATUSES = new Set(['open', 'accepted'])
-/**
- * `vetoed` is retired: no code writes it and the writer refuses it. A row written before
- * the retirement, or by hand from the documented row shape, may still carry it, and the
- * reader must parse that row — a skipped line would hide the block's newest version and
- * leave its previous one showing.
- */
 const LEGACY_BLOCK_STATUSES = new Set(['vetoed'])
-/** What the reader accepts: what a writer may produce, plus the retired value. */
 const READABLE_BLOCK_STATUSES = new Set([...BLOCK_STATUSES, ...LEGACY_BLOCK_STATUSES])
 const BLOCK_EXECUTIONS = new Set(['foreman', 'workflow'])
 const VERDICT_OUTCOMES = new Set(['pass', 'veto', 'skipped'])
@@ -250,9 +175,6 @@ function assertVerdictRow(row: VerdictRow): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// File primitives.
-// ---------------------------------------------------------------------------
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -271,11 +193,6 @@ async function readTextIfExists(file: string): Promise<string> {
   }
 }
 
-/**
- * Append one line atomically: current body + new line → hidden `*.tmp` → fsync →
- * rename over the target. Any failure removes the temporary file and rethrows,
- * leaving the previous file exactly as it was.
- */
 async function appendLineAtomic(file: string, line: string): Promise<void> {
   const dir = dirname(file)
   try {
@@ -312,14 +229,9 @@ async function appendLineAtomic(file: string, line: string): Promise<void> {
       await dirHandle.close()
     }
   } catch {
-    // The rename already landed; the directory fsync is best-effort.
   }
 }
 
-/**
- * Read one JSONL ledger. A line that does not parse, does not validate, or whose
- * hash does not match is skipped into `skipped` — never thrown.
- */
 async function readLedger<T>(
   file: string,
   parse: (raw: unknown, line: number) => T,
@@ -369,29 +281,7 @@ function latestById(rows: readonly BlockRow[], id: string): BlockRow | undefined
   return best
 }
 
-// ---------------------------------------------------------------------------
-// Public read/write API.
-// ---------------------------------------------------------------------------
 
-/**
- * Append one version of an intake row.
- *
- * The writer owns the version: it is `上一版 + 1`, and a row claiming any other
- * number is refused (`invalid`) rather than silently renumbered, because a
- * caller that read a stale version must be told, not guessed around. Above
- * `versionsPerBlock` appended versions the ledger refuses with `version-limit`.
- *
- * `rowHash` may be left empty (the writer stamps it) but, when supplied, it must
- * already be the hash of the row as written.
- * @param row - the row to append; `version` must be the next one for its id.
- * @param options - ledger directory.
- * @returns The row as written, `rowHash` stamped.
- */
-/**
- * Validate and append one row using a snapshot read while the caller holds the
- * per-file queue. The read, next-version decision, and replacement are one
- * serialized transaction for this process.
- */
 async function appendBlockRowFromSnapshot(
   row: BlockRow,
   options: BlockStoreOptions,
@@ -421,10 +311,6 @@ async function appendBlockRowFromSnapshot(
   return final
 }
 
-/**
- * Append one version of a block row. The complete read → version check →
- * atomic replacement is serialized against other writes to this file.
- */
 export async function appendBlockRow(row: BlockRow, options: BlockStoreOptions = {}): Promise<BlockRow> {
   assertBlockRow(row, BLOCK_STATUSES)
   const file = blocksFile(options)
@@ -434,11 +320,6 @@ export async function appendBlockRow(row: BlockRow, options: BlockStoreOptions =
   })
 }
 
-/**
- * Atomically create the first row for a session + split, or reuse the row another
- * concurrent start already created. This keeps startBlock's idempotency check in
- * the same transaction as the initial append.
- */
 export async function appendBlockRowIfSplitMissing(
   row: BlockRow,
   options: BlockStoreOptions = {},
@@ -458,12 +339,10 @@ export async function appendBlockRowIfSplitMissing(
   })
 }
 
-/** Every usable block row, in file order, plus the lines that were skipped. */
 export async function readBlockRows(options: BlockStoreOptions = {}): Promise<BlockRowsRead> {
   return readLedger(blocksFile(options), parseBlockRow)
 }
 
-/** The current (highest-version) row for this session + split, if one was accepted. */
 export async function findBlockBySplit(
   sessionId: string,
   splitHash: string,
@@ -478,19 +357,11 @@ export async function findBlockBySplit(
   return best
 }
 
-/** The current (highest-version) row for one block id, if it exists. */
 export async function getBlockRow(blockId: string, options: BlockStoreOptions = {}): Promise<BlockRow | undefined> {
   const rows = await readBlockRows(options)
   return latestById(rows, blockId)
 }
 
-/**
- * Append one supervisor verdict.
- *
- * Append-only by construction: this module has no update or delete path for
- * verdicts, so a second verdict on the same attempt is a second line, and the
- * first line stays byte-identical.
- */
 export async function appendVerdictRow(
   row: VerdictRow,
   options: BlockStoreOptions = {},
@@ -503,12 +374,10 @@ export async function appendVerdictRow(
   })
 }
 
-/** Every usable verdict row, in file order, plus the lines that were skipped. */
 export async function readVerdictRows(options: BlockStoreOptions = {}): Promise<VerdictRowsRead> {
   return readLedger(verdictsFile(options), parseVerdictRow)
 }
 
-/** One block's verdicts, oldest attempt first. */
 export async function verdictsFor(
   blockId: string,
   options: BlockStoreOptions = {},

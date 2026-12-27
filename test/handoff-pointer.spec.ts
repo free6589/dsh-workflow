@@ -1,17 +1,3 @@
-/**
- * One evidence rule, two handoffs.
- *
- * The report-side contract (`src/handoff/contract.ts`) and the block desk's
- * second check (`src/supervisor/checks.ts`) now ask the same question of the
- * same string. This file pins that agreement from both ends: the shared rule's
- * answer for one string, the contract's verdict on that string, the desk's
- * verdict on a four-line handoff carrying it, and the close that proceeds
- * anyway.
- *
- * The desk's consequence is deliberately not the contract's: prose is
- * downgraded and annotated, never vetoed, and only an empty row fails. Those
- * are asserted as behaviour, not described.
- */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -29,7 +15,6 @@ import {
 import { runDeterministicChecks } from '../src/supervisor/checks.js'
 import { runBlockSupervisor } from '../src/supervisor/index.js'
 
-/* ------------------------------------------------------------------ ledger -- */
 
 let ledgerDir = ''
 
@@ -40,10 +25,9 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch { /* already gone */ }
+  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch {  }
 })
 
-/* ------------------------------------------------------------------- rows -- */
 
 const CRITERION = '证据行有判据'
 
@@ -90,10 +74,8 @@ function tasks(): BlockTaskRow[] {
   }]
 }
 
-/** The artifact seam: every declared path exists, so only the evidence row varies. */
 const exists = (): boolean => true
 
-/** A four-line handoff whose second row is the one under test. */
 function handoffWith(evidence: string): string {
   return [
     '做了什么：把证据判据抽成共用函数，两侧都调它',
@@ -103,13 +85,11 @@ function handoffWith(evidence: string): string {
   ].join('\n')
 }
 
-/** The catalogue key the shared rule answers with, flattened for a table. */
 function codeOf(text: string): string {
   const judged = judgeEvidenceText(text)
   return judged.verifiable ? `verifiable:${Object.keys(judged.pointer)[0]}` : judged.code
 }
 
-/** How the contract reads the same string: marked `unverified` or not. */
 function contractMarks(text: string): boolean {
   const contract = assertHandoffContract({
     conclusion: '结论',
@@ -120,7 +100,6 @@ function contractMarks(text: string): boolean {
   return contract.evidence[0]!.unverified !== undefined
 }
 
-/* ------------------------------------------------------- the shared rule -- */
 
 describe('the shared rule: what counts as evidence', () => {
   it('accepts a path, a command and a checkpoint id, and nothing else', () => {
@@ -148,7 +127,6 @@ describe('the shared rule: what counts as evidence', () => {
   })
 })
 
-/* ----------------------------------------------------------- contract side -- */
 
 describe('the contract reads a string through the same rule', () => {
   it('marks exactly the strings the shared rule rejects', () => {
@@ -177,7 +155,6 @@ describe('the contract reads a string through the same rule', () => {
   })
 })
 
-/* --------------------------------------------------------------- line side -- */
 
 describe('the desk reads a whole evidence row', () => {
   it('takes a pointer that sits inside a sentence', () => {
@@ -201,7 +178,6 @@ describe('the desk reads a whole evidence row', () => {
   })
 })
 
-/* --------------------------------------------------------------- desk side -- */
 
 describe('check 2 on the desk: downgrade, not veto', () => {
   it('passes a row that points back at something, silently', () => {
@@ -249,7 +225,6 @@ describe('check 2 on the desk: downgrade, not veto', () => {
   })
 
   it('leaves an old length-only handoff passing, with exactly one annotation', () => {
-    // A four-line handoff written before the rule existed: real text, no pointer.
     const result = runDeterministicChecks({
       row: rowOf(blockOf()),
       block: blockOf(),
@@ -270,7 +245,6 @@ describe('check 2 on the desk: downgrade, not veto', () => {
   })
 })
 
-/* ------------------------------------------------------------ close path -- */
 
 describe('a downgraded row does not block the close', () => {
   it('settles the verdict instead of vetoing, and keeps the annotation in the answer', async () => {
@@ -285,8 +259,6 @@ describe('a downgraded row does not block the close', () => {
       handoff: handoffWith('证据：我跑过了整个测试集'),
       tasks: tasks(),
       exists,
-      // The judge is off for this case: what is under test is the deterministic
-      // gate letting the close through, not the model's reading of it.
       judge: false,
       dir: ledgerDir,
     })
@@ -304,8 +276,6 @@ describe('a downgraded row does not block the close', () => {
 
 describe('a checkpoint id has to look like one', () => {
   it('does not take a bare word as an id', () => {
-    // Two ASCII words are read as a command, which is the boundary this rule states
-    // rather than hides; a single word is nobody's command and nobody's id.
     for (const line of ['证据：done', '证据：tests', '证据：passed']) {
       expect(judgeEvidenceLine(line).verifiable, line).toBe(false)
     }

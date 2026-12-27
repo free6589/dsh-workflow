@@ -6,27 +6,14 @@ import {
 } from '../src/config.js'
 import { apply } from '../src/index.js'
 
-/**
- * P1 synthesis fallback (T4): `deterministic` was removed from the schema and
- * `model` requires a chain, so both recoverable mismatches repair to
- * `layered`; everything else still fails hard (R-06).
- *
- * Mutation meaning: removing the repair — or widening it to swallow other
- * errors — must fail this file: the a/b cases assert a repaired value where
- * the pinned rule demands a throw, and the throw cases assert the repair
- * refuses to touch anything it must not.
- */
 describe('config synthesis fallback (P1)', () => {
   it('repairs (a): non-empty synthesizer chain + deterministic takes effect as layered', () => {
     const raw = { roles: { synthesizer: [{ model: 'writer' }] }, synthesis: 'deterministic' } as never
-    // The pinned hard-fail rule still throws: the repair is a load-time twin,
-    // not a weakening of `resolveConfig` itself.
     expect(() => resolveConfig(raw)).toThrow(/synthesis must be "model" or "layered"/)
     const { repaired, warnings } = repairSynthesisInconsistency(raw)
     expect(repaired.synthesis).toBe('layered')
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('已按 layered 生效，请在设置页确认')
-    // The repaired shape resolves and activates.
     const config = resolveConfig(repaired)
     expect(config.synthesis).toBe('layered')
     expect(config.roles.synthesizer).toEqual([{ model: 'writer' }])
@@ -58,16 +45,12 @@ describe('config synthesis fallback (P1)', () => {
   })
 
   it('does not touch or swallow any other error (R-06 stays hard fail)', () => {
-    // Unknown key: the repair must not normalize it away.
     const unknown = { nope: 1 } as never
     const kept = repairSynthesisInconsistency(unknown)
     expect(kept.warnings).toEqual([])
     expect(kept.repaired).toBe(unknown)
     expect(() => resolveConfig(kept.repaired)).toThrow(/unknown configuration key/)
 
-    // Out-of-range number with an otherwise repairable shape: repair fires on
-    // the mismatch, but resolving the repaired shape still throws on the
-    // number — exactly what `apply()` relies on to stay hard fail.
     const badNumber = {
       synthesis: 'model',
       maxConcurrency: 0,
@@ -76,7 +59,6 @@ describe('config synthesis fallback (P1)', () => {
     expect(repaired.synthesis).toBe('layered')
     expect(() => resolveConfig(repaired)).toThrow(/maxConcurrency must be an integer/)
 
-    // Malformed chain entry is not a mismatch shape at all.
     const badChain = { roles: { worker: [{ model: '' }] } } as never
     expect(repairSynthesisInconsistency(badChain).warnings).toEqual([])
     expect(() => resolveConfig(badChain)).toThrow(/non-empty model id/)
@@ -95,13 +77,6 @@ describe('config synthesis fallback (P1)', () => {
   })
 })
 
-/**
- * `apply()` load-time twin of the repair: the two recoverable mismatches warn
- * (with 请在设置页确认) and keep the tool/gate/settings surface alive, while
- * anything else still throws at load (R-06). Deleting the `try/catch` in
- * `readConfig` fails the first two cases; widening the repair to swallow other
- * errors fails the third.
- */
 describe('apply() load-time synthesis fallback (P1)', () => {
   interface FakeTool { name: string }
   class FakeCtx {
@@ -124,8 +99,6 @@ describe('apply() load-time synthesis fallback (P1)', () => {
       info: (message: string) => { this.infos.push(message) },
     })
     effect = (installer: () => unknown) => installer()
-    // Real cordis Context always exposes `on`; these tool-path tests run on a
-    // runtime with the hook, so stub it (the hookless runtime is pinned in config.spec.ts).
     readonly on = (): (() => void) => () => {}
   }
 
@@ -148,14 +121,8 @@ describe('apply() load-time synthesis fallback (P1)', () => {
   it('still throws at load on anything the repair must not touch (R-06)', () => {
     expect(() => apply(new FakeCtx() as never, { maxRetires: 2 } as never))
       .toThrow(/unknown configuration key/)
-    // B07 made a stored *overrun* (maxConcurrency over its cap) recoverable at load,
-    // so the hard-fail witness here is a value the limit repair must not touch: below
-    // the minimum was never legal, so it still refuses the load
-    // (`test/config-limits-repair.spec.ts` pins the other side).
     expect(() => apply(new FakeCtx() as never, { maxConcurrency: 0 } as never))
       .toThrow(/maxConcurrency must be an integer/)
-    // A repairable shape hiding a second defect stays hard fail: the number
-    // error must surface, not the repair warning.
     const ctx = new FakeCtx()
     expect(() => apply(ctx as never, { synthesis: 'model', maxConcurrency: 0 } as never))
       .toThrow(/maxConcurrency must be an integer/)

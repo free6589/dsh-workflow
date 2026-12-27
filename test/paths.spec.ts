@@ -12,14 +12,6 @@ import {
 import {runWorkflowScript, type ScriptAgent, roleOf, indexOfPhase} from './helpers.js'
 import { execution, task, verification } from './fixtures.js'
 
-/**
- * U-4 — write-path conflict detection.
- *
- * Every workflow child runs in the same working directory (the engine has no
- * per-child `cwd`), so the only defence against two tasks clobbering one file is
- * the plan's own declaration. These tests pin the predicate (pure, host side) and
- * then the scheduling consequence (inside the generated script).
- */
 
 describe('write-path normalisation', () => {
   it('collapses . and .. segments, separators and case', () => {
@@ -33,8 +25,6 @@ describe('write-path normalisation', () => {
     expect(normalizeWritePath('src\\a.ts')).toBe('src/a.ts')
     expect(normalizeWritePath('src/a.ts/')).toBe('src/a.ts')
     expect(normalizeWritePath('/abs/./p')).toBe('/abs/p')
-    // Popping past the root stays at the root: `a/../../b` and `../b` are the same
-    // place relative to the tree, and treating them as equal only serializes more.
     expect(normalizeWritePath('a/../../b')).toBe('b')
     expect(normalizeWritePath('../b')).toBe('b')
   })
@@ -55,7 +45,6 @@ describe('write-path overlap', () => {
     expect(pathsOverlap('src', 'src/a.ts')).toBe(true)
     expect(pathsOverlap('src/', 'src/deep/a.ts')).toBe(true)
     expect(pathsOverlap('src/a.ts', 'src')).toBe(true)
-    // Segment boundary matters: "src/a" must not swallow "src/ab".
     expect(pathsOverlap('src/a', 'src/ab')).toBe(false)
     expect(pathsOverlap('src/a.ts', 'src/a.ts.bak')).toBe(false)
     expect(pathsOverlap('src/a', 'lib/a')).toBe(false)
@@ -71,11 +60,8 @@ describe('task-level conflict rule', () => {
   it('separates declared paths, unknown declarations and "writes nothing"', () => {
     expect(tasksConflict(['src/a.ts'], ['lib/b.ts'])).toBe(false)
     expect(tasksConflict(['src'], ['src/a.ts'])).toBe(true)
-    // Unknown = could write anything, so it conflicts with everything, including
-    // another unknown task (two unknown writers can still collide).
     expect(tasksConflict(undefined, ['lib/b.ts'])).toBe(true)
     expect(tasksConflict(undefined, undefined)).toBe(true)
-    // An explicit "writes nothing" declaration is not a conflict.
     expect(tasksConflict([], ['src/a.ts'])).toBe(false)
     expect(tasksConflict([], [])).toBe(false)
   })
@@ -99,7 +85,6 @@ describe('declaration parsing', () => {
   })
 })
 
-/* --------------------------------------------------------------- scheduling -- */
 
 const config = (overrides: Record<string, unknown> = {}) => resolveConfig({ maxConcurrency: 3, maxTasks: 6, ...overrides })
 
@@ -111,11 +96,6 @@ interface Tracker {
   spans: Span[]
 }
 
-/**
- * Run a plan and observe how many workers were in flight at once.
- *
- * The worker awaits a macrotask so overlap is real, not just call ordering.
- */
 async function runPlan(
   plan: ReturnType<typeof task>[],
   overrides: Record<string, unknown> = {},
@@ -163,7 +143,6 @@ describe('conflict-aware scheduling (U-4)', () => {
     ]
     const { tracker, report } = await runPlan(plan)
     expect(report.status).toBe('completed')
-    // a and b never overlap; c may run with either of them.
     expect(tracker.peak).toBe(2)
   })
 
@@ -185,12 +164,10 @@ describe('conflict-aware scheduling (U-4)', () => {
     ]
     const { tracker, report } = await runPlan(plan)
     expect(report.status).toBe('completed')
-    // b is unknown, so nothing may run beside it; a and c are still parallel.
     const alone = tracker.spans.find(span => span.id === 'b')!
     const beside = tracker.spans.filter(span => span.id !== 'b')
       .filter(span => span.start < alone.end && alone.start < span.end)
     expect(beside).toEqual([])
-    // The report echoes the declaration the decision was made from.
     expect(report.tasks.map(row => row.writesPaths)).toEqual([['src/a.ts'], null, ['lib/c.ts']])
   })
 
@@ -222,15 +199,7 @@ describe('conflict-aware scheduling (U-4)', () => {
   })
 })
 
-/* ------------------------------------------------- script / host equivalence -- */
 
-/**
- * The generated script cannot import TypeScript, so the write-path predicate
- * exists twice: `src/paths.ts` (host, unit-tested) and a mirror inside
- * `WORKFLOW_SCRIPT` (what actually schedules). A drift between them would let a
- * host-side test pass while the runtime does something else, so the mirror is
- * executed here and compared sample by sample.
- */
 function scriptMirror(): {
   normalizeWritePath: (raw: string) => string | null
   writePathOverlap: (left: string, right: string) => boolean

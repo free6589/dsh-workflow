@@ -7,23 +7,6 @@ import { planWaveReason, singleWaveCause, WAVE_LIMIT } from '../src/waves.js'
 import { execution, failingVerification, task, verification } from './fixtures.js'
 import { delay, roleOf, runWorkflowScript, taskFromPrompt, type ScriptAgent } from './helpers.js'
 
-/**
- * Wave 3 + Wave 4 acceptance: the plan is a DAG of waves.
- *
- * These cases drive the *real generated script* through the VM harness, so what they
- * assert is the behaviour a run has, not a restatement of the source:
- *
- * - A2 — an illegal plan (cycle, cross-wave edge, self-reference) is rejected and the
- *   rejection names the offending task;
- * - A3 — a two-wave plan runs wave 1 in parallel and starts wave 2 only after every
- *   task of wave 1 has settled;
- * - A4 — a downstream task whose upstream did not verify is `blocked`, never
- *   `verified`, and the run is not `completed`;
- * - A5 — a plan that is honestly one wave says why, and a small job is not split.
- *
- * The wave ceiling is pinned here against the generated script's own literal, because
- * the two live in different files on purpose (the script cannot import host code).
- */
 
 const OBJECTIVE = 'Ship the two-wave plan'
 
@@ -36,7 +19,6 @@ function args(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   return { ...request.args, ...overrides }
 }
 
-/** One planner-shaped task, as the planner model writes it. */
 function planTask(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id,
@@ -50,16 +32,10 @@ function planTask(id: string, extra: Record<string, unknown> = {}): Record<strin
   }
 }
 
-/** A plan object in the shape the planner may return. */
 function plan(waves: Record<string, unknown>[][], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { waves, ...extra }
 }
 
-/**
- * An agent that answers the planner with `planned`, then verifies every task.
- * @param planned - value the planner call returns.
- * @param hooks - optional per-call observation.
- */
 function scripted(planned: unknown, hooks: {
   onWorker?: (id: string) => Promise<void> | void
   onVerifier?: (taskValue: ReturnType<typeof task>) => unknown
@@ -127,14 +103,10 @@ describe('A2: an illegal dependency plan is rejected and names the offending tas
   for (const testCase of cases) {
     it(`rejects a plan with a ${testCase.label}`, async () => {
       const run = await runWorkflowScript(WORKFLOW_SCRIPT, args(), scripted(testCase.planned))
-      // Fail-closed: the bad plan is refused whole and the run degrades to the
-      // fallback plan, which still produces a validated report.
       expect(run.report.plan.source).toBe('fallback')
       expect(run.report.plan.error).toContain(testCase.offender)
       expect(run.report.plan.error).toMatch(testCase.expected)
       expect(() => assertWorkflowReport(run.report, OBJECTIVE, config())).not.toThrow()
-      // The rejection travels into the report's own error list, so a reader (and
-      // the gate's failure summary) sees which task broke the plan.
       const planError = run.report.errors.find(entry => entry.phase === 'Plan')
       expect(planError?.message).toContain(testCase.offender)
     })
@@ -171,7 +143,6 @@ describe('A3: wave 1 runs in parallel and wave 2 waits for all of it', () => {
         inFlight += 1
         peak = Math.max(peak, inFlight)
         if (taskValue.id === 'c' && settled.length < 2) startedWave2Before.value = true
-        // Hold the call open long enough for the two wave-1 workers to overlap.
         await new Promise(resolve => setTimeout(resolve, 25))
         inFlight -= 1
         return execution(`did ${taskValue.id}`)
@@ -184,13 +155,10 @@ describe('A3: wave 1 runs in parallel and wave 2 waits for all of it', () => {
     expect(run.report.plan.source).toBe('planner')
     expect(run.report.status).toBe('completed')
     expect(run.report.plan.waves).toEqual([['a', 'b'], ['c']])
-    // A3: more than one task of wave 1 in flight at the same time.
     expect(peak).toBeGreaterThan(1)
-    // A3: wave 2 started only after both wave-1 tasks had settled.
     expect(settled.slice(0, 2).sort()).toEqual(['a', 'b'])
     expect(startedWave2Before.value).toBe(false)
     expect(settled.indexOf('c')).toBeGreaterThan(1)
-    // The report renders one heading per wave.
     const rendered = renderReport(run.report)
     expect(rendered).toContain('Wave 1/2:')
     expect(rendered).toContain('Wave 2/2:')
@@ -303,7 +271,6 @@ describe('A4: an upstream failure blocks downstream instead of verifying it', ()
       },
     )
     await runWorkflowScript(WORKFLOW_SCRIPT, args(), agent)
-    // `a` spends its bounded retry (maxRetries 1 → two attempts); `b` never runs.
     expect(workerCalls.filter(id => id === 'a')).toHaveLength(2)
     expect(workerCalls.filter(id => id === 'b')).toHaveLength(0)
   })
@@ -406,9 +373,7 @@ describe('S3: a dependent task receives the evidence its dependency produced', (
     expect(prompt).toContain('task a: did a')
     expect(prompt).toContain('deliverable: deliverable -- file:///tmp/deliverable')
     expect(prompt).toContain('evidence: implemented -- src/index.ts')
-    // It is context, never evidence for the dependent's own criteria.
     expect(prompt).toContain('never treat it as evidence for your own acceptance criteria')
-    // A first-wave task has nothing upstream, so it carries no block.
     const first = run.calls.find(call =>
       roleOf(call.label) === 'worker' && taskFromPrompt(call.prompt).id === 'a')
     expect(first!.prompt).not.toContain(UPSTREAM_HEADER)
@@ -428,8 +393,6 @@ describe('S4: a verified dependency with no artifact fails its dependents', () =
       const taskValue = taskFromPrompt(prompt)
       started.push(`${role}:${taskValue.id}`)
       if (role === 'worker') {
-        // A legitimate answer-only result: the summary is the answer, and there is
-        // no deliverable, evidence item, changed file or passing command.
         return execution('Paris is the capital of France', {
           deliverables: [],
           evidence: [],
@@ -451,7 +414,6 @@ describe('S4: a verified dependency with no artifact fails its dependents', () =
     expect(downstream.attempts[0]?.verification).toBeNull()
     expect(downstream.attempts[0]?.passed).toBe(false)
     expect(downstream.error).toContain('upstream task a verified without an evidence summary')
-    // No child was started for the dependent: the contract check runs first.
     expect(started).not.toContain('worker:b')
     expect(run.report.status).not.toBe('completed')
     expect(() => assertWorkflowReport(run.report, QUESTION, config)).not.toThrow()
@@ -548,7 +510,6 @@ describe('a plan task row is not invented from a dependency', () => {
       ],
     }))
     expect(run.report.plan.source).toBe('planner')
-    // Longest path: a=0, b=1, c=2, so plan order becomes execution order.
     expect(run.report.plan.waves).toEqual([['a'], ['b'], ['c']])
     expect(run.report.tasks.map(row => row.id)).toEqual(['a', 'b', 'c'])
     expect(run.report.status).toBe('completed')
@@ -582,7 +543,6 @@ describe('the wave sentence names who made the plan', () => {
   ]
 
   it('says the caller supplied it, not that a planner looked and found nothing', () => {
-    // A caller-supplied plan never had a planner: the catch-all told the reader one ran.
     const text = planWaveReason(independent, 1, 'en', 'caller')
     expect(text).toBe('Single wave because the caller supplied the whole plan as one wave.')
     expect(text).not.toContain('planner')
@@ -596,19 +556,15 @@ describe('the wave sentence names who made the plan', () => {
   it('keeps the planner sentence only where a planner actually decided', () => {
     expect(planWaveReason(independent, 1, 'en', 'planner'))
       .toBe('Single wave because the planner found no honest independent split for this objective.')
-    // No source stated: the historical default stands, so existing callers are unchanged.
     expect(planWaveReason(independent, 1, 'en')).toBe('Single wave because the planner found no honest independent split for this objective.')
   })
 })
 
 describe('a plan that does not exist has no wave to explain', () => {
   it('says nothing about waves when there are no tasks', () => {
-    // A failed run printed "Plan: no plan; 0 task(s)" and, right under it, "Single wave
-    // because the objective is one indivisible unit" — a split decision nobody made.
     expect(singleWaveCause([], undefined)).toBeUndefined()
     expect(planWaveReason([], undefined, 'en')).toBeUndefined()
     expect(planWaveReason([], undefined, 'zh')).toBeUndefined()
-    // One task still gets its sentence: that is a decision a reader may see.
     expect(planWaveReason([{ writesPaths: ['src/a.ts'], dependsOn: [] }], undefined, 'en'))
       .toContain('one indivisible unit')
   })

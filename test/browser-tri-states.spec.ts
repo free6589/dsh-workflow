@@ -1,13 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Wave4 fix/browser-firefox-safari: firefox tri-state evidence guard (red-first).
- *
- * Only pins the evidence this block owns: three firefox PNGs + readings.json +
- * zero console/page errors. No product behaviour change; webkit/safari stays
- * NOT_RUN (no local engine, no network download) and is recorded, not forged.
- */
 
 const DIR = new URL('./fixtures/browser-firefox-safari/', import.meta.url)
 const file = (name: string): string => new URL(name, DIR).pathname

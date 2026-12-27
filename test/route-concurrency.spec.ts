@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Session, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import { createSession } from './session-fixture.js'
 import { HARD_LIMITS, resolveConfig } from '../src/config.js'
 import { validateRoutes } from '../src/settings.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -100,9 +101,6 @@ describe('per-route concurrency caps with overflow to the next route', () => {
   })
 
   it('caps an over-limit concurrency the script is handed, instead of trusting the caller (B07)', async () => {
-    // The host validates args first, so this cannot arrive through the plugin's own
-    // path; the point of the clamp is that a caller passing a raw payload gets the
-    // documented maximum, not an unbounded pool.
     let peak = 0
     let inFlight = 0
     const agent = directAgent(async () => {
@@ -170,14 +168,13 @@ describe('per-route concurrency caps with overflow to the next route', () => {
       agent,
     )
     expect(run.report.status).toBe('completed')
-    // Both tasks stay on the first route: nothing ever yields when every cap is blank.
     expect(models.sort()).toEqual(['w1', 'w1'])
     expect(run.report.routes.every(entry => (entry.skippedBusy?.length ?? 0) === 0)).toBe(true)
     expect(renderReport(run.report)).not.toContain('Route overflows')
   })
 
   it('keeps an overflow-only call in the routing ledger with coerced evidence', () => {
-    const session = Session.create('sess-overflow' as never)
+    const session = createSession('sess-overflow' as never)
     recordRouting(session, {
       objective: 'ship it',
       routing: { planner: [], worker: ['w1', 'w2'], verifier: [], supervisor: [], synthesizer: [] },
@@ -212,8 +209,6 @@ describe('per-route concurrency caps with overflow to the next route', () => {
     const single = resolveConfig({ roles: { worker: [{ provider: 'p1', model: 'm1' }] } } as never)
     expect(validateRoutes(ctx, single as ResolvedConfig).notes.some(note => note.includes('every maxInFlight is blank'))).toBe(false)
 
-    // The supervisor is a routed role too: an uncapped chain of 2+ routes on it gets
-    // the same heads-up (RSI round 19 — the note loop reads the same role list).
     const supervisor = resolveConfig({ roles: { supervisor: [{ provider: 'p1', model: 'm1' }, { provider: 'p1', model: 'm2' }] } } as never)
     expect(validateRoutes(ctx, supervisor as ResolvedConfig).notes.some(note => note.includes('roles.supervisor has 2 routes'))).toBe(true)
     const cappedSupervisor = resolveConfig({ roles: { supervisor: [{ provider: 'p1', model: 'm1' }, { provider: 'p1', model: 'm2', maxInFlight: 1 }] } } as never)
@@ -269,9 +264,6 @@ describe('per-route concurrency caps with overflow to the next route', () => {
     const plain = buildWorkflowRequest('Ship the verified result', [task('a')], config, 'en')
     expect(hinted.args.busyRoutes).toEqual(['w1'])
     expect('busyRoutes' in plain.args).toBe(false)
-    // The guardian is not a budgeted chain (no fallback, its verdict is kill),
-    // so it rides as a boolean beside the per-role budget: `false` here because
-    // no guardian route is configured in this case.
     expect(routeBudgetFor(config)).toEqual({ planner: 1, worker: 2, verifier: 1, supervisor: 0, synthesizer: 0, guardian: false })
     expect(hinted.maxTotalAgents).toBe(plain.maxTotalAgents)
     expect(hinted.maxTotalAgents).toBe(maxTotalAgentsFor(1, 1, routeBudgetFor(config)))
@@ -301,9 +293,6 @@ describe('per-route concurrency caps with overflow to the next route', () => {
         synthesizer: [{ model: 'synth-a' }],
       },
     })
-    // The order is `src/report.ts` `ROLE_NAMES` / `src/settings.ts` `ROLE_ORDER`:
-    // a supervisor chain a run really has must be in the C1 hint snapshot, or a
-    // busy supervisor lane is never deprioritized.
     expect(configRouteLabels(config)).toEqual(['plan-a', 'p1/m1', 'check-a', 'sup/watcher', 'synth-a'])
   })
 })

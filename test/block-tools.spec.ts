@@ -1,31 +1,14 @@
-/**
- * The six block tools, driven through the real registry.
- *
- * What is real here: `apply()`, the cordis context, `ToolRuntime` (so the tools are
- * fetched from the registry the runtime would serve), the real `Session` (the approval
- * quote is matched against messages the session actually logged), and the ledger on
- * disk under `.tmp/`. What is fake: the workflow engine, which records every `start`
- * and answers a supervisor call from a scripted child — no model is called.
- *
- * The suite is organised the way a caller meets the surface: preview, start (and every
- * way a start is refused), claim, hand in, read back, steer.
- *
- * Admission is live (M3.2): every tool reads the session's own mode record and refuses
- * a session that never turned workflow mode on with `mode-off`. So the harness session here
- * opts in the same way `/workflow on` does — one `setMode` write, not a weakened predicate —
- * and the last case pins the refusal for a session that has no record.
- */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowMeta, WorkflowStartRequest } from '../src/workflow-engine.js'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { SESSION_FORMAT_VERSION, Session } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { apply } from '../src/index.js'
 import {
   previewBlocks, previewById, resetPreviews, rowHashOf, type BlockRow, type BlockStatus,
@@ -33,23 +16,14 @@ import {
 import { BLOCK_TOOL_NAMES } from '../src/block/tools.js'
 import { setMode } from '../src/mode.js'
 import { closeAllSteering, openSteering, pullSteering } from '../src/steering.js'
-import { delay } from './helpers.js'
+import { delay, mountSystemPrompt, mountToolRuntime, provideTestSubagents } from './helpers.js'
 
-/* ------------------------------------------------------------------ ledger -- */
 
 let ledgerDir = ''
 const previousLedgerDir = process.env['DSH_WORKFLOW_BLOCK_LEDGER_DIR']
 const previousStopFile = process.env['DSH_WORKFLOW_STOP_FILE']
-/**
- * Real session directories this suite made.
- *
- * They are real mkdtemp directories on purpose: the approval-directory cases assert
- * about what the filesystem says, so a mocked directory would prove nothing. They live
- * under `.tmp/` (gitignored) and are removed when the suite ends.
- */
 const tempDirs: string[] = []
 
-/** A real directory under `.tmp/`, gone when the suite ends. */
 function tempDir(label: string): string {
   const dir = mkdtempSync(join(process.cwd(), '.tmp', `block-tools-${label}-`))
   tempDirs.push(dir)
@@ -60,8 +34,6 @@ beforeAll(() => {
   mkdirSync(join(process.cwd(), '.tmp'), { recursive: true })
   ledgerDir = mkdtempSync(join(process.cwd(), '.tmp', 'block-tools-'))
   process.env['DSH_WORKFLOW_BLOCK_LEDGER_DIR'] = ledgerDir
-  // The loop's operator-stop marker would turn a heartbeat into a stop; nothing here
-  // is about that switch.
   process.env['DSH_WORKFLOW_STOP_FILE'] = join(ledgerDir, 'STOP-does-not-exist')
 })
 
@@ -70,22 +42,19 @@ afterAll(() => {
   else process.env['DSH_WORKFLOW_BLOCK_LEDGER_DIR'] = previousLedgerDir
   if (previousStopFile === undefined) delete process.env['DSH_WORKFLOW_STOP_FILE']
   else process.env['DSH_WORKFLOW_STOP_FILE'] = previousStopFile
-  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch { /* already gone */ }
+  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch {  }
   for (const dir of tempDirs.splice(0)) {
-    try { rmSync(dir, { recursive: true, force: true }) } catch { /* already gone */ }
+    try { rmSync(dir, { recursive: true, force: true }) } catch {  }
   }
 })
 
 beforeEach(() => {
   resetPreviews()
-  // One ledger per test: a leftover row would make "the ledger has one line" a claim
-  // about the previous test.
   for (const file of ['blocks.jsonl', 'verdicts.jsonl', 'heartbeats.jsonl']) {
-    try { rmSync(join(ledgerDir, file), { force: true }) } catch { /* nothing to remove */ }
+    try { rmSync(join(ledgerDir, file), { force: true }) } catch {  }
   }
 })
 
-/* ------------------------------------------------------------------ engine -- */
 
 interface EngineResult { value: unknown; stopReason: string; agentsStarted: number }
 
@@ -109,7 +78,6 @@ class FakeRun {
   }
 }
 
-/** Scripted supervisor answer: every criterion met, with the handoff quoted back. */
 const SUPERVISOR_OK = {
   criteria: [
     { text: '账本里有一行', met: true, evidence: ['读完了 blocks.jsonl，有一行'] },
@@ -118,19 +86,15 @@ const SUPERVISOR_OK = {
 }
 
 class FakeEngine {
-  readonly startCalls: WorkflowStartRequest[] = []
-  /** What the scripted judge answers; a test may replace it. */
+  readonly startCalls: (WorkflowStartRequest & { meta: WorkflowMeta })[] = []
   judgeAnswer: unknown = SUPERVISOR_OK
-  /** Settle the run with a value instead of leaving it in flight. */
   autoSettle = true
 
   async start(request: WorkflowStartRequest): Promise<FakeRun> {
-    this.startCalls.push(request)
+    this.startCalls.push(request as WorkflowStartRequest & { meta: WorkflowMeta })
     const run = new FakeRun(request)
     request.signal?.addEventListener('abort', () => run.cancel(), { once: true })
-    if (this.autoSettle && request.meta.name === 'Block supervisor') {
-      // The real guest script is executed in a VM with one scripted child, so the
-      // host side reads a value exactly the way it would from a live run.
+    if (this.autoSettle && (request.meta as WorkflowMeta).name === 'Block supervisor') {
       const scripted = await runScript(request.script, this.judgeAnswer)
       run.complete(scripted)
     }
@@ -138,20 +102,18 @@ class FakeEngine {
   }
 }
 
-/** Run the supervisor script with a scripted `agent()`. */
 async function runScript(script: string, answer: unknown): Promise<unknown> {
   const { runWorkflowScript } = await import('./helpers.js')
   const result = await runWorkflowScript(script, {}, async () => answer)
   return result.report
 }
 
-/* ------------------------------------------------------------------ harness -- */
 
 const mountedContexts: Context[] = []
 
 afterEach(async () => {
   for (const ctx of mountedContexts.splice(0)) {
-    try { await ctx.fiber.dispose() } catch { /* already disposed */ }
+    try { await ctx.fiber.dispose() } catch {  }
   }
   closeAllSteering()
 })
@@ -160,8 +122,9 @@ interface Mounted { ctx: Context; engine: FakeEngine }
 
 async function mount(): Promise<Mounted> {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await mountSystemPrompt(ctx)
+  await mountToolRuntime(ctx)
+  provideTestSubagents(ctx)
   const engine = new FakeEngine()
   await ctx.plugin({
     name: 'stub-workflow-engine',
@@ -172,29 +135,18 @@ async function mount(): Promise<Mounted> {
   return { ctx, engine }
 }
 
-/**
- * A session with a head, so it is a real conversation — and with workflow mode on.
- *
- * The intake refuses a session that never turned the mode on (`mode-off`), and these
- * cases are about the tools, not about admission: so the harness session writes the
- * same durable record `/workflow on` writes. `workflowDefault: 'off'` in the mount is the
- * deployment default and is deliberately not an admission — the session's own record is.
- *
- * `dir` is opt-in. With it the session carries a real {@link SessionHeader} whose `cwd`
- * is that directory — the shape a session created in a real project has, and the second
- * source the tool layer reads a session directory from. Without it the header is the
- * synthesised minimal one every other case has always used.
- */
 function headed(id: string, dir?: string): Session {
   const live = dir === undefined
-    ? Session.create(id as never)
-    : Session.create(id as never, undefined, {
-        version: SESSION_FORMAT_VERSION,
-        id: id as never,
-        createdAt: Date.now(),
-        cwd: dir,
-        isSeeded: false,
-      } as never)
+    ? createSession(id)
+    : createSession(id, {
+        header: {
+          version: SESSION_FORMAT_VERSION,
+          id: id as never,
+          createdAt: Date.now(),
+          cwd: dir,
+          isSeeded: false,
+        } as never,
+      })
   live.append('step/start', { turn: 1, step: 1 })
   live.append('system/message', { turn: 1, step: 1, message: createSystemMessage('test head') }, { surfaceOp: 'append' })
   live.append('step/end', { turn: 1, step: 1 })
@@ -203,18 +155,11 @@ function headed(id: string, dir?: string): Session {
   return live
 }
 
-/** Append one user turn the way the loop does. */
 function say(live: Session, text: string): void {
   const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } as never }) as UserMessage
   live.append('user/message', message, { surfaceOp: 'append' })
 }
 
-/**
- * Log an `ask_user_question` call the way the tool layer does.
- *
- * The call id is what a card answer names, and its `time` is what proves the
- * question was asked *after* a preview.
- */
 function ask(live: Session, callId: string, question = '这一单可以开工吗？'): void {
   live.append('tool/call', {
     turn: 1,
@@ -227,16 +172,8 @@ function ask(live: Session, callId: string, question = '这一单可以开工吗
   })
 }
 
-/** One answer item as the Host's answer batch carries it. */
 interface CardAnswerItem { id: string, selected: string[], custom?: string }
 
-/**
- * Log a question-card answer, payload and all.
- *
- * The Host writes the whole batch as one JSON text part — question text
- * included — under `source.kind: 'user-question-reply'`; only `selected` /
- * `custom` are the user's own words.
- */
 function cardAnswerBatch(live: Session, callId: string, answers: CardAnswerItem[], question = '这一单可以开工吗？'): void {
   const message = createUserMessage({
     content: [{
@@ -254,17 +191,14 @@ function cardAnswerBatch(live: Session, callId: string, answers: CardAnswerItem[
   live.append('user/message', message, { surfaceOp: 'append' })
 }
 
-/** The common shape: one question, the labels the user ticked. */
 function cardAnswer(live: Session, callId: string, selected: string[], question = '这一单可以开工吗？'): void {
   cardAnswerBatch(live, callId, [{ id: 'q1', selected }], question)
 }
 
-/** The `exec` a tool call receives. */
 function execOf(live: Session): unknown {
   return { agent: { session: live }, signal: new AbortController().signal }
 }
 
-/** Call one registered tool by name. */
 async function call(
   mounted: Mounted,
   name: string,
@@ -277,7 +211,6 @@ async function call(
     .execute(args, execOf(live)) as Record<string, unknown>
 }
 
-/** The blocks the ledger holds, one row per line. */
 function ledgerLines(): string[] {
   try {
     return readFileSync(join(ledgerDir, 'blocks.jsonl'), 'utf8').split('\n').filter(line => line.trim() !== '')
@@ -294,7 +227,6 @@ function verdictLines(): string[] {
   }
 }
 
-/** A two-block split the tests preview. */
 const BLOCKS = [
   {
     title: '读账本',
@@ -314,7 +246,6 @@ const BLOCKS = [
   },
 ] as const
 
-/** Preview a split and return the tool's answer. */
 async function preview(
   mounted: Mounted,
   live: Session,
@@ -328,19 +259,11 @@ async function preview(
   }, live)
 }
 
-/**
- * Append the approving turn *after* the preview.
- *
- * The tool reads the approval out of the session log with `time > preview.createdAtMs`,
- * so the message has to be stamped later than the preview; a couple of milliseconds is
- * enough and keeps the test independent of the clock's resolution.
- */
 async function approveAfterPreview(live: Session, text = '确认'): Promise<void> {
   await delay(5)
   say(live, text)
 }
 
-/** Preview a split, take the user's nod, and start it — the whole desk, through the tools. */
 async function startSplit(
   mounted: Mounted,
   live: Session,
@@ -356,20 +279,12 @@ async function startSplit(
   }, live)
 }
 
-/** The row the ledger wrote on `index`, read back from disk rather than trusted from the answer. */
 function ledgerRow(index: number): { id?: string, root?: string } {
   const line = ledgerLines()[index]
   if (line === undefined) throw new Error(`the ledger has no line ${index}`)
   return JSON.parse(line) as { id?: string, root?: string }
 }
 
-/**
- * A split whose only declared scope is `notes`.
- *
- * The approval-directory cases need one real artifact that exists under exactly one
- * directory, and a scope wide enough to declare it: `notes/a.md` inside the approved
- * `notes`.
- */
 const NOTES_BLOCKS = [
   {
     title: '写笔记',
@@ -380,7 +295,6 @@ const NOTES_BLOCKS = [
   },
 ] as const
 
-/** The handoff for the notes cases: four lines, and an evidence line worth the name. */
 const NOTES_HANDOFF = [
   '做了什么：在 notes/a.md 里写下了一条笔记',
   '证据：notes/a.md 写好了，文件就在批准的目录里',
@@ -388,7 +302,6 @@ const NOTES_HANDOFF = [
   '下一步：等验收',
 ].join('\n')
 
-/* -------------------------------------------------------------------- tests -- */
 
 describe('dsh_open_block: preview writes nothing and start records the approved split', () => {
   it('previews a split without touching the ledger', async () => {
@@ -422,7 +335,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
     expect(String(started['ledger_path'])).toContain('blocks.jsonl')
     expect(String(started['dispatch_envelope'])).toContain('读账本')
     expect(ledgerLines()).toHaveLength(1)
-    // Nothing ran: the tool only records the approval.
     expect(mounted.engine.startCalls).toHaveLength(0)
   })
 
@@ -470,7 +382,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
   it('refuses an expired preview instead of the misleading "no such preview"', async () => {
     const mounted = await mount()
     const live = headed('sess-expired')
-    // Made an hour and a half ago: the ttl is ten minutes.
     const stale = previewBlocks({
       sessionId: 'sess-expired',
       objective: '把接单台子的账本读出来',
@@ -533,7 +444,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
       approval: { kind: 'user', quote: '确认' },
     })
 
-    // Asked after the preview, answered 确认: the nod opens the block.
     const asked = headed('sess-card-asked')
     const previewed = await preview(mounted, asked)
     await delay(5)
@@ -544,7 +454,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
     expect(started['waited_for_run']).toBe(false)
     expect(ledgerLines()).toHaveLength(1)
 
-    // (a) The question was asked before the preview: answering it is not a nod for this split.
     const early = headed('sess-card-early')
     ask(early, 'call-before-preview')
     await delay(5)
@@ -555,7 +464,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
       .rejects.toMatchObject({ code: 'approval-required' })
     expect(ledgerLines()).toHaveLength(1)
 
-    // (b) A reply whose call id was never asked — even with another question open in the same window.
     const unasked = headed('sess-card-unasked')
     const unaskedPreview = await preview(mounted, unasked)
     await delay(5)
@@ -565,7 +473,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
       .rejects.toMatchObject({ code: 'approval-required' })
     expect(ledgerLines()).toHaveLength(1)
 
-    // (c) 确认 in the question text only: the model's own words must not be the approval.
     const quoted = headed('sess-card-quoted')
     const quotedPreview = await preview(mounted, quoted)
     await delay(5)
@@ -587,8 +494,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
     const rowAt = (index: number): { approval: { kind: string, quote: string } } =>
       JSON.parse(ledgerLines()[index] ?? '{}') as { approval: { kind: string, quote: string } }
 
-    // A card answer that carried both a ticked label and typed text: the row says how the
-    // nod arrived, and the quote stays the user's label — never the Host's JSON batch.
     const carded = headed('sess-kind-card')
     const cardedPreview = await preview(mounted, carded)
     await delay(5)
@@ -598,21 +503,16 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
     expect(rowAt(0).approval).toMatchObject({ kind: 'question-reply', quote: '确认' })
     expect(rowAt(0).approval.quote).not.toContain('answer_to_pending_question')
 
-    // The row survives a restart read: no live previews, and the status tool reads the
-    // kind back off disk rather than out of the process's memory.
     resetPreviews()
     const readBack = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: fromCard['block_id'] }, carded)
     expect(readBack['approval']).toMatchObject({ kind: 'question-reply', quote: '确认' })
 
-    // A typed turn is not a card nod, and keeps the kind it always had.
     const typed = headed('sess-kind-typed')
     const typedPreview = await preview(mounted, typed)
     await approveAfterPreview(typed)
     await call(mounted, BLOCK_TOOL_NAMES.open, startArgs(typedPreview), typed)
     expect(rowAt(1).approval).toMatchObject({ kind: 'user', quote: '确认' })
 
-    // A real-shaped answer with nothing ticked and the yes typed instead is still the
-    // user's own words, and still a question-reply.
     const typedCard = headed('sess-kind-card-custom')
     const typedCardPreview = await preview(mounted, typedCard)
     await delay(5)
@@ -621,7 +521,6 @@ describe('dsh_open_block: preview writes nothing and start records the approved 
     await call(mounted, BLOCK_TOOL_NAMES.open, startArgs(typedCardPreview), typedCard)
     expect(rowAt(2).approval).toMatchObject({ kind: 'question-reply', quote: '确认' })
 
-    // A caller that declared another source keeps it, even over a card answer.
     const declared = headed('sess-kind-declared')
     const declaredPreview = await preview(mounted, declared)
     await delay(5)
@@ -648,9 +547,7 @@ describe('dsh_accept_block: a claim keeps the block open and names its plan', ()
     expect(String(claimed['plan_id'])).toMatch(/^plan-/)
     expect(claimed['status']).toBe('open')
     expect(claimed['writes_paths']).toEqual(['src/block'])
-    // Two blocks in the row, both still open: a claim is not a start and not a close.
     expect(claimed['progress']).toEqual({ total: 2, open: 2, accepted: 0, legacy: 0 })
-    // A claim is a new row version, not a rewrite of the first one.
     expect(ledgerLines()).toHaveLength(2)
   })
 
@@ -658,8 +555,6 @@ describe('dsh_accept_block: a claim keeps the block open and names its plan', ()
     const mounted = await mount()
     await expect(call(mounted, BLOCK_TOOL_NAMES.accept, { block_id: 'nope' }, headed('sess-accept-missing')))
       .rejects.toMatchObject({ code: 'not-found' })
-    // A missing required argument is refused by the tool runtime itself, before this
-    // plugin's own validation runs — both layers are real, and the runtime's comes first.
     await expect(call(mounted, BLOCK_TOOL_NAMES.accept, {}, headed('sess-accept-empty')))
       .rejects.toMatchObject({ code: 'INVALID_ARGS' })
   })
@@ -680,9 +575,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     const closed = await call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'],
       handoff: '做了什么：读完了\n证据：blocks.jsonl 有一行\n没做：无',
-      // A task split is reported so this case keeps arguing about the thing it is named
-      // for: a close without one is refused before the checks run (see the refusal case
-      // below), and a refusal would not tell us whether a short handoff vetoes.
       tasks: [{ title: '读账本', acceptanceCriteria: ['账本里有一行', '结论写出来了'] }],
     }, live)
     expect(closed['outcome']).toBe('veto')
@@ -723,14 +615,10 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     expect(mounted.engine.startCalls[0]!.meta.name).toBe('Block supervisor')
     expect(mounted.engine.startCalls[0]!.maxTotalAgents).toBe(1)
     expect(verdictLines()).toHaveLength(1)
-    // The block is accepted in a new version; the earlier versions stay readable.
     expect(ledgerLines().length).toBeGreaterThanOrEqual(2)
-    // Named explicitly: the row still holds a second, still-open block.
     const status = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: started['block_id'], block: '读账本' }, live)
     expect(status['status']).toBe('accepted')
     expect((status['verdicts'] as unknown[]).length).toBe(1)
-    // The sibling is still there and still open: closing one block never deletes the
-    // others from the row it shares with them.
     const sibling = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: started['block_id'] }, live)
     expect(sibling['title']).toBe('写结论')
     expect(sibling['status']).toBe('open')
@@ -742,8 +630,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     const live = headed('sess-legacy-vetoed')
     const started = await startSplit(mounted, live)
 
-    // A row from before the status was retired, hashed the way a writer stamps it: the
-    // reader has to parse it, because a skipped line would hide the block entirely.
     const [line] = ledgerLines()
     const row = JSON.parse(line ?? '{}') as BlockRow
     const blocks = row.blocks.map(block => ({ ...block, status: 'vetoed' as unknown as BlockStatus }))
@@ -753,8 +639,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
 
     const read = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: started['block_id'] }, live)
     expect(read['status']).toBe('vetoed')
-    // Counted once, under a bucket named for where the value came from: `total` stays the
-    // sum, and the answer's own `status` does not contradict the count.
     expect(read['progress']).toEqual({ total: 2, open: 0, accepted: 0, legacy: 2 })
   })
 
@@ -771,8 +655,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     }, live)
     const args = {
       block_id: started['block_id'],
-      // Named: the row holds a second block, and "the first open one" moves once this
-      // one is accepted.
       block: '读账本',
       handoff: [
         '做了什么：读完了 blocks.jsonl 并写了结论',
@@ -787,7 +669,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     expect(second['outcome']).toBe(first['outcome'])
     expect(second['evidence_unchanged']).toBe(true)
     expect(verdictLines()).toHaveLength(1)
-    // And the second close did not ask the judge again.
     expect(mounted.engine.startCalls).toHaveLength(1)
   })
 
@@ -813,19 +694,14 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
       tasks: [{ title: '读账本', acceptanceCriteria: ['账本里有一行', '结论写出来了'], writesPaths: ['src/block/tools.ts'] }],
       verify: { blockSupervisor: false },
     }, live)
-    // Neither a pass nor a veto: the judge was never asked.
     expect(closed['outcome']).toBe('skipped')
     expect(closed['judged']).toBe(false)
     expect(closed['block_status'], 'the order-time switch still settles the block').toBe('accepted')
     expect(String(closed['not_judged'])).toContain('未过监工')
     expect(mounted.engine.startCalls).toHaveLength(0)
-    // The criteria are what the record really holds — `met: true` with the skip note.
-    // Read with the outcome and the judged flag, that pair says "no judgement"; read
-    // alone, it never does.
     const criteria = closed['criteria'] as { met: boolean, evidence: string[] }[]
     expect(criteria.map(criterion => criterion.met)).toEqual([true, true])
     expect(criteria.flatMap(criterion => criterion.evidence).every(text => text.includes('未过监工'))).toBe(true)
-    // And reading the block back is the same record: no pass manufactured by the reader.
     const status = await call(mounted, BLOCK_TOOL_NAMES.status, { block_id: started['block_id'], block: '读账本' }, live)
     expect(status['status']).toBe('accepted')
     const verdicts = status['verdicts'] as { outcome: string, judged: boolean, criteria: { met: boolean, evidence: string[] }[] }[]
@@ -840,7 +716,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
   it('keeps the judge off when the block was ordered that way, with no verify on close', async () => {
     const mounted = await mount()
     const live = headed('sess-close-row-off')
-    // The switch is set at order time and rides on the row; close says nothing.
     const previewed = await preview(mounted, live, { verify: { blockSupervisor: false } })
     await approveAfterPreview(live)
     const started = await call(mounted, BLOCK_TOOL_NAMES.open, {
@@ -902,8 +777,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
     const mounted = await mount()
     const live = headed('sess-close-notasks')
     const started = await startSplit(mounted, live)
-    // The row's block was opened with `tasks: []` and close reports none: there is no
-    // split to judge, so nothing may reach the checks or the model.
     await expect(call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'],
       handoff: [
@@ -934,8 +807,6 @@ describe('dsh_close_block: bookkeeping first, the judge second', () => {
       tasks: [{ title: '读账本', acceptanceCriteria: ['账本里有一行', '结论写出来了'], writesPaths: ['src/block/tools.ts'] }],
     }, live)
     expect(first['outcome']).toBe('pass')
-    // The accepted row carries the split it was judged on, so a later close that reports
-    // none falls back to it (`tasksOf`) instead of being refused as an empty hand-in.
     const second = await call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'],
       block: '读账本',
@@ -955,15 +826,11 @@ describe('the approval directory: preview, then the row, then the close', () => 
     expect(previewById(String(previewed['preview_id']))?.root).toBe(realpathSync.native(dir))
     expect(ledgerLines(), 'a preview still writes nothing').toHaveLength(0)
 
-    // The same split approved in another directory is the same split: the tree the work
-    // lives in is not part of what the user approved.
     const other = tempDir('root-preview-other')
     const elsewhere = await preview(mounted, headed('sess-root-preview-other', other))
     expect(elsewhere['split_hash']).toBe(previewed['split_hash'])
     expect(previewById(String(elsewhere['preview_id']))?.root).toBe(realpathSync.native(other))
 
-    // A directory that cannot be named is dropped instead of refused: a preview stays
-    // total, and recording a guess would state a fact nobody gave.
     const relativeRoot = previewBlocks({
       sessionId: 'sess-root-relative',
       objective: '把接单台子的账本读出来，然后写一句结论',
@@ -977,12 +844,9 @@ describe('the approval directory: preview, then the row, then the close', () => 
     const mounted = await mount()
     const dir = tempDir('root-start')
     const started = await startSplit(mounted, headed('sess-root-start', dir))
-    // Read from the ledger, not from the tool's answer: the line on disk is the claim.
     expect(ledgerRow(0).id).toBe(started['block_id'])
     expect(ledgerRow(0).root).toBe(realpathSync.native(dir))
 
-    // A session with no directory records none, and the key is absent rather than empty,
-    // so a row written before this field existed stays byte-identical.
     const bare = await startSplit(mounted, headed('sess-root-start-bare'))
     expect(bare['reused']).toBe(false)
     expect(ledgerLines()).toHaveLength(2)
@@ -1006,9 +870,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
     })
     expect(ledgerRow(0).root).toBe(realpathSync.native(dirA))
 
-    // Closed from a session standing in a different directory where the artifact does
-    // not exist: only the row's own directory can make this path real, so a pass proves
-    // the row wins over both the closing session and the plugin process cwd.
     const closed = await call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'],
       handoff: NOTES_HANDOFF,
@@ -1039,7 +900,7 @@ describe('the approval directory: preview, then the row, then the close', () => 
       }],
     })
     await delay(5)
-    say(live, quote) // Stale: this was sent before the block row was created.
+    say(live, quote)
     await approveAfterPreview(live)
     const started = await call(mounted, BLOCK_TOOL_NAMES.open, {
       mode: 'start',
@@ -1061,14 +922,12 @@ describe('the approval directory: preview, then the row, then the close', () => 
     ].join('\n')
     const override = { who: 'user', why: '紧急修复需要修改该文件。', quote }
 
-    // Model-authored override fields alone are not authorization.
     await expect(call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'], handoff, tasks, override,
     }, live)).rejects.toMatchObject({ code: 'scope-override-required' })
     expect(verdictLines()).toHaveLength(0)
     expect(mounted.engine.startCalls).toHaveLength(0)
 
-    // Without an override, the out-of-scope write is recorded as a deterministic veto.
     const first = await call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'], handoff, tasks,
     }, live)
@@ -1076,7 +935,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
     expect(first['block_status']).toBe('open')
     expect(verdictLines()).toHaveLength(1)
 
-    // An explicit phrase quoted after a denial is not authorization.
     await delay(5)
     say(live, `我不批准：${quote}`)
     await expect(call(mounted, BLOCK_TOOL_NAMES.close, {
@@ -1084,7 +942,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
     }, live)).rejects.toMatchObject({ code: 'scope-override-required' })
     expect(verdictLines()).toHaveLength(1)
 
-    // A bare approval phrase is not enough: the reason must be stated by the user.
     await delay(5)
     say(live, '我明确批准本次超出原批准范围的写入')
     const phraseOnlyOverride = { who: 'user', why: '范围写入', quote: '我明确批准本次超出原批准范围的写入' }
@@ -1093,7 +950,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
     }, live)).rejects.toMatchObject({ code: 'scope-override-required' })
     expect(verdictLines()).toHaveLength(1)
 
-    // A typed user message after the block update, with a reason, authorizes this scope exception.
     await delay(5)
     say(live, quote)
     const second = await call(mounted, BLOCK_TOOL_NAMES.close, {
@@ -1123,8 +979,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
     const closed = await call(mounted, BLOCK_TOOL_NAMES.close, {
       block_id: started['block_id'],
       handoff: NOTES_HANDOFF,
-      // The file exists, so the artifact check passes and the one thing wrong with this
-      // hand-in is the tree it was written in.
       tasks: [{ title: '写笔记', acceptanceCriteria: ['notes/a.md 写好了'], writesPaths: ['elsewhere/a.md'] }],
     }, headed('sess-root-scope-veto-close', tempDir('root-scope-veto-close')))
 
@@ -1142,9 +996,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
   it('does not fall back to the process cwd when the artifact only exists there', async () => {
     const mounted = await mount()
     const dir = tempDir('root-cwd-row')
-    // A real file that exists relative to the process cwd and nowhere under the row's
-    // directory. It is made inside gitignored scratch so the tree stays clean; the name
-    // is fixed lowercase because a declared write path is normalized to lowercase.
     const underCwd = join(process.cwd(), '.tmp', `block-tools-cwd-${process.pid}-${tempDirs.length}`)
     tempDirs.push(underCwd)
     mkdirSync(join(underCwd, 'notes'), { recursive: true })
@@ -1158,8 +1009,6 @@ describe('the approval directory: preview, then the row, then the close', () => 
         objective: '把一条笔记写进 notes/a.md',
         deliverable: 'notes/a.md',
         acceptance: ['那条笔记写好了'],
-        // The approved scope covers the declaration, so the one thing wrong with it is
-        // the tree it resolves in.
         writesPaths: [relative(process.cwd(), underCwd)],
       }],
     })
@@ -1189,7 +1038,6 @@ describe('dsh_block_status: reads the block back', () => {
       approval: { kind: 'user', quote: '确认' },
     }, live)
     const list = await call(mounted, BLOCK_TOOL_NAMES.status, {}, live)
-    // One line per block, and both lines belong to the one row this split wrote.
     const listed = list['blocks'] as { block_id: string, block: string }[]
     expect(listed.map(entry => entry.block_id)).toEqual([started['block_id'], started['block_id']])
     expect(listed.map(entry => entry.block)).toEqual(['blk-1', 'blk-2'])
@@ -1199,7 +1047,6 @@ describe('dsh_block_status: reads the block back', () => {
     expect(one['approval']).toMatchObject({ kind: 'user', quote: '确认' })
     expect(one['vetoes']).toBe(0)
     expect(one['report']).toMatchObject({ run_id: null, checkpoint: null })
-    // Another session sees none of it.
     const other = await call(mounted, BLOCK_TOOL_NAMES.status, {}, headed('sess-status-other'))
     expect(other['blocks']).toEqual([])
   })
@@ -1217,7 +1064,6 @@ describe('dsh_steer and dsh_stop: only a workflow block has a channel', () => {
       split_hash: previewed['split_hash'],
       approval: { kind: 'user', quote: '确认' },
     }, live)
-    // The block is opened with `execution: 'workflow'`; flip it by opening a foreman one.
     const foreman = previewBlocks({
       sessionId: 'sess-steer',
       objective: '把结论写出来',
@@ -1248,7 +1094,6 @@ describe('dsh_steer and dsh_stop: only a workflow block has a channel', () => {
       split_hash: previewed['split_hash'],
       approval: { kind: 'user', quote: '确认' },
     }, live)
-    // No live queue yet: the tool must say so instead of queueing into the void.
     await expect(call(mounted, BLOCK_TOOL_NAMES.steer, { block_id: started['block_id'], text: '顺便查一下' }, live))
       .rejects.toMatchObject({ code: 'invalid' })
     const { token } = openSteering('sess-steer-workflow')
@@ -1268,7 +1113,6 @@ describe('dsh_steer and dsh_stop: only a workflow block has a channel', () => {
       split_hash: previewed['split_hash'],
       approval: { kind: 'user', quote: '确认' },
     }, live)
-    // The block carries no run id yet: nothing to stop, and the answer says so.
     const stopped = await call(mounted, BLOCK_TOOL_NAMES.stop, { block_id: started['block_id'] }, live)
     expect(stopped['stopped']).toBe(false)
     expect(String(stopped['reason'])).toContain('run_id')
@@ -1276,9 +1120,8 @@ describe('dsh_steer and dsh_stop: only a workflow block has a channel', () => {
 })
 
 describe('admission: a session that never turned workflow mode on cannot use the intake', () => {
-  /** A real conversation that never wrote a mode record — the pre-`/workflow on` session. */
   function headedWithoutMode(id: string): Session {
-    const live = Session.create(id as never)
+    const live = createSession(id as never)
     live.append('step/start', { turn: 1, step: 1 })
     live.append('system/message', { turn: 1, step: 1, message: createSystemMessage('test head') }, { surfaceOp: 'append' })
     live.append('step/end', { turn: 1, step: 1 })
@@ -1288,8 +1131,6 @@ describe('admission: a session that never turned workflow mode on cannot use the
   it('refuses with mode-off before it reads the ledger, and the same call passes once the session opts in', async () => {
     const mounted = await mount()
     const stranger = headedWithoutMode('sess-no-mode')
-    // `workflowDefault: 'off'` is the deployment default; admission reads the session's own
-    // record, so neither a default nor a stale tool call can open work in this session.
     await expect(call(mounted, BLOCK_TOOL_NAMES.open, {
       mode: 'preview',
       objective: '把接单台子的账本读出来',
@@ -1297,10 +1138,8 @@ describe('admission: a session that never turned workflow mode on cannot use the
     }, stranger)).rejects.toMatchObject({ code: 'mode-off', message: expect.stringContaining('mode-off') })
     await expect(call(mounted, BLOCK_TOOL_NAMES.status, {}, stranger))
       .rejects.toMatchObject({ code: 'mode-off' })
-    // Refused at the door: nothing landed in the ledger for either call.
     expect(ledgerLines()).toHaveLength(0)
 
-    // The very same call, one `/workflow on` record later, gets past admission.
     const optedIn = headed('sess-mode-on')
     const previewed = await preview(mounted, optedIn)
     expect(String(previewed['preview_id'])).toMatch(/^bp-/)

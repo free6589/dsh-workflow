@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow",
-  "version": "1.3.29",
+  "version": "2.0.0",
   "description": "DSH Workflow: bounded plan, execute, verify, retry, and synthesize workflows for DeepSeek Harness",
   "license": "MIT",
   "type": "module",
@@ -36,8 +36,8 @@
     "verification"
   ],
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0",
-    "node": ">=22"
+    "dsh": "^0.4.0-rc.1",
+    "node": "^24.22.3 || >=26.13.1"
   },
   "dsh": {
     "pluginType": "feature",
@@ -62,32 +62,36 @@
     "test:unit": "vitest run test/composition.spec.ts test/orchestrator.spec.ts test/redact.spec.ts test/input.spec.ts test/criterion.spec.ts test/report.spec.ts test/plugin-lifecycle.spec.ts test/engine-contract.spec.ts test/routing.spec.ts test/failure-paths.spec.ts test/config.spec.ts test/reliability.spec.ts test/paths.spec.ts test/settings-projection.spec.ts test/client.spec.ts test/panel-links.spec.ts test/loop.spec.ts",
     "test:loader": "npm run build && vitest run test/loader.spec.ts",
     "verify:lib": "node scripts/verify-lib.mjs",
-    "ci": "npm run typecheck && npm run lint && npm run verify:lib && npm test",
+    "check:comments": "node scripts/check-comments.mjs",
+    "ci": "npm run typecheck && npm run lint && npm run check:comments && npm run verify:lib && npm test",
     "test:visual": "node scripts/verify-progress-visual.mjs"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5",
-    "@deepseek-ai/dsh-agent": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-system-prompt": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-workflow": "0.2.1-rc.2"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subagent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.0.5",
-    "@deepseek-ai/cordis-plugin-include": "1.0.10",
-    "@deepseek-ai/cordis-plugin-loader": "1.0.6",
-    "@deepseek-ai/dsh-agent": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-ptc-runtime": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-sandbox": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-scope": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-session": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-system-prompt": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-token-meter": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-workflow": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-workflow-ptc": "0.2.1-rc.2",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/cordis-plugin-include": "1.3.0",
+    "@deepseek-ai/cordis-plugin-loader": "1.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-ptc-runtime": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-sandbox": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-scope": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-data": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subagent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-token-meter": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
     "@types/node": "^22.20.1",
     "js-yaml": "^4.1.0",
     "oxlint": "1.81.0",
@@ -95,7 +99,7 @@
     "vitest": "^4.1.11"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "3.18.5"
+    "@deepseek-ai/schemastery": "3.21.0"
   },
   "repository": {
     "type": "git",
