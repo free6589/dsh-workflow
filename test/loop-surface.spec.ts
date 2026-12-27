@@ -169,7 +169,7 @@ function wiring(schedule: LoopScheduleLike | undefined, rejection?: number) {
   const loop = serviceFor(schedule)
   const routes: FakeRoute[] = []
   const tools: unknown[] = []
-  const listeners = new Map<string, (request: { sessionId?: unknown }) => unknown>()
+  const listeners = new Map<string, (request: { sessionId?: unknown; sessionIds?: unknown }) => unknown>()
   const effects: (() => unknown)[] = []
   const webServer = {
     register: (route: FakeRoute) => {
@@ -192,7 +192,7 @@ function wiring(schedule: LoopScheduleLike | undefined, rejection?: number) {
     webServer: webServer as unknown as NonNullable<LoopHostContext['webServer']>,
     connection,
     inject: (_deps: readonly string[], callback: (child: LoopHostContext) => void) => { callback(child) },
-    on: (event: string, listener: (request: { sessionId?: unknown }) => unknown) => {
+    on: (event: string, listener: (request: { sessionId?: unknown; sessionIds?: unknown }) => unknown) => {
       listeners.set(event, listener)
       return () => { listeners.delete(event) }
     },
@@ -367,7 +367,7 @@ describe('lifecycle wiring', () => {
     expect(stopped).toBeDefined()
     expect(archived).toBeDefined()
 
-    await stopped!({ sessionId: SESSION })
+    await stopped!({ sessionIds: [SESSION] })
     await wired.loop.forgetSession('no-such-session')
     expect([...schedule.tasks.values()].map(task => task.target.sessionId)).toEqual([OTHER])
 

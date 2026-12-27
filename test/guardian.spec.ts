@@ -678,8 +678,8 @@ describe('guardian unload cleanup', () => {
       interrupt: (targetSessionId: string, authority: unknown) => {
         interrupted.push({ target: targetSessionId, authority })
       },
-      sendMessage: async (_sender: unknown, targetId: string, content: Array<{ content?: Array<{ text?: string }> }>) => {
-        const text = content.map(block => (block.content ?? []).map(part => part.text ?? '').join('')).join('')
+      sendMessage: async (_sender: unknown, targetId: string, content: Array<{ text?: string }>) => {
+        const text = content.map(block => block.text ?? '').join('')
         messaged.push({ target: targetId, text })
         return 'inbox-1'
       },
