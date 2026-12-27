@@ -1,11 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Three ways the fork panel's picture described a run that had stopped, or a run too fast to
- * estimate. The bundle is loaded the way the host loads it (a stub `__ModuleLoader__` and a
- * stub React), so these read the same code the page runs.
- */
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
 function load() {
@@ -32,8 +27,6 @@ describe('the fork panel tells the truth about a run that is over', () => {
   const base = { runId: 'r', name: 'run', anchorSeq: 1, members: [] as Array<Record<string, unknown>>, details: [] }
 
   it('prints no estimate rather than "about 0s left"', () => {
-    // The rounding step below a minute is 5s, so a level that took half a second lands on
-    // 0 and the page promised "about 0s" above work that was still running.
     const graph = progress.derivePanelGraph({
       ...base,
       members: [done(person(1, '计划'), 'completed'), person(2, '执行·任务 1')],

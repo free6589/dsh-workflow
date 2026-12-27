@@ -4,17 +4,6 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-/**
- * `scripts/clone-profile.mjs` contract.
- *
- * The script exists because `cp -a` produces a profile that looks cloned and is not: a
- * pnpm profile stores `link:` dependencies relative to the profile directory, so the copy
- * has dangling symlinks and `dsh plugin --profile <clone> list` aborts. It also copies
- * whatever literal API keys the live `cordis.patch.yml` holds.
- *
- * These tests run the real script against a synthetic profile, so the assertions cover the
- * actual file operations. Nothing here needs a model, a network, or a DSH installation.
- */
 
 const script = new URL('../scripts/clone-profile.mjs', import.meta.url).pathname
 
@@ -42,18 +31,11 @@ function makeRoot(): string {
   return root
 }
 
-/**
- * A source profile with one relocate-broken link, one link that is already broken in the
- * source, one ordinary dependency, and a literal credential in the patch layer.
- */
 function makeSourceProfile(root: string): string {
   const sharedDir = join(root, 'shared', 'dep-a')
   mkdirSync(sharedDir, { recursive: true })
   writeFileSync(join(sharedDir, 'package.json'), '{"name":"dep-a","version":"1.0.0"}')
 
-  // NOTE: `home-two` must sit at a different depth from `home-one`, otherwise the
-  // relinked path coincides with the source path and the "repaired" assertion below
-  // cannot distinguish them (they would be the same relative string).
   const sourceDir = join(root, 'home-one', 'deep', 'profiles', 'src')
   mkdirSync(join(sourceDir, 'node_modules', 'dep-b'), { recursive: true })
   writeFileSync(
@@ -77,9 +59,7 @@ function makeSourceProfile(root: string): string {
   writeFileSync(join(sourceDir, 'node_modules', 'dep-b', 'package.json'), '{"name":"dep-b","version":"1.0.0"}')
 
   const nodeModules = join(sourceDir, 'node_modules')
-  // resolves from the source profile, cannot resolve from a clone at another depth
   symlinkSync(relative(nodeModules, sharedDir), join(nodeModules, 'dep-a'))
-  // already dangling in the source: inheriting it must not count as a clone defect
   mkdirSync(join(nodeModules, '.bin'), { recursive: true })
   symlinkSync('../dep-missing/scripts/tool.mjs', join(nodeModules, '.bin', 'tool'))
 
@@ -117,7 +97,6 @@ describe('clone-profile script', () => {
     expect(result.report?.ok).toBe(true)
     const targetDir = join(targetHome, 'profiles', 'dst')
     expect(existsSync(join(targetDir, 'package.json'))).toBe(true)
-    // the relocated link now resolves against the clone's own depth
     expect(existsSync(join(targetDir, 'node_modules', 'dep-a', 'package.json'))).toBe(true)
     expect(readlinkSync(join(targetDir, 'node_modules', 'dep-a'))).not.toBe(relative(join(sourceDir, 'node_modules'), join(root, 'shared', 'dep-a')))
     expect(result.report?.links.filter((link) => link.repaired).map((link) => link.path)).toEqual(['node_modules/dep-a'])

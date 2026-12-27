@@ -17,16 +17,6 @@ import { buildWorkflowRequest, WORKFLOW_SCRIPT } from '../src/script.js'
 import { execution, task, verification } from './fixtures.js'
 import { roleOf, runWorkflowScript, taskFromPrompt } from './helpers.js'
 
-/**
- * L1 inheritance (Q2 / A1): a new round carries what an earlier round verified and
- * does not redo it, under its own 8K budget, with a generation guard so an older
- * round's verdict can never outvote a newer one.
- *
- * The rules under test are the ones the thin design fixes
- * (`docs/knowledge/DESIGN-dynamic-steering-semantics.md` §4):
- * retain / redrive / reverify / replan, the two-budget truncation order, and the
- * generation guard.
- */
 
 const RENDERED_PARTIAL = [
   'DSH Workflow: PARTIAL',
@@ -66,7 +56,6 @@ describe('reading task rows out of an earlier round', () => {
     ])
     expect(parsed!.tasks?.[1]?.conclusion).toContain('does not accept the new syntax')
     expect(parsed!.tasks?.[2]?.conclusion).toContain('upstream task b did not verify')
-    // The task rows do not disturb the sections the conversation digest reads.
     expect(parsed!.confirmed).toHaveLength(1)
     expect(parsed!.summary).toContain('Lexer landed')
   })
@@ -104,11 +93,9 @@ describe('resume decisions', () => {
   it('lets the newest round decide: an older verified row cannot outvote a newer failure', () => {
     const older = round({ tasks: [{ id: 'a', status: 'verified', title: 'Lexer' }] })
     const newer = round({ status: 'failed', tasks: [{ id: 'a', status: 'failed', title: 'Lexer' }] })
-    // Newest first, as the collector returns them.
     const decisions = resumeDecisions([newer, older])
     expect(decisions).toHaveLength(1)
     expect(decisions[0]?.decision).toBe('redrive')
-    // Newest round is generation 1; a redrive starts the next generation.
     expect(decisions[0]?.generation).toBe(2)
   })
 
@@ -118,7 +105,6 @@ describe('resume decisions', () => {
       ...resumeDecisions(rounds, { reverify: ['a'] }),
       ...resumeDecisions(rounds, { replan: true }),
     ]
-    // Every branch is present exactly once in that set.
     expect(new Set(all.map(decision => decision.decision))).toEqual(
       new Set(['retain', 'redrive', 'reverify', 'replan']),
     )
@@ -126,8 +112,6 @@ describe('resume decisions', () => {
       expect(decision.reason.trim()).not.toBe('')
       expect(Array.isArray(decision.changedFields)).toBe(true)
     }
-    // Only a replan quotes the requirement fields this round changed; the other
-    // branches must not claim a change they were not told about.
     for (const decision of all.filter(entry => entry.decision !== 'replan')) {
       expect(decision.changedFields).toEqual([])
     }
@@ -135,10 +119,8 @@ describe('resume decisions', () => {
       replan: true,
       changedFields: ['  acceptance criteria ', 'objective', 'objective', '   ', 'x'.repeat(200)],
     })
-    // Trimmed, de-duplicated, per-field bounded, and stated in the reason too.
     expect(replanned[0]?.changedFields).toEqual(['acceptance criteria', 'objective', 'x'.repeat(48)])
     expect(replanned[0]?.reason).toContain('acceptance criteria, objective')
-    // The list itself is bounded, so one noisy caller cannot flood the summary.
     const flooded = resumeDecisions(rounds, {
       replan: true,
       changedFields: Array.from({ length: 12 }, (_, index) => `field${index}`),
@@ -150,7 +132,6 @@ describe('resume decisions', () => {
 describe('the inheritance budget', () => {
   it('stays inside its own 8K ceiling and does not borrow the conversation budget', () => {
     expect(INHERITANCE_LIMITS.chars).toBe(8_000)
-    // Two physically separate budgets: the conversation digest keeps its own.
     expect(CARRYOVER_LIMITS.chars).toBe(12_000)
     expect(WORKFLOW_SCRIPT).toContain('const INHERITANCE_MAX_CHARS = 8000;')
     expect(WORKFLOW_SCRIPT).toContain('const CARRYOVER_MAX_CHARS = 12000;')
@@ -165,16 +146,11 @@ describe('the inheritance budget', () => {
     }))
     const digest = buildInheritanceDigest([round({ tasks: many })], { chars: 6_000 })
     expect(digest.length).toBeLessThanOrEqual(6_000)
-    // Every decision line is present: the list of what is done is the part that
-    // must survive (Q2: details are cut first).
     for (let index = 0; index < 40; index += 1) expect(digest).toContain(`t${index} —`)
     expect(digest).toContain('[truncated')
   })
 
   it('keeps every decision line at the hard maximum of 100 tasks', () => {
-    // The engine's task cap is 100, so this is the largest a round can be. The
-    // compact rendering exists for exactly this case: the full prose form does not
-    // fit, but the *list* of what is done must still be complete.
     const many = Array.from({ length: 100 }, (_, index) => ({
       id: `t${index}`,
       status: 'verified',
@@ -184,18 +160,12 @@ describe('the inheritance budget', () => {
     const digest = buildInheritanceDigest([round({ tasks: many })])
     expect(digest.length).toBeLessThanOrEqual(INHERITANCE_LIMITS.chars)
     for (let index = 0; index < 100; index += 1) {
-      // Every task is named: not one verified decision is silently dropped.
       expect(digest).toContain(`t${index} `)
     }
-    // Nothing was dropped, so nothing claims it was. A marker here would be a lie
-    // in the other direction, and a sliced marker would be unreadable.
     expect(digest).not.toContain('oldest')
   })
 
   it('drops the oldest lines first and states the gap in full when even compact is over budget', () => {
-    // 1_600 characters cannot hold 60 decision lines in either rendering, so the
-    // drop order is what matters: the newest lines survive, the oldest go, and the
-    // reader is told exactly how many.
     const many = Array.from({ length: 60 }, (_, index) => ({
       id: `k${String(index).padStart(2, '0')}`,
       status: index % 2 === 0 ? 'verified' : 'failed',
@@ -203,28 +173,22 @@ describe('the inheritance budget', () => {
     }))
     const digest = buildInheritanceDigest([round({ tasks: many })], { chars: 1_600 })
     expect(digest.length).toBeLessThanOrEqual(1_600)
-    // Oldest dropped, newest kept (按旧到新砍).
     expect(digest).not.toContain('k00 ')
     expect(digest).toContain('k59 ')
-    // The marker is a complete sentence ending in its own bracket, never a slice.
     expect(digest).toContain('[truncated: the oldest')
     expect(digest.trimEnd().endsWith(']')).toBe(true)
-    // Verified lines go last: at this size the newest verified line is still there.
     expect(digest).toContain('k58 ')
   })
 
   it('renders nothing when there is no earlier task row', () => {
     expect(buildInheritanceDigest([round()])).toBe('')
     expect(inheritanceForSession(undefined)).toBe('')
-    // The conversation digest is unaffected by the inheritance machinery.
     expect(buildCarryoverDigest([round({ confirmed: ['a: b'] })])).toContain('Round -1')
   })
 })
 
 describe('the inherited block reaches the prompts once, and the header cannot drift', () => {
   it('keeps the inherited header identical in the host digest and the generated script', () => {
-    // Both sides ask "does the objective already carry this block?" — a drifted
-    // prefix would make the planner print the same list twice.
     expect(INHERITANCE_HEADER.startsWith(INHERITANCE_PREFIX)).toBe(true)
     expect(WORKFLOW_SCRIPT).toContain(`const INHERITANCE_PREFIX = '${INHERITANCE_PREFIX}';`)
   })
@@ -232,9 +196,6 @@ describe('the inherited block reaches the prompts once, and the header cannot dr
 
 describe('A1: a steering round carries the verified work instead of redoing it', () => {
   it('compiles the summary out of the transcript the new round runs in', () => {
-    // The end-to-end input a real round sees: the plugin-authored report message
-    // in the session, parsed back into task rows. This is the wiring behind
-    // `runWorkflow`'s `inheritanceForSession(sessionOfAgent(agent))`.
     const session = {
       id: 'sess-inherit',
       deriveMessages: () => [createUserMessage({
@@ -246,7 +207,6 @@ describe('A1: a steering round carries the verified work instead of redoing it',
     expect(digest).toContain('INHERITED WORK FROM EARLIER ROUNDS')
     expect(digest).toContain('retain (generation 1): a')
     expect(digest).toContain('redrive (generation 2): b')
-    // The conversation digest reads the same session; the two budgets are separate.
     expect(buildCarryoverDigest([round({ confirmed: ['a: tokenizes input'] })])).toContain('Round -1')
   })
 
@@ -277,14 +237,8 @@ describe('A1: a steering round carries the verified work instead of redoing it',
     const digest = buildInheritanceDigest([round({
       tasks: [{ id: 'a', status: 'verified', title: 'Lexer', conclusion: 'tokenizes input' }],
     })])
-    // Two carriers can meet: an objective that already carries the block (written out
-    // literally here — the plugin stopped composing it when `src/history.ts` went with
-    // the front desk, but a caller can still hand one in) and the `inheritance` arg the
-    // script prints for the worker. The planner reads the objective, so the arg must not
-    // be printed a second time there.
     const objective = `${digest}\n\nCurrent request: Ship the parser`
     expect(objective).toContain(INHERITANCE_PREFIX)
-    // No caller tasks: the planner runs and plans `a`, so both prompts exist.
     const request = buildWorkflowRequest(objective, undefined, config)
     const planned = {
       waves: [[{

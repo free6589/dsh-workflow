@@ -1,8 +1,3 @@
-/**
- * Synchronize the active WebUI locale with the Host's workflow title-language reader.
- * Browser-derived locale is not necessarily stored in locale.preference, so the
- * authenticated route carries the active zh/en choice in memory without persisting it.
- */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ConnectionTrustFence } from './connection-trust.js';
 export declare const TITLE_LANGUAGE_ROUTE_PATH = "/dsh-workflow/title-language";

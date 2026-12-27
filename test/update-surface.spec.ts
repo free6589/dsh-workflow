@@ -1,19 +1,3 @@
-/**
- * The upgrade button's Host surface (`GET|POST /dsh-workflow/update`).
- *
- * Why this file exists next to `test/update-entry.spec.ts` rather than inside it:
- * the card there only *offers* a command, so it cannot prove anything about the
- * path that actually installs. This route is the one place a browser can make the
- * profile install a newer release, which makes it the one place the whole change
- * can go wrong: an arbitrary package name, an arbitrary tag, a tag this repository
- * never published, a downgrade, or a "successful" install that never landed. Each
- * of those is one case below, and each one asserts the install count — a refusal
- * that still called the manager would be the failure that matters.
- *
- * No network, no real installs, no timers: the plugin manager and the release-tag
- * discovery are injected fakes, and the request pair is a `Readable` plus a small
- * response recorder, the same transport `test/mode-surface.spec.ts` drives.
- */
 import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
@@ -38,10 +22,8 @@ import type {
   UpdateRouteDeps,
 } from '../src/update-surface.js'
 
-/** The version this build ships, which the command falls back to. */
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
 
-/* ------------------------------------------------------------- transport -- */
 
 interface FakeResponse {
   statusCode: number
@@ -75,7 +57,6 @@ function fakeRequest(method: string, body?: unknown, url?: string): never {
   }) as never
 }
 
-/* ---------------------------------------------------------------- fixtures -- */
 
 interface Row { name: string, version?: string, source?: string }
 
@@ -89,19 +70,9 @@ interface InstallCall {
   spec: string
   options: UpdateInstallOptions | undefined
   state: ManagerState
-  /** 1 for the upgrade, 2 for the rollback the route runs after a failure. */
   index: number
 }
 
-/**
- * A plugin-manager double over an explicit row list.
- *
- * It records every call, because half the contract is *absence*: a refusal that
- * still reached `installBundle` would be the bug that ships a downgrade. The
- * default install behaviour is the manager's own contract — the requested
- * `expected` version is what the profile ends up with — and a test that needs a
- * different outcome (a read-back mismatch, a throw) replaces it wholesale.
- */
 function fakeManager(options: {
   rows?: Row[]
   onInstall?: (call: InstallCall) => void
@@ -127,8 +98,6 @@ function fakeManager(options: {
       }
       const expected = installOptions?.expected
       if (expected !== undefined) {
-        // The manager's own contract: an installation leaves `expected` installed, even
-        // for a profile that had no row at all.
         state.rows = state.rows.some(row => row.name === expected.name)
           ? state.rows.map(row => row.name === expected.name ? { ...row, version: expected.version } : row)
           : [...state.rows, { name: expected.name, version: expected.version }]
@@ -191,7 +160,6 @@ function statusOf(result: { json: Record<string, unknown> | undefined }): Status
 
 const STATUS_URL = `${UPDATE_ROUTE_PATH}?action=status`
 
-/* ---------------------------------------------------- the pinned constants -- */
 
 describe('the surface constants', () => {
   it('pins the path, the methods, and the one repository the spec may name', () => {
@@ -209,12 +177,10 @@ describe('the surface constants', () => {
       expect(RELEASE_TAG_PATTERN.test(tag), tag).toBe(false)
     }
     expect(releaseSpec('0.13.32')).toBe('github:free6589/dsh-workflow#v0.13.32')
-    // A version that is not a release is refused here rather than turned into a spec.
     expect(() => releaseSpec('../evil')).toThrow()
   })
 })
 
-/* ------------------------------------------------------------- GET status -- */
 
 describe('status: what is installed, what is offered, and whether to offer it', () => {
   it('reports the installed version, the newest release and the exact command', async () => {
@@ -236,12 +202,8 @@ describe('status: what is installed, what is offered, and whether to offer it', 
     expect(update.command).toContain('dsh plugin')
     expect(update.command).toContain('#v0.13.32')
     expect(update.command).toContain(UPDATE_REPO)
-    // The profile flag is the point of the line: without it the pasted command installs
-    // into whichever profile is default, not the one the operator is using. The
-    // placeholder stays literal — this surface never invents a profile name.
     expect(update.command).toContain('--profile <profile>')
     expect(update.command).toContain('add github:free6589/dsh-workflow#v')
-    // Reading is not installing: the whole point of separating GET from POST.
     expect(state.installs).toHaveLength(0)
   })
 
@@ -274,8 +236,6 @@ describe('status: what is installed, what is offered, and whether to offer it', 
     expect(update.latestSource).toBe('none')
     expect(update.canInstall).toBe(false)
     expect(update.reason).toBe('update/discover')
-    // The card always keeps a copy-paste line; with no known release it names the
-    // version this build already is.
     expect(update.command).toContain('dsh plugin')
     expect(update.command).toContain(`#v${PKG.version}`)
     expect(state.installs).toHaveLength(0)
@@ -323,7 +283,6 @@ describe('status: what is installed, what is offered, and whether to offer it', 
   })
 })
 
-/* ------------------------------------------------------------ POST install -- */
 
 describe('install: one POST, one spec the route builds itself', () => {
   it('installs the exact release spec and answers the version read back', async () => {
@@ -416,8 +375,6 @@ describe('install: one POST, one spec the route builds itself', () => {
   })
 
   it('installs even when the installed version cannot be read, and says so', async () => {
-    // Nothing to compare is not a reason to refuse an explicit, confirmed release:
-    // `from: null` is the honest statement of that.
     const { manager } = fakeManager({ rows: [] })
     const result = await call(
       deps({ manager, discover: async () => ['v0.13.32'] }),
@@ -496,13 +453,9 @@ describe('install: one POST, one spec the route builds itself', () => {
       'POST',
       { action: 'install', tag: 'v0.13.33' },
     )
-    // Readable.from() emits the body asynchronously. Wait until the second request has
-    // completed release discovery, then let its continuation reach the install lock.
     await secondDiscovery
     await new Promise<void>((resolve) => setImmediate(resolve))
 
-    // The first request has read the current row once and is paused inside install.
-    // The second request must still be waiting outside the read/install transaction.
     expect(listCalls).toBe(1)
     expect(installCalls).toBe(1)
 
@@ -524,20 +477,11 @@ describe('install: one POST, one spec the route builds itself', () => {
     const result = await call(deps(), 'POST', { action: 'install', tag: 'v0.13.32' })
     expect(result.status).toBe(503)
     expect(result.json).toMatchObject({ ok: false, code: 'update/unavailable' })
-    // The answer keeps the fallback the card offers, so a terminal is one copy away.
     expect(String(result.json?.error)).toContain('dsh plugin')
   })
 })
 
-/* ------------------------------- a release published inside the cache window -- */
 
-/**
- * The refusal #92 names: the tag list is cached for a minute, a release lands inside
- * that window, and a POST install is refused because the *snapshot* predates the
- * release. A cached list cannot tell "not published" from "not published when I
- * looked", so the route confirms a missing tag with one lookup that steps over the
- * cache, and only a successful re-read that still lacks it may answer `unknown-tag`.
- */
 describe('a cached tag list can never refuse a release that exists', () => {
   it('installs a release published inside the cache window, after one forced re-read', async () => {
     let now = 1_000
@@ -548,7 +492,6 @@ describe('a cached tag list can never refuse a release that exists', () => {
       return live
     }
     const cache = releaseTagCache({ read: lookup, now: () => now })
-    // The snapshot the card's status poll took, before the release existed.
     expect(await cache.read()).toEqual(['v0.13.31'])
     live = ['v0.13.31', 'v0.13.32']
     const { manager, state } = fakeManager()
@@ -561,10 +504,7 @@ describe('a cached tag list can never refuse a release that exists', () => {
     expect(installed.json).toMatchObject({ ok: true, installed: { from: '0.13.31', to: '0.13.32' } })
     expect(state.installs).toHaveLength(1)
     expect(state.installs[0]!.spec).toBe(`github:${UPDATE_REPO}#v0.13.32`)
-    // One read for the snapshot and exactly one stepping over the cache.
     expect(reads).toBe(2)
-    // The fresh list is what the rest of the cache window serves: a status read inside
-    // the TTL now sees the release without another lookup.
     expect(cache.get()).toEqual(['v0.13.31', 'v0.13.32'])
     const status = statusOf(await call(
       deps({ manager, discover: lookup, updateCache: cache }),
@@ -595,8 +535,6 @@ describe('a cached tag list can never refuse a release that exists', () => {
     expect(refused.json).toMatchObject({ ok: false, code: 'update/unknown-tag', rolledBack: false })
     expect(state.installs).toHaveLength(0)
     expect(reads).toBe(2)
-    // The line it hands back names the newest release that does exist, never the tag
-    // that does not.
     expect(String(refused.json?.command)).toContain('#v0.13.31')
     expect(String(refused.json?.command)).not.toContain('#v0.13.32')
   })
@@ -613,10 +551,8 @@ describe('a cached tag list can never refuse a release that exists', () => {
     expect(refused.status).toBe(503)
     expect(refused.json).toMatchObject({ ok: false, code: 'update/discover', rolledBack: false })
     expect(String(refused.json?.error)).toContain('could not be re-read')
-    // With no list to confirm against, the command is pinned to the tag that was asked for.
     expect(String(refused.json?.command)).toContain(`github:${UPDATE_REPO}#v0.13.32`)
     expect(state.installs).toHaveLength(0)
-    // A failed read is never stored: the snapshot is unchanged, not replaced by a miss.
     expect(cache.get()).toEqual(['v0.13.31'])
   })
 
@@ -656,13 +592,10 @@ describe('a cached tag list can never refuse a release that exists', () => {
     )
     expect(refused.status).toBe(409)
     expect(refused.json).toMatchObject({ code: 'update/unknown-tag' })
-    // The expired cache refilled from the network for this request, so its answer is
-    // already the network's: one refill, and no second lookup behind it.
     expect(reads).toBe(2)
   })
 })
 
-/* ------------------------------------------- the failure answer's command line -- */
 
 describe('every upgrade refusal names the copy-paste line that is still valid', () => {
   it('pins the newest release when the requested tag is refused as not newer', async () => {
@@ -676,8 +609,6 @@ describe('every upgrade refusal names the copy-paste line that is still valid', 
     )
     expect(refused.status).toBe(409)
     expect(refused.json).toMatchObject({ ok: false, code: 'update/not-newer' })
-    // The target and the newest release differ here, and the line follows the newest:
-    // re-running the refused install would be refused again.
     expect(String(refused.json?.command)).toContain('#v0.13.32')
     expect(String(refused.json?.command)).not.toContain('#v0.13.31')
     expect(state.installs).toHaveLength(0)
@@ -726,7 +657,6 @@ describe('every upgrade refusal names the copy-paste line that is still valid', 
   })
 })
 
-/* ---------------------------------------- the switch is startup configuration -- */
 
 describe('the cache switch is read once, when the cache is built', () => {
   it('keeps the answer it was built with when the environment changes afterwards', async () => {
@@ -738,13 +668,10 @@ describe('the cache switch is read once, when the cache is built', () => {
     }
     try {
       delete process.env[UPDATE_CACHE_ENV]
-      // Built while the switch was unset: the cache is on…
       const on = releaseTagCache({ read })
       await on.read()
       await on.read()
       expect(reads).toBe(1)
-      // …and setting it afterwards is not a live switch: this cache keeps answering
-      // from memory, because the value was latched when it was constructed.
       process.env[UPDATE_CACHE_ENV] = 'off'
       expect(await on.read()).toEqual(['v0.13.31'])
       expect(reads).toBe(1)
@@ -764,7 +691,6 @@ describe('the cache switch is read once, when the cache is built', () => {
     }
     try {
       process.env[UPDATE_CACHE_ENV] = 'off'
-      // The route passes the value it reads at mount; that value is the contract.
       const off = releaseTagCache({ read, envValue: process.env[UPDATE_CACHE_ENV] })
       expect(await off.read()).toEqual(['v0.13.31'])
       expect(await off.read()).toEqual(['v0.13.31'])
@@ -780,7 +706,6 @@ describe('the cache switch is read once, when the cache is built', () => {
   })
 })
 
-/* ------------------------------------------------------- rollback honesty -- */
 
 describe('rollback: only what the read-back proves', () => {
   it('restores the previous source when the install lands on another version', async () => {
@@ -789,7 +714,6 @@ describe('rollback: only what the read-back proves', () => {
       rows: [{ name: UPDATE_BUNDLE_NAME, version: '0.13.31', source }],
       onInstall: ({ options, state: s, index }) => {
         if (index === 1) {
-          // The install succeeded but did not land on the requested version.
           s.rows = [{ ...s.rows[0]!, version: '0.13.33' }]
           return
         }
@@ -808,8 +732,6 @@ describe('rollback: only what the read-back proves', () => {
       restored: '0.13.31',
     })
     expect(state.installs).toHaveLength(2)
-    // The previous copy came from a Git spec: restoring it must reuse that spec, not
-    // invent a tag URL that may not describe what was installed.
     expect(state.installs[1]!.spec).toBe(source)
     expect(state.installs[1]!.options).toEqual({
       saveExact: true,
@@ -849,10 +771,7 @@ describe('rollback: only what the read-back proves', () => {
     expect(result.status).toBe(502)
     expect(result.json).toMatchObject({ ok: false, code: 'update/install', rolledBack: false })
     expect(result.json?.restored).toBeUndefined()
-    // No second install: the read-back already showed the previous version, so a
-    // "restore" would only be a claim about something that never happened.
     expect(state.installs).toHaveLength(1)
-    // The message is redacted on the way out.
     expect(String(result.json?.error)).not.toContain(token)
   })
 
@@ -876,8 +795,6 @@ describe('rollback: only what the read-back proves', () => {
     expect(restored.json).toMatchObject({ code: 'update/install', rolledBack: true, restored: '0.13.31' })
     expect(state.installs).toHaveLength(2)
 
-    // Same failure, but the rollback does not reach the previous version either:
-    // the answer must not claim it did.
     secondReadBack = '0.14.0'
     const { manager: second, state: secondState } = fakeManager({
       onInstall: ({ state: s, index }) => {
@@ -899,7 +816,6 @@ describe('rollback: only what the read-back proves', () => {
   })
 })
 
-/* --------------------------------------------------------------- refusals -- */
 
 describe('the route refuses what a URL or a stray method must not do', () => {
   it('answers 405 with the methods it does accept', async () => {
@@ -959,7 +875,6 @@ describe('the route refuses what a URL or a stray method must not do', () => {
   })
 })
 
-/* ----------------------------------------------------------------- wiring -- */
 
 interface FakeRoute {
   kind: string
@@ -968,13 +883,10 @@ interface FakeRoute {
 }
 
 interface CordisDouble {
-  /** Injected names: readable as properties, as a real fiber's injections are. */
   injected: Record<string, unknown>
-  /** Every service in scope, whether or not this fiber injected it. */
   lookup: Record<string, unknown>
 }
 
-/** A Host context whose property reads are guarded the way cordis guards them. */
 function cordisContext(double: CordisDouble): UpdateHostContext {
   const target = {
     inject: (_names: readonly string[], callback: (child: UpdateHostContext) => void) => { callback(proxy) },
@@ -1030,7 +942,6 @@ describe('mounting the update route', () => {
     expect(wired.routes[0]!.kind).toBe('exact')
     expect(wired.routes[0]!.path).toBe(UPDATE_ROUTE_PATH)
     expect(wired.effects).toHaveLength(1)
-    // The withdrawal an unload runs is exactly what `register` handed back.
     expect(wired.effects[0]).toBe(wired.disposers[0])
   })
 
@@ -1060,7 +971,6 @@ describe('mounting the update route', () => {
         webServer: { register: (route: FakeRoute) => { routes.push(route); return () => {} } },
         connection: { requestRejection: () => undefined },
       },
-      // The manager is not in scope yet: this fiber injected it nothing else.
       lookup: {},
     }
     installUpdateRoute({ ctx: cordisContext(double), discover: async () => ['v0.13.31', 'v0.13.32'] })
@@ -1070,8 +980,6 @@ describe('mounting the update route', () => {
     await routes[0]!.handler(fakeRequest('GET', undefined, STATUS_URL), before)
     expect(JSON.parse(before.body)).toMatchObject({ update: { current: null, reason: 'update/unavailable' } })
 
-    // A manager that mounts later still answers: the service is resolved per request,
-    // through the unguarded `get` lookup, not snapshotted at mount time.
     double.lookup.pluginManager = manager
     const after = fakeResponse()
     await routes[0]!.handler(fakeRequest('GET', undefined, STATUS_URL), after)

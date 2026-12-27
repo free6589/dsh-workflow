@@ -1,28 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { appendUnloadNotice, recordDispose } from '../src/records.js'
 
-/**
- * RSI round 12: warn-path redaction guard.
- *
- * `src/records.ts` logs `redactError(error)` on the two catch paths below.
- * These tests throw a fake secret through each path and assert the log line
- * carries the placeholder, never the secret. Benign errors keep their text
- * (guard against over-redaction).
- */
 
 const SECRET = 'sk-abcdef0123456789abcdef'
 
-/**
- * A real Session whose commit throws, so the record catch path runs.
- *
- * `openStep` opens a `step/start` first, before the commit spy is installed. The
- * assistant-row writers refuse to write outside an open step (an unpaired
- * `assistant/message` stalls compaction), so the append-error path is only
- * reachable from inside one.
- */
 function failingSession(message: string, options: { openStep?: boolean } = {}): Session {
-  const session = Session.create(`sess-redact-${Math.random().toString(36).slice(2)}` as never)
+  const session = createSession(`sess-redact-${Math.random().toString(36).slice(2)}` as never)
   if (options.openStep === true) session.append('step/start', { turn: 1, step: 0 })
   const commit = vi.spyOn(session as unknown as { commit: (...args: unknown[]) => unknown }, 'commit')
   commit.mockImplementation((): unknown => {
@@ -59,8 +44,6 @@ describe('records warn paths redact thrown secrets', () => {
       log as never,
     )
     expect(ok).toBe(false)
-    // Two catch paths run: the refused assistant row, then the terminal record that
-    // takes its place when the row cannot be written. Both must be redacted.
     const lines = log.messages()
     expect(lines).toHaveLength(2)
     for (const line of lines) expect(line).not.toContain(SECRET)

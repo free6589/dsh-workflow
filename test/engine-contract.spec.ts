@@ -1,10 +1,5 @@
-/**
- * Real-engine contract tests. See test/engine-harness.ts for the exact boundary:
- * the workflow engine, script VM, guest program and result materialization are
- * real; process confinement, sandbox policy and the model are faked.
- */
 import { afterEach, describe, expect, it } from 'vitest'
-import { MaterializeError, materializeFromRealm } from '@deepseek-ai/dsh-workflow-ptc'
+import { MaterializeError, createWorkflowEngine, materializeFromRealm } from '../src/workflow-engine.js'
 import { resolveConfig } from '../src/config.js'
 import { assertWorkflowReport } from '../src/report.js'
 import { maxTotalAgentsFor, routeBudgetFor, WORKFLOW_SCRIPT } from '../src/script.js'
@@ -30,11 +25,40 @@ const OBJECT_SCHEMA = {
   required: ['summary'],
 }
 
+describe('engine start contract', () => {
+  it('rejects invalid meta and a run cap above the engine ceiling before starting a child', () => {
+    const host = {
+      async startActivation(): Promise<never> {
+        throw new Error('no child should start')
+      },
+    }
+    const engine = createWorkflowEngine(host, { maxTotalAgents: 10 })
+    let metaError: unknown
+    try {
+      engine.start({ script: 'return 1', meta: { name: '' }, parent: {} })
+    } catch (error) {
+      metaError = error
+    }
+    expect(metaError).toMatchObject({ code: 'META_INVALID' })
+    let capError: unknown
+    try {
+      engine.start({
+        script: 'return 1',
+        meta: { name: 'cap', description: 'cap above the engine ceiling' },
+        parent: {},
+        maxTotalAgents: 11,
+      })
+    } catch (error) {
+      capError = error
+    }
+    expect(capError).toMatchObject({ code: 'INVALID_ARGUMENT' })
+  })
+})
+
 describe('agent() structured output contract', () => {
-  it('returns result.structured to the script when a schema is passed', async () => {
+  it('returns the parsed JSON object to the script when a schema is passed', async () => {
     const engine = harness(call => ({
       structured: call.outputSchema === undefined ? undefined : { summary: 'structured answer' },
-      output: [{ type: 'text', text: 'ignored when structured is present' }],
     }))
     const result = await engine.run(
       `const value = await agent('do the work', { schema: ${JSON.stringify(OBJECT_SCHEMA)}, label: 'worker' });
@@ -44,13 +68,50 @@ describe('agent() structured output contract', () => {
     expect(result.value).toEqual({ value: { summary: 'structured answer' } })
     expect(engine.children).toHaveLength(1)
     expect(engine.children[0]!.outputSchema).toEqual(OBJECT_SCHEMA)
+    expect(engine.children[0]!.prompt).toContain('OUTPUT FORMAT')
+    expect(engine.children[0]!.prompt).toContain(JSON.stringify(OBJECT_SCHEMA))
     expect(result.agentsStarted).toBe(1)
   })
 
-  it('resolves null when the provider honors the schema but returns no structured value', async () => {
-    // The engine maps "schema requested, no structured" to a null item instead of
-    // throwing, which is what makes the plugin retry the task rather than abort.
+  it('extracts a JSON object from prose and code fences in the final text', async () => {
+    const engine = harness(() => ({
+      output: [{ type: 'text', text: 'Here you go:\n```json\n{"summary":"fenced"}\n```\nThanks.' }],
+    }))
+    const result = await engine.run(
+      `const value = await agent('do the work', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
+       return { value: value };`,
+    )
+    expect(result.stopReason).toBe('completed')
+    expect(result.value).toEqual({ value: { summary: 'fenced' } })
+  })
+
+  it('resolves null when the child returns no parseable JSON', async () => {
     const engine = harness(() => ({ output: [{ type: 'text', text: 'prose only' }] }))
+    const result = await engine.run(
+      `const value = await agent('do the work', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
+       return { isNull: value === null, value: value };`,
+    )
+    expect(result.stopReason).toBe('completed')
+    expect(result.value).toEqual({ isNull: true, value: null })
+  })
+
+  it('resolves null when the JSON does not satisfy the schema', async () => {
+    const engine = harness(() => ({
+      output: [{ type: 'text', text: JSON.stringify({ summary: 42, extra: true }) }],
+    }))
+    const result = await engine.run(
+      `const value = await agent('do the work', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
+       return { isNull: value === null, value: value };`,
+    )
+    expect(result.stopReason).toBe('completed')
+    expect(result.value).toEqual({ isNull: true, value: null })
+  })
+
+  it('resolves null when the child did not complete', async () => {
+    const engine = harness(() => ({
+      structured: { summary: 'structured answer' },
+      stopReason: 'error',
+    }))
     const result = await engine.run(
       `const value = await agent('do the work', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
        return { isNull: value === null, value: value };`,
@@ -66,6 +127,8 @@ describe('agent() structured output contract', () => {
     const result = await engine.run(`return { value: await agent('say something') };`)
     expect(result.stopReason).toBe('completed')
     expect(result.value).toEqual({ value: 'part one part two' })
+    expect(engine.children[0]!.outputSchema).toBeUndefined()
+    expect(engine.children[0]!.prompt).toBe('say something')
   })
 
   it('plumbs label, phase, provider and model into the child activation', async () => {
@@ -81,6 +144,8 @@ describe('agent() structured output contract', () => {
     expect(engine.events).toContain('workflow/phase:Execute')
     expect(engine.events.some(event => event.startsWith('workflow/agent-start'))).toBe(true)
     expect(engine.events.some(event => event.startsWith('workflow/agent-end'))).toBe(true)
+    expect(engine.events.some(event => event.startsWith('workflow/start'))).toBe(true)
+    expect(engine.events.some(event => event.startsWith('workflow/end'))).toBe(true)
   })
 
   it('exposes the start request args as the script global and narrates log()', async () => {
@@ -117,11 +182,16 @@ describe('result materialization contract', () => {
       .toThrow(/non-finite numbers are not JSON data/)
   })
 
+  it('rejects circular references and exotic prototypes', () => {
+    const circular: Record<string, unknown> = {}
+    circular['self'] = circular
+    expect(() => materializeFromRealm(circular, 'workflow result'))
+      .toThrow(/circular references are not JSON data/)
+    expect(() => materializeFromRealm(new Map(), 'workflow result'))
+      .toThrow(/only plain objects and arrays are JSON data/)
+  })
+
   it('does NOT reject negative zero — a report validator cannot rely on it', () => {
-    // Deliberate: materializeFromRealm only rejects non-finite numbers. The
-    // lossless-JSON check that also refuses -0 lives in dsh-util-values
-    // (snapshotJsonValue), which the workflow seam does not use here. So -0
-    // crosses the boundary and later collapses to 0 under JSON.stringify.
     const materialized = materializeFromRealm({ n: -0 }, 'workflow result') as { n: number }
     expect(Object.is(materialized.n, -0)).toBe(true)
     expect(JSON.stringify(materialized)).toBe('{"n":0}')
@@ -138,11 +208,6 @@ describe('result materialization contract', () => {
 
 describe('fatal error propagation contract (current behaviour)', () => {
   it('aborts the whole run and drops earlier work when the agent cap trips', async () => {
-    // Current, asserted-as-is behaviour: a fatal WorkflowError re-thrown by the
-    // script settles the run as stopReason 'error' with value null, so any task
-    // already verified in the same run is lost. Preserving partial results on
-    // the fatal path is tracked separately; this test pins today's contract so
-    // that change is deliberate.
     const engine = harness(() => ({ structured: { summary: 'ok' } }))
     const result = await engine.run(
       `const first = await agent('first', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
@@ -159,7 +224,6 @@ describe('fatal error propagation contract (current behaviour)', () => {
     expect(result.stopReason).toBe('error')
     expect(result.value).toBeNull()
     expect(result.error).toContain('total agent cap')
-    // The first child did run; its verified result is simply not reported.
     expect(result.agentsStarted).toBe(1)
     expect(engine.children).toHaveLength(1)
   })
@@ -180,14 +244,45 @@ describe('fatal error propagation contract (current behaviour)', () => {
     expect(result.stopReason).toBe('error')
     expect(result.error).toContain('schema is outside the supported subset')
   })
+
+  it('hands the script the fatal error code for AGENT_CAP, UNSUPPORTED_OPTION and UNSUPPORTED_SCHEMA', async () => {
+    const engine = harness(() => ({
+      structured: { summary: 'ok' },
+      output: [{ type: 'text', text: 'ok' }],
+    }))
+    const capped = await engine.run(
+      `await agent('first', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
+       try {
+         await agent('second', { schema: ${JSON.stringify(OBJECT_SCHEMA)} });
+         return { code: 'none', fatal: false };
+       } catch (error) {
+         return { code: error.code, fatal: error.fatal };
+       }`,
+      { maxTotalAgents: 1 },
+    )
+    expect(capped.stopReason).toBe('completed')
+    expect(capped.value).toEqual({ code: 'AGENT_CAP', fatal: true })
+    const option = await engine.run(
+      `try {
+         await agent('work', { effort: 'high' });
+         return { code: 'none', fatal: false };
+       } catch (error) {
+         return { code: error.code, fatal: error.fatal };
+       }`,
+    )
+    expect(option.value).toEqual({ code: 'UNSUPPORTED_OPTION', fatal: true })
+    const schema = await engine.run(
+      `try {
+         await agent('work', { schema: { type: 'object', properties: { a: { type: 'string', minLength: 3 } } } });
+         return { code: 'none', fatal: false };
+       } catch (error) {
+         return { code: error.code, fatal: error.fatal };
+       }`,
+    )
+    expect(schema.value).toEqual({ code: 'UNSUPPORTED_SCHEMA', fatal: true })
+  })
 })
 
-/**
- * The plugin's own generated script, executed by the real engine. This is the
- * seam the earlier test suite could not reach: WORKFLOW_SCRIPT runs inside the
- * engine's script VM, `agent()` returns structured payloads through the real
- * guest program, and the resulting report is the one the host validator sees.
- */
 describe('generated workflow script on the real engine', () => {
   function taskFromPrompt(prompt: string): NormalizedTask {
     const match = /TASK:\n(\{[\s\S]*?\})\n\n/.exec(prompt)
@@ -218,9 +313,6 @@ describe('generated workflow script on the real engine', () => {
     confidence: 'high',
   })
 
-  // The cap one task costs with two attempts and every role inheriting its
-  // route, derived from the plugin's own builder (it also covers the
-  // same-attempt resubmits), so a formula change never leaves a stale literal.
   function taskCap(): number {
     return maxTotalAgentsFor(1, 1, routeBudgetFor(resolveConfig({ maxConcurrency: 2, maxTasks: 6 })))
   }
@@ -283,7 +375,6 @@ describe('generated workflow script on the real engine', () => {
       reason: expect.stringContaining('verifier verdict was fail'),
       category: 'quality',
     }])
-    // one worker + one verifier per attempt, two attempts
     expect(engine.children).toHaveLength(4)
   })
 })

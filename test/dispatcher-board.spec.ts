@@ -1,11 +1,3 @@
-/**
- * Round-57: DispatcherSession on the TaskBoard store (via boardReader).
- *
- * Three cases only: creates land in `store.jsonl` (never `board.json`) and
- * survive a reload; missing ids read as `undefined` through the adapter;
- * a mark-blocked reason survives a reload via the board `detail`.
- * All fixtures are fake (t1/t9/ghost/lead/agent-a); tmp dirs only.
- */
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,14 +32,12 @@ describe('DispatcherSession on the TaskBoard store', () => {
       objective: 'fake objective',
     })
     expect(created.ok).toBe(true)
-    // The session overlay still shows the objective in this process.
     expect(session.get('t1')).toMatchObject({ id: 't1', objective: 'fake objective' })
 
     const files = await readdir(dir)
     expect(files).toContain('store.jsonl')
     expect(files).not.toContain('board.json')
 
-    // The board itself is the truth: reopen it raw, the row is there.
     const raw = await openTaskboard(dir)
     expect(raw.get('t1')).toMatchObject({
       id: 't1',
@@ -56,7 +46,6 @@ describe('DispatcherSession on the TaskBoard store', () => {
       owner: 'lead/agent-a',
     })
 
-    // A second session resumes the same truth.
     const second = new DispatcherSession(dir)
     const resumed = await resumeDispatcherBoard(second)
     expect(resumed).toMatchObject({ restored: true, tasks: 1 })

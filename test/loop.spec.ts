@@ -34,25 +34,7 @@ import type {
 } from '../src/loop.js'
 import type { WorkflowLogger } from '../src/run.js'
 
-/**
- * The repeat-run state machine (`src/loop.ts`), its breaker counters, and the four
- * configuration keys it reads.
- *
- * What is real here and what is a boundary fake: `createLoopService` is the real
- * module — authorization, policy, rule building, row selection, serialization and
- * cleanup all run as shipped. DSH's Schedule service is the boundary (a durable Host
- * service this bundle does not depend on and cannot start in CI), so it is replaced
- * by {@link FakeSchedule}, which implements the three methods the service calls with
- * the documented semantics: `create` appends an active row, `catalog` reads rows,
- * `edit` updates or deletes one by id.
- *
- * Every case is deterministic and offline: the clock is injected, the Schedule fake
- * is in-memory, and no timer is armed. A heartbeat that DSH itself has to fire is
- * `NOT_RUN` here by design — what a unit test can pin is the row this service writes
- * and the decisions it refuses, not the Host's delivery.
- */
 
-/** A row the fake can mutate; the shipped type is readonly because callers only read it. */
 interface MutableRow {
   id: string
   title: string
@@ -66,26 +48,15 @@ interface MutableRow {
   lastDelivery?: { scheduledAt: string; deliveredAt: string }
 }
 
-/**
- * In-memory stand-in for DSH's Schedule service.
- *
- * It records every call so a test can assert "no write happened" — the property that
- * keeps a refresh from moving a committed anchor, and the one a mutation such as
- * dropping the serialization queue would break.
- */
 class FakeSchedule implements LoopScheduleLike {
   rows: MutableRow[] = []
   calls: string[] = []
-  /** Id whose delete must fail, so the "already gone is success / real error warns" path is reachable. */
   failDeleteOf?: string
-  /** Id whose delete must fail while the row itself goes active, so the "refresh the survivor" path is reachable. */
   surviveDeleteOf?: string
   private next = 1
 
   async create(request: LoopScheduleCreate, actorSessionId?: string): Promise<LoopScheduleTask> {
     this.calls.push('create')
-    // Schedule records the acting Agent when it is passed; the service must never
-    // pass one when it claims to act for the user.
     if (actorSessionId !== undefined) throw new Error(`create received an acting agent: ${actorSessionId}`)
     const row: MutableRow = {
       id: `task-${this.next++}`,
@@ -93,8 +64,6 @@ class FakeSchedule implements LoopScheduleLike {
       prompt: request.prompt,
       kind: request.timing.kind,
       rrule: request.timing.rrule,
-      // The Host commits the next occurrence; its exact value is not this service's
-      // decision, only that an active row carries one.
       scheduledAt: '2026-11-18T01:00:00.000Z',
       status: 'active',
       createdAt: '2026-11-18T00:00:00.000Z',
@@ -114,8 +83,6 @@ class FakeSchedule implements LoopScheduleLike {
     const row = this.rows.find(candidate => candidate.id === request.id)
     if (request.action === 'delete') {
       if (this.surviveDeleteOf === request.id) {
-        // An actor resumed this row between the catalog read and the delete: it is live
-        // again, the delete is refused, and the row stays where it is.
         if (row !== undefined) row.status = 'active'
         throw new Error('schedule refused the delete')
       }
@@ -134,7 +101,6 @@ class FakeSchedule implements LoopScheduleLike {
   }
 }
 
-/** Deterministic clock: one whole UTC second, so `DTSTART` is stable across machines. */
 const NOW = 1_700_000_000_000
 
 interface Harness {
@@ -143,7 +109,6 @@ interface Harness {
   logger: WorkflowLogger & { warn: ReturnType<typeof vi.fn>; info: ReturnType<typeof vi.fn> }
 }
 
-/** A service over the fake Schedule, with the clock and (optionally) the policy injected. */
 function harness(options: { policy?: LoopPolicy; schedule?: FakeSchedule | undefined } = {}): Harness {
   const schedule = options.schedule === undefined ? new FakeSchedule() : options.schedule
   const logger = { warn: vi.fn(), info: vi.fn() }
@@ -156,39 +121,28 @@ function harness(options: { policy?: LoopPolicy; schedule?: FakeSchedule | undef
   return { service, schedule: schedule as FakeSchedule, logger }
 }
 
-/** The policy the shipped defaults resolve to: one hour, ten rounds, three failures. */
 const DEFAULT_POLICY: LoopPolicy = { intervalMinutes: 60, rounds: 10, failStreak: 3 }
 
 describe('repeat-run policy: the counts a loop may not exceed', () => {
   it('charges one worst-case round as the interval floor, so rounds cannot stack', () => {
-    // A heartbeat that lands while the previous round still runs would add a second
-    // concurrent run to the same session. The floor is therefore one full deadline.
     expect(loopPolicyFromConfig(3_600_000, 0, 10, 3).intervalMinutes).toBe(60)
     expect(loopPolicyFromConfig(7_200_000, 0, 10, 3).intervalMinutes).toBe(120)
-    // A sub-minute deadline still cannot schedule anything faster than the default
-    // hour, and `timeoutMs = 0` (no deadline) has no honest bound: the default stands.
     expect(loopPolicyFromConfig(30_000, 0, 10, 3).intervalMinutes).toBe(60)
     expect(loopPolicyFromConfig(0, 0, 10, 3).intervalMinutes).toBe(60)
     expect(loopPolicyFromConfig(0, 0, 10, 3).intervalMinutes).toBe(DEFAULT_LOOP_INTERVAL_MINUTES)
-    // A configured interval is a wait, not a budget: it may raise the floor, never lower it.
     expect(loopPolicyFromConfig(0, 5, 10, 3).intervalMinutes).toBe(60)
     expect(loopPolicyFromConfig(0, 180, 10, 3).intervalMinutes).toBe(180)
-    // Seven days is the ceiling, so a typo cannot park a loop for a year.
     expect(loopPolicyFromConfig(0, 20_000, 10, 3).intervalMinutes).toBe(MAX_LOOP_INTERVAL_MINUTES)
     expect(MAX_LOOP_INTERVAL_MINUTES).toBe(HARD_LIMITS.loopIntervalMin)
   })
 
   it('keeps the round cap and the failure streak inside their hard counts', () => {
-    // The two numbers are quota envelopes: each round is a full workflow run.
     expect(loopPolicyFromConfig(0, 0, 0, 0)).toMatchObject({ rounds: 1, failStreak: 1 })
     expect(loopPolicyFromConfig(0, 0, 250, 7)).toMatchObject({ rounds: 250, failStreak: 7 })
     expect(loopPolicyFromConfig(0, 0, 5_000, 5_000)).toMatchObject({ rounds: 1_000, failStreak: 1_000 })
     expect(loopPolicyFromConfig(0, 0, 3.9, 2.9)).toMatchObject({ rounds: 3, failStreak: 2 })
-    // A non-finite value cannot come from the schema; the fallback keeps a directly
-    // constructed dependency from producing NaN instead of a count.
     expect(loopPolicyFromConfig(0, 0, Number.NaN, Number.NaN)).toMatchObject({ rounds: 10, failStreak: 3 })
     expect(loopPolicyFromConfig(0, 0, Number.NaN, Number.NaN)).toEqual(DEFAULT_POLICY)
-    // The defaults the config documents are the same three numbers.
     expect(loopPolicyFromConfig(0, DEFAULT_LOOP_INTERVAL_MIN, DEFAULT_LOOP_MAX_ROUNDS, DEFAULT_LOOP_FAIL_STREAK))
       .toEqual(DEFAULT_POLICY)
   })
@@ -197,36 +151,22 @@ describe('repeat-run policy: the counts a loop may not exceed', () => {
     const text = defaultLoopPrompt(5)
     expect(text.startsWith(LOOP_PROMPT_PREFIX)).toBe(true)
     expect(text).toContain('If the last 5 rounds failed in a row, stop and report why')
-    // Stated limitation, pinned so it cannot be quietly reworded into a claim: the
-    // host cannot enforce the streak, so the prompt asks for it instead.
     expect(defaultLoopPrompt(DEFAULT_LOOP_FAIL_STREAK)).toContain('If the last 3 rounds failed in a row')
   })
 
   it('recognises a heartbeat inside DSH delivery framing, not only at the start', () => {
-    // Round 17 live evidence: DSH 0.2.2 wraps the stored prompt as
-    // `[SCHEDULE REMINDER] … reminder_prompt_json: "<stored prompt>"`, so the
-    // marker is embedded, never leading. A real delivery must still be recognised.
     const framed =
       '[SCHEDULE REMINDER]\nThis is a scheduled message from the user\n' +
       'schedule_id_json: "schedule-aaa"\noccurrence_at: 2026-11-19T01:07:01.365Z\n' +
       `reminder_prompt_json: "${LOOP_PROMPT_PREFIX} Loop heartbeat: the round ended."`
     expect(isLoopHeartbeat(framed)).toBe(true)
-    // The direct shape (stored prompt verbatim) keeps working.
     expect(isLoopHeartbeat(`${LOOP_PROMPT_PREFIX} Loop heartbeat`)).toBe(true)
-    // A user pasting the marker into ordinary text is not a heartbeat by text
-    // alone: the gate additionally requires source.kind === 'schedule'.
     expect(isLoopHeartbeat(`please ${LOOP_PROMPT_PREFIX} do not match`)).toBe(false)
     expect(isLoopHeartbeat('ordinary text')).toBe(false)
   })
 })
 
 describe('the stored rule is the bound Schedule enforces', () => {
-  /**
-   * The occurrences Schedule would deliver: `DTSTART` + k intervals, counting the
-   * anchor, with the first one strictly after `now` — DSH's `scheduledAt = next(now)`
-   * contract followed by `COUNT` occurrences. Recomputed here from the rule text so
-   * the assertion does not borrow the service's own arithmetic.
-   */
   function occurrencesAfter(rrule: string, now: number): number[] {
     const stamp = /DTSTART:(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(rrule)
     if (stamp === null) throw new Error(`no DTSTART in ${rrule}`)
@@ -236,8 +176,6 @@ describe('the stored rule is the bound Schedule enforces', () => {
     const occurrences: number[] = []
     let cursor = now
     for (let index = 0; index < bound; index += 1) {
-      // Occurrences are `start + k intervals` for k >= 0, so an anchor still ahead of
-      // the clock starts the count at k = 0 rather than at a negative index.
       const steps = Math.max(0, Math.floor((cursor - start) / interval) + 1)
       occurrences.push(start + steps * interval)
       cursor = start + steps * interval
@@ -246,43 +184,29 @@ describe('the stored rule is the bound Schedule enforces', () => {
   }
 
   it('writes a two-line UTC rule whose COUNT is the round cap', () => {
-    // The anchor sits one interval ahead of the next whole second, so the first beat is
-    // a full interval out and every stored occurrence is still to come.
     expect(loopRrule(90, 7, NOW)).toBe('DTSTART:20231114T234320Z\nRRULE:FREQ=MINUTELY;INTERVAL=90;COUNT=7')
     expect(loopRrule(60, 3, NOW + 999)).toContain('DTSTART:20231114T231321Z')
     expect(loopRrule(60, 3, NOW)).toContain('FREQ=MINUTELY;INTERVAL=60;COUNT=3')
   })
 
   it('waits a whole interval before the first beat, whatever the clock phase', () => {
-    // Regression: an anchor at or just ahead of the clock is itself the first
-    // occurrence, because Schedule takes the first occurrence strictly after creation.
-    // A loop opened at 22:13:20.4 fired at 22:13:21 — a round starting while the
-    // session was still settling, and rounds that could stack.
     for (const offset of [0, 1, 250, 999]) {
       const opened = NOW + offset
       const rrule = loopRrule(60, 10, opened)
       const [first] = occurrencesAfter(rrule, opened)
       const wait = (first ?? 0) - opened
-      // Never early: the wait is the interval plus at most the sub-second rounding the
-      // whole-second anchor forces.
       expect(wait).toBeGreaterThanOrEqual(60 * 60_000)
       expect(wait).toBeLessThanOrEqual(60 * 60_000 + 1_000)
     }
-    // An open at a whole second needs no rounding: exactly one interval out.
     expect((occurrencesAfter(loopRrule(60, 10, NOW), NOW)[0] ?? 0) - NOW).toBe(60 * 60_000)
   })
 
   it('spends no stored occurrence before the clock, so COUNT rounds are delivered', () => {
-    // `COUNT` counts occurrences from the anchor. An anchor at or behind the clock is
-    // already past, so it consumes one count and the loop delivers `rounds - 1` beats
-    // — a quiet off-by-one against the configured cap. Every occurrence must be ahead
-    // of the clock for the round cap to be the number of rounds the user gets.
     for (const offset of [0, 413, 999]) {
       const opened = NOW + offset
       const occurrences = occurrencesAfter(loopRrule(60, 4, opened), opened)
       expect(occurrences).toHaveLength(4)
       for (const at of occurrences) expect(at).toBeGreaterThan(opened)
-      // Spacing is the interval, so rounds cannot stack on each other.
       for (let index = 1; index < occurrences.length; index += 1) {
         expect((occurrences[index] ?? 0) - (occurrences[index - 1] ?? 0)).toBe(60 * 60_000)
       }
@@ -290,8 +214,6 @@ describe('the stored rule is the bound Schedule enforces', () => {
   })
 
   it('opens a loop without arming an immediate heartbeat', async () => {
-    // The same guarantee through the public operation, with an unaligned clock: the
-    // row the service creates is the row Schedule will fire an hour out, four times.
     const schedule = new FakeSchedule()
     const opened = NOW + 413
     const service = createLoopService({
@@ -313,7 +235,6 @@ describe('the stored rule is the bound Schedule enforces', () => {
     expect(intervalMinutesOf('RRULE:FREQ=MINUTELY')).toBe(1)
     expect(intervalMinutesOf('RRULE:FREQ=HOURLY;INTERVAL=2')).toBe(120)
     expect(intervalMinutesOf('RRULE:FREQ=DAILY;INTERVAL=1')).toBe(1_440)
-    // A rule this service cannot read yields `undefined` instead of a guessed number.
     expect(intervalMinutesOf('RRULE:FREQ=WEEKLY;INTERVAL=1')).toBeUndefined()
     expect(intervalMinutesOf('RRULE:FREQ=MINUTELY;INTERVAL=0')).toBeUndefined()
     expect(intervalMinutesOf('nonsense')).toBeUndefined()
@@ -340,7 +261,6 @@ describe('the stored rule is the bound Schedule enforces', () => {
     expect(isLoopTask(row({ title: 'Another task' }))).toBe(false)
     expect(isLoopTask(row({ prompt: 'no marker' }))).toBe(false)
     expect(isLoopTask(row({ kind: 'every' }))).toBe(false)
-    // The marker must be the first line, not merely present in the prompt.
     expect(isLoopTask(row({ prompt: `please ${LOOP_PROMPT_PREFIX}` }))).toBe(false)
   })
 })
@@ -359,8 +279,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     })
     expect(schedule.rows).toHaveLength(1)
     expect(schedule.calls.filter(call => call === 'create')).toHaveLength(1)
-    // The row is target-bound to the session that receives every heartbeat, and its
-    // prompt carries the failure-streak instruction rather than a bare "continue".
     expect(schedule.rows[0]).toMatchObject({
       title: LOOP_TASK_TITLE,
       target: { kind: 'session', sessionId: 'session-a' },
@@ -376,7 +294,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     const second = await service.open({ sessionId: 'session-a' })
     expect(second.taskId).toBe(first.taskId)
     expect(second.nextAt).toBe(first.nextAt)
-    // Idempotent open: an unchanged switch is a read, not a new Schedule write.
     expect(schedule.calls.filter(call => call.startsWith('edit') || call === 'create')).toHaveLength(writesAfterOpen)
     expect(schedule.rows).toHaveLength(1)
   })
@@ -415,10 +332,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
   })
 
   it('removes a stale duplicate beside the live row instead of keeping two beats', async () => {
-    // Cycling the switch on/off can leave an `ended` row beside a newer live one: a
-    // delete that was refused, or a row this session never removed. Two rows for one
-    // session deliver two rounds per interval, so the row the switch refreshes is the
-    // only one that stays.
     const schedule = new FakeSchedule()
     schedule.rows.push(
       {
@@ -447,7 +360,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     expect(snapshot.taskId).toBe('task-live')
     expect(schedule.rows.map(row => row.id)).toEqual(['task-live'])
     expect(schedule.calls).toContain('edit:delete:task-stale')
-    // Nothing new is minted: the live row is refreshed in place.
     expect(schedule.calls.filter(call => call === 'create')).toHaveLength(0)
   })
 
@@ -474,9 +386,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
   })
 
   it('rewrites the marker on a live row whose prompt was edited away, so its deliveries keep routing', async () => {
-    // DSH's own `schedule_edit` takes `prompt`: a row left without the marker still
-    // delivers, but its message is no longer a continuation. Reclaiming it is what keeps
-    // the loop's deliveries routed and its row closable.
     const schedule = new FakeSchedule()
     schedule.rows.push({
       id: 'task-edited',
@@ -492,11 +401,9 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     const snapshot = await service.open({ sessionId: 'session-a' })
     expect(snapshot.taskId).toBe('task-edited')
     expect(schedule.rows[0]?.prompt).toBe(defaultLoopPrompt(DEFAULT_POLICY.failStreak))
-    // The rule the switch asked for replaces the one the edited row still carries.
     expect(roundsOf(schedule.rows[0]?.rrule ?? '')).toBe(DEFAULT_POLICY.rounds)
     expect(intervalMinutesOf(schedule.rows[0]?.rrule ?? '')).toBe(DEFAULT_POLICY.intervalMinutes)
     expect(schedule.calls.filter(call => call === 'create')).toHaveLength(0)
-    // The reclaimed row is still closable: closing reads the slot, not the marker.
     expect(await service.close({ sessionId: 'session-a' })).toEqual({ open: false, sessionId: 'session-a' })
     expect(schedule.rows).toHaveLength(0)
   })
@@ -520,7 +427,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     expect(schedule.rows).toHaveLength(1)
     expect(schedule.rows[0]?.prompt).toBe(defaultLoopPrompt(DEFAULT_POLICY.failStreak))
     expect(schedule.calls.filter(call => call === 'create')).toHaveLength(0)
-    // The refusal is stated, not swallowed: the row that survived the delete is named.
     expect(String(logger.warn.mock.calls[0]?.[0])).toContain('could not delete loop heartbeat task-survivor')
   })
 
@@ -568,8 +474,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     expect(await service.status({ sessionId: 'session-a' })).toMatchObject({ open: true, taskId: 'task-a1' })
     expect(await service.close({ sessionId: 'session-a' })).toEqual({ open: false, sessionId: 'session-a' })
     expect(schedule.rows.map(row => row.id).sort()).toEqual(['task-b1', 'task-foreign', 'task-other-kind'])
-    // A paused row is still a stored heartbeat, so closing removes it too: nothing of
-    // this plugin's may outlive the switch that owns it.
     expect(await service.status({ sessionId: 'session-a' })).toEqual({ open: false, sessionId: 'session-a' })
   })
 
@@ -588,8 +492,6 @@ describe('the switch state machine: open, refresh, resume, replace, close', () =
     const { service, schedule, logger } = harness()
     await service.open({ sessionId: 'session-a' })
     schedule.failDeleteOf = 'task-1'
-    // "Already gone" is success; a real refusal is logged with its id and the close
-    // reports the row that survived instead of claiming the loop is off.
     expect(await service.close({ sessionId: 'session-a' })).toMatchObject({
       open: true,
       sessionId: 'session-a',
@@ -659,7 +561,6 @@ describe('the switch refuses what it cannot honestly do', () => {
     const refusal = service.open({ sessionId: 'session-a' }, 'session-a')
     await expect(refusal).rejects.toBeInstanceOf(LoopError)
     await expect(refusal).rejects.toMatchObject({ code: 'loop/user-only' })
-    // Refused means no Schedule call at all — not "created and then rolled back".
     expect(schedule.calls).toEqual([])
   })
 
@@ -676,7 +577,6 @@ describe('the switch refuses what it cannot honestly do', () => {
     await expect(service.open({ sessionId: 'session-a' })).rejects.toMatchObject({ code: 'loop/unavailable' })
     await expect(service.status({ sessionId: 'session-a' })).rejects.toMatchObject({ code: 'loop/unavailable' })
     await expect(service.close({ sessionId: 'session-a' })).rejects.toMatchObject({ code: 'loop/unavailable' })
-    // The lifecycle cleanups are silent when nothing can have been stored.
     await expect(service.stopAll('unload')).resolves.toBe(0)
     await expect(service.forgetSession('session-a')).resolves.toBe(0)
   })
@@ -696,7 +596,6 @@ describe('the switch refuses what it cannot honestly do', () => {
     await expect(service.open({ sessionId: 'session-a', intervalMinutes: 1.5 })).rejects.toMatchObject({ code: 'loop/interval' })
     await expect(service.open({ sessionId: 'session-a', intervalMinutes: MAX_LOOP_INTERVAL_MINUTES + 1 }))
       .rejects.toMatchObject({ code: 'loop/interval' })
-    // Above the floor is a wait the user asked for; below it is clamped up.
     await expect(service.open({ sessionId: 'session-a', intervalMinutes: 5 }))
       .resolves.toMatchObject({ intervalMinutes: DEFAULT_LOOP_INTERVAL_MINUTES })
     await expect(service.open({ sessionId: 'session-a', intervalMinutes: 180 }))
@@ -733,11 +632,7 @@ describe('the repeat-run configuration surface', () => {
       loopFailStreak: resolved.loopFailStreak,
       loopIntervalMin: resolved.loopIntervalMin,
     }).toEqual({ loopEnabled: false, loopMaxRounds: 10, loopFailStreak: 3, loopIntervalMin: 0 })
-    // Off is the only safe default: an enabled-by-default loop would turn one message
-    // into an unbounded series of full runs.
     expect([DEFAULT_LOOP_MAX_ROUNDS, DEFAULT_LOOP_FAIL_STREAK, DEFAULT_LOOP_INTERVAL_MIN]).toEqual([10, 3, 0])
-    // Volatile fields reach the plugin as live holders; `snapshotConfig` is the one
-    // place that turns them back into the plain value a run reads.
     expect((snapshotConfig(Config({} as never)) as Record<string, unknown>).loopEnabled).toBe(false)
   })
 
@@ -759,7 +654,6 @@ describe('the repeat-run configuration surface', () => {
       expect(() => resolveConfig({ loopEnabled: value } as never))
         .toThrow(new RegExp(`loopEnabled must be true or false, got "${String(value)}"`))
     }
-    // The schema layer refuses it too, before the resolver ever sees it.
     expect(() => Config({ loopEnabled: 'on' } as never)).toThrow(/loopEnabled/)
   })
 
@@ -780,7 +674,6 @@ describe('the repeat-run configuration surface', () => {
 })
 
 describe('an edited template reaches an armed heartbeat only at the next open', () => {
-  /** A service whose identity prompt is whatever `template()` returns right now. */
   function iterateHarness(template: () => string) {
     const schedule = new FakeSchedule()
     return createLoopService({
@@ -799,9 +692,7 @@ describe('an edited template reaches an armed heartbeat only at the next open', 
     expect(opened.open).toBe(true)
     expect((await service.status({ sessionId: 'sess-template' })).promptCurrent).toBe(true)
     template = 'edited template'
-    // The row Schedule holds still carries the old text: the heartbeat keeps running it.
     expect((await service.status({ sessionId: 'sess-template' })).promptCurrent).toBe(false)
-    // Turning the switch off and on rewrites the row, which is the moment the edit lands.
     await service.open({ sessionId: 'sess-template' })
     expect((await service.status({ sessionId: 'sess-template' })).promptCurrent).toBe(true)
   })
@@ -810,14 +701,11 @@ describe('an edited template reaches an armed heartbeat only at the next open', 
     let template = 'do the work\n'
     const service = iterateHarness(() => template)
     await service.open({ sessionId: 'sess-space' })
-    // A settings editor round-trip re-indents or adds a trailing newline routinely.
     template = 'do the work   \n\n'
     expect((await service.status({ sessionId: 'sess-space' })).promptCurrent).toBe(true)
   })
 
   it('still answers when the template cannot be read', async () => {
-    // Seed the row a previous healthy open would have left: `open` itself must refuse an
-    // unreadable template, so the setup cannot go through it.
     const schedule = new FakeSchedule()
     await schedule.create({
       title: 'RSI heartbeat',
@@ -832,8 +720,6 @@ describe('an edited template reaches an armed heartbeat only at the next open', 
       identity: { title: 'RSI heartbeat', defaultPrompt: () => { throw new Error('config is invalid') } },
       policy: () => DEFAULT_POLICY,
     })
-    // `status` is how the switch paints itself: an unreadable template must not take the
-    // answer down with it, and it must not claim a staleness it could not verify.
     const answer = await service.status({ sessionId: 'sess-throw' })
     expect(answer.open).toBe(true)
     expect(answer.promptCurrent).toBeUndefined()

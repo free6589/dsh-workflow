@@ -3,16 +3,6 @@ import { load } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 import { CONFIG_KEYS, DEFAULT_MAX_CONCURRENCY, DEFAULT_TIMEOUT_MS, FIXED_HISTORY_CHARS, FIXED_HISTORY_TURNS, FIXED_MAX_ACTIVE_RUNS, FIXED_MAX_ACTIVE_RUNS_TOTAL, FIXED_MAX_RETRIES, FIXED_RECORD_LIMIT, HARD_LIMITS, REMOVED_CONFIG_KEYS, resolveConfig } from '../src/config.js'
 
-/**
- * Configuration-surface docs guard (RSI round 3).
- *
- * `src/config.ts` carries two lists: the keys it accepts, and the keys it removed. A
- * removed key is no longer fatal (D-155) but it is still ignored, which is only
- * actionable if the reader is told — the READMEs are where a patch holder learns both
- * what the surface is and which old lines do nothing. This spec makes the two lists in
- * the code the contract for what both READMEs must document, and pins the *behaviour*
- * it documents: removed keys ignored and named, unknown keys refused with a suggestion.
- */
 
 const readme = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
 const readmes = {
@@ -40,11 +30,8 @@ describe('README documents exactly the configuration surface the code accepts', 
           `${name} never mentions the removed key ${key}`,
         ).toBe(true)
       }
-      // The behaviour the list is about, stated in the file's own language (D-155).
       const ignored = name === 'README.zh-CN.md' ? '忽略' : 'ignored'
       expect(text, `${name} does not say a removed key is ignored`).toContain(ignored)
-      // ...and the old promise is gone: no README may still tell a reader that these
-      // keys refuse the row, because that is the sentence that cost a workflow.
       expect(text, `${name} still promises a rejection for a removed key`).not.toContain('removed configuration key')
     }
   })
@@ -111,12 +98,6 @@ describe('README documents exactly the configuration surface the code accepts', 
   })
 })
 
-/**
- * The settings-page inventory is a promise too. 0.13.35 (M3.3) deleted the mode
- * selector (`auto`/`full`) and `workflowDefault` became the default a session reports
- * before `/workflow`, so a paragraph that still offers the selector sends the reader
- * looking for a control the page does not render.
- */
 describe('both READMEs describe the settings page the bundle renders', () => {
   it('no longer promises the deleted mode selector or the old page inventory', () => {
     for (const [name, text] of Object.entries(readmes)) {
@@ -128,14 +109,6 @@ describe('both READMEs describe the settings page the bundle renders', () => {
   })
 })
 
-/**
- * `docs/LOCAL-TESTING.md` is the document an operator follows to install and run this
- * plugin, so every number in it is a promise the code has to keep. RSI round 6 audited
- * the paragraph against `src/config.ts`: the key count and the fixed caps were right,
- * while four install examples still named a `0.2.0`/`0.2.1` tarball that this release
- * never produced, and one troubleshooting example described a *repaired* value as a
- * load-time rejection.
- */
 describe('docs/LOCAL-TESTING.md agrees with the code', () => {
   const local = readFileSync(new URL('../docs/LOCAL-TESTING.md', import.meta.url), 'utf8')
 
@@ -201,9 +174,6 @@ describe('both READMEs quote the fixed caps from the constants', () => {
   })
 
   it('states the unlimited run deadline in both READMEs', () => {
-    // Manual item Sec.2-1: the operator's "不限时" is a default, so both READMEs
-    // must say the default is 0 (unlimited) — a table that ever drifted back to
-    // 60 minutes would be the same complaint the item exists to close.
     expect(readmes['README.md']).toContain('| `timeoutMs` | `0` (unlimited)')
     expect(readmes['README.zh-CN.md']).toContain('| `timeoutMs` | `0`（不限时）')
   })

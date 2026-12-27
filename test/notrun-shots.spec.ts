@@ -1,28 +1,10 @@
-/**
- * NOT_RUN 真快门：四个只缺快门的态，一态一张 PNG + 一份读数。
- *
- * 方法（照实）：headless-fixture —— 不跑真机隔离 soak、不碰 live ~/.dsh、
- * 不起 3080。stub React 渲染 bundle 的 ProgressView 断言读数；PNG 由
- * REPORT §A 的命令把同一 bundle 烘成静态 HTML 再经系统 chromium 离线截得。
- * 事件流走录制器真实形状（run-start/agent-start/agent-end/run-end），
- * fold 用 bundle 自己的 DSH_WORKFLOW_PROGRESS.fold。
- *
- * 四态：
- *  A waiting  等你点头（开工按钮）：run-start 后零声明，无 run-end。
- *  B cancelled 已取消：stopReason=cancelled。
- *  C skipped  跳过上报态：verify.blockSupervisor=false 的台账行 —— 页面无
- *    skipped 胶囊（chip 只有五键），本页拍的是台账行 verdict-rows.json
- *    落成 skipped 的那一幕 + 同页 waiting 图（见 REPORT 说明）。
- *  D retry    重试态 attempt2/第 2 遍：同一任务第二遍。
- */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const OUT = join(process.cwd(), '.rsi', 'evidence', 'notrun-shots') // dedup fix: single copy lives in .rsi; root evidence/ is not used
+const OUT = join(process.cwd(), '.rsi', 'evidence', 'notrun-shots')
 mkdirSync(OUT, { recursive: true })
 
-/* ---------------- stub react + bundle ---------------- */
 
 type Element = { type: unknown, props: Record<string, unknown>, children: unknown[] }
 
@@ -58,7 +40,6 @@ function loadBundle(): any {
 const bundle = loadBundle()
 const zh = bundle.DSH_WORKFLOW_INTERNALS.translator('zh')
 
-/* ---------------- fixtures: recorder-shaped streams (PNG 烘焙见 REPORT §A) ---------------- */
 
 const BASE = new Date(2026, 10, 25, 8, 2).getTime()
 
@@ -87,7 +68,6 @@ function streamOf(
   return runs[0]
 }
 
-/* ---------------- texts / hooks for readings ---------------- */
 
 function texts(node: unknown, out: string[] = []): string[] {
   if (typeof node === 'string') { const t = node.trim(); if (t) out.push(t); return out }
@@ -144,7 +124,6 @@ describe('NOT_RUN 真快门：四态 PNG + 读数（先红后绿的绿）', () =
     expect(r.dockState).toBe('start')
     expect(r.dockButton).toBe('开工')
     writeFileSync(join(OUT, 'waiting.reading.json'), JSON.stringify({ state: 'waiting', ...r }, null, 2))
-    // PNG 烘焙：node 侧只留读数；HTML 是中间产物，由 REPORT 里的 chromium 命令现场烘成 PNG（见 REPORT §A）。
   })
 
   it('B 已取消 cancelled：胶囊已取消，无开工按钮', () => {
@@ -160,7 +139,6 @@ describe('NOT_RUN 真快门：四态 PNG + 读数（先红后绿的绿）', () =
     expect(r.dockState).toBe('none')
     expect(r.dockButton).toBe(null)
     writeFileSync(join(OUT, 'cancelled.reading.json'), JSON.stringify({ state: 'cancelled', ...r }, null, 2))
-    // PNG 烘焙见 REPORT §A（chromium 现场烘）。
   })
 
   it('C 跳过上报 skipped：台账行 outcome=skipped（页面无 skipped 胶囊，chip 只有五键）', async () => {
@@ -193,10 +171,7 @@ describe('NOT_RUN 真快门：四态 PNG + 读数（先红后绿的绿）', () =
       const rows: any = await readVerdictRows({ dir })
       expect(rows).toHaveLength(1)
       expect(rows[0].outcome).toBe('skipped')
-      // 页面真相：chip 只有五键，无 skipped 胶囊 —— 照实记，不伪造第六态。
       expect(bundle.DSH_WORKFLOW_DICT['zh']['progress.chip.skipped']).toBeUndefined()
-      // 同页配一张 waiting 图：跳过上报发生在开工前（监工被关掉的那一关）。
-      // PNG 烘焙见 REPORT §A（chromium 现场烘）。
       writeFileSync(join(OUT, 'skipped.reading.json'), JSON.stringify({
         verdictOutcome: rows[0].outcome,
         judged: false,
@@ -213,7 +188,6 @@ describe('NOT_RUN 真快门：四态 PNG + 读数（先红后绿的绿）', () =
       [[1, '执行', '任务 1 · 建表', 'failed'], [2, '执行（尝试 2）', '任务 1 · 建表', undefined]],
     )
     const r = readingOf(run)
-    // 进行中：重试分支应带「第 2 遍」字样
     const snapshot = { runs: [run], activeRun: run }
     const page = bundle.DSH_WORKFLOW_PROGRESS.component({
       t: zh, progressT: zh,
@@ -221,7 +195,6 @@ describe('NOT_RUN 真快门：四态 PNG + 读数（先红后绿的绿）', () =
     })
     const all = texts(page).join(' | ')
     expect(all).toContain('第 2 遍')
-    // 同一流收尾：error 收尾读作未通过（非第六态）
     const ended = streamOf(
       [[1, '执行', '任务 1 · 建表', 'failed'], [2, '执行（尝试 2）', '任务 1 · 建表', 'failed']],
       { stopReason: 'error' },
@@ -233,6 +206,5 @@ describe('NOT_RUN 真快门：四态 PNG + 读数（先红后绿的绿）', () =
     writeFileSync(join(OUT, 'retry-attempt2.reading.json'), JSON.stringify({
       running: r, endedChip: re.chip, endedState: re.chipState,
     }, null, 2))
-    // PNG 烘焙见 REPORT §A（chromium 现场烘）。
   })
 })

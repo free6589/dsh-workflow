@@ -1,17 +1,3 @@
-/**
- * Resident parallel guardian: state machine, stall handling, unload cleanup.
- *
- * What this pins (and what it deliberately does not):
- * - The guardian is parallel supervision, not the serial `supervisor` role:
- *   it starts observing before the run exists, judges liveness (never
- *   quality), and nudges a stalled child without cancelling the parent — it never calls
- *   `agent()`, so it costs zero model calls and adds no agent role.
- * - Stuck = timeout or heartbeat-loss: one open child older than its budget
- *   receives one rescue nudge (or an observation if rescue is unavailable);
- *   the parent run is never cancelled by liveness detection.
- * - Unload leaves nothing behind: `dispose()`/`finish()` disarm the timer,
- *   `unloadRunGuardians(state)` disposes every live guardian of one instance.
- */
 
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -25,9 +11,9 @@ import {
 import { createActiveState } from '../src/run.js'
 import { resolveConfig } from '../src/config.js'
 import { runWorkflow, writesPathsForPhase } from '../src/run.js'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 
 function info(id: string) {
   return { id }
@@ -55,17 +41,11 @@ describe('guardian child budget', () => {
     expect(guardianChildBudgetMs(60_000)).toBe(60_000)
     expect(guardianChildBudgetMs(0)).toBe(0)
     expect(guardianChildBudgetMs(-1)).toBe(0)
-    // Below the floor the timer would be noise, not signal: disarmed.
     expect(guardianChildBudgetMs(1_000)).toBe(0)
     expect(guardianChildBudgetMs(GUARDIAN_LIMITS.childTimeoutFloorMs)).toBe(GUARDIAN_LIMITS.childTimeoutFloorMs)
   })
 
   it('always follows the configured per-call budget, with or without a guardian route', () => {
-    // Regression 2026-11-22: run.ts gated the second argument on
-    // `guardianModel === undefined`, so a run without a guardian route fell
-    // back to the 10-minute cap even though childTimeoutMs defaults to
-    // 120 minutes. The budget must follow the config in both cases —
-    // the route only decides adjudication slices, never the budget itself.
     expect(guardianChildBudgetMs(7_200_000, 7_200_000)).toBe(7_200_000)
     expect(guardianChildBudgetMs(3_600_000, 7_200_000)).toBe(3_600_000)
   })
@@ -75,10 +55,7 @@ describe('resident guardian state machine', () => {
   it('starts with the run and stays parallel: a settling child never fires', () => {
     const clock = manualClock()
     const guardian = createRunGuardian({ runId: 'run-1', childBudgetMs: 10_000, now: clock.now })
-    // Created before the engine hands back a run: observing already works.
     guardian.agentStart(info('run-1'), start(1, 'worker'))
-    // Adopt binds the live run and replays the buffered row — the guardian
-    // was resident from the start, not a serial stage after the child.
     const cancel = vi.fn()
     guardian.adopt({ id: 'run-1', cancel })
     expect(guardian.stats.children).toBe(1)
@@ -166,7 +143,6 @@ describe('stuck-child handling', () => {
     })
     expect(findings[0]?.reason).toContain('within 10000 ms')
     expect(cancel).not.toHaveBeenCalled()
-    // A second sweep does not interrupt or cancel the still-running workflow.
     clock.advance(120_000)
     expect(guardian.check().length).toBe(1)
     expect(cancel).not.toHaveBeenCalled()
@@ -186,20 +162,15 @@ describe('stuck-child handling', () => {
     })
     const cancel = vi.fn()
     guardian.adopt({ id: 'run-1', cancel })
-    // Staggered starts: the first child is older than the budget while the
-    // second is still fresh — a lone stall, not a silent run.
     guardian.agentStart(info('run-1'), start(1, 'first'))
     clock.advance(5_000)
     guardian.agentStart(info('run-1'), start(2, 'second'))
     clock.advance(9_000)
     const findings = guardian.check()
     expect(findings.length).toBe(1)
-    // The first child starved while the run still showed life: a timeout.
     expect(findings[0]?.seq).toBe(1)
     expect(findings[0]?.signal).toBe('timeout')
     expect(cancel).not.toHaveBeenCalled()
-    // Let the run itself go silent: the second child then fires as a
-    // heartbeat-loss, still without a second cancel.
     clock.advance(2_000)
     const later = guardian.check()
     expect(later.length).toBe(2)
@@ -263,7 +234,6 @@ describe('rescue: queue guidance without interrupting active work', () => {
     guardian.agentStart(info('run-1'), start(3, 'lost worker'))
     clock.advance(11_000)
     guardian.noteRescue(info('run-1'), 'guardian rescue seq=3 label=lost worker guidance=stop waiting, continue with what you have')
-    // The child is steered with a queued message, not interrupted or killed.
     expect(rescued).toEqual([{ childId: 'child-3', guidance: 'stop waiting, continue with what you have' }])
     expect(cancel).not.toHaveBeenCalled()
     const findings = guardian.check()
@@ -330,8 +300,6 @@ describe('session heartbeat: a child with a fresh turn is alive', () => {
       now: clock.now,
       schedule: () => ({}) as unknown,
       cancelSchedule: () => {},
-      // The child's own session says its turn moved 1.5s ago: only the
-      // timestamp is read, never the content.
       sessionHeartbeat: () => ({ atMs: clock.now() - 1_500 }),
     })
     const cancel = vi.fn()
@@ -399,9 +367,6 @@ describe('liveness signals: a child that shows life must not fire', () => {
     guardian.agentStart(info('run-1'), start(1, 'slow worker'))
     guardian.agentStart(info('run-1'), start(2, 'other worker'))
     clock.advance(11_000)
-    // The run itself narrated a phase 1s ago: the run is alive, so both
-    // quiet children fire as their own lone stalls (timeout) — neither
-    // may claim the run went silent (heartbeat-loss).
     guardian.runHeartbeat(info('run-1'), clock.now() - 1_000)
     const findings = guardian.check()
     expect(findings.length).toBe(2)
@@ -418,24 +383,18 @@ describe('liveness signals: a child that shows life must not fire', () => {
       now: clock.now,
       schedule: () => ({}) as unknown,
       cancelSchedule: () => {},
-      // Absolute epoch ms, like a stat mtime: the declared file moved 1.5s ago.
       fileHeartbeat: () => ({ path: 'docs/evidence.md', atMs: clock.now() - 1_500 }),
     })
     const cancel = vi.fn()
     guardian.adopt({ id: 'run-1', cancel })
     guardian.agentStart(info('run-1'), { ...start(1, 'writing worker'), writesPaths: ['docs/evidence.md'] })
     clock.advance(11_000)
-    // The child's declared file moved 1.5s ago: it is writing, not wedged.
     expect(guardian.check()).toEqual([])
     expect(cancel).not.toHaveBeenCalled()
     guardian.finish('completed')
   })
 
   it('one sweep reads each heartbeat once and judges independent of insertion order', () => {
-    // Regression round-49: check() swept twice — the first pass read every
-    // file heartbeat to raise latestActivity, the second pass read them all
-    // again to judge, so one sweep cost 2N reader calls and an early child
-    // never saw a later child's fresh beat (signal flipped with Map order).
     const runCase = (order: Array<1 | 2>) => {
       const clock = manualClock()
       let fileCalls = 0
@@ -446,15 +405,10 @@ describe('liveness signals: a child that shows life must not fire', () => {
         now: clock.now,
         schedule: () => ({}) as unknown,
         cancelSchedule: () => {},
-        // Counting reader, like a stat cache with a side effect per read.
-        // Both declared files are stale — the fresh liveness below rides on
-        // the session heartbeat only, so the run-silence verdict must come
-        // from one global snapshot, not from judgement order.
         fileHeartbeat: (paths: readonly string[]) => {
           fileCalls += 1
           return { path: paths[0] ?? 'stale.md', atMs: clock.now() - 60_000 }
         },
-        // The fresh child's own session talked 1s ago — alive by itself.
         sessionHeartbeat: (childId: string) => {
           sessionCalls += 1
           if (childId === 'child-2') return { atMs: clock.now() - 1_000 }
@@ -471,8 +425,6 @@ describe('liveness signals: a child that shows life must not fire', () => {
             : { ...start(1, 'quiet worker'), writesPaths: ['stale.md'] },
         )
       }
-      // adopt() runs one internal sweep: reset so the counts below measure
-      // exactly the single sweep under test.
       fileCalls = 0
       sessionCalls = 0
       clock.advance(11_000)
@@ -483,13 +435,10 @@ describe('liveness signals: a child that shows life must not fire', () => {
     }
     const forward = runCase([1, 2])
     const reversed = runCase([2, 1])
-    // Each heartbeat source is read exactly once per open child per sweep.
     expect(forward.fileCalls).toBe(2)
     expect(reversed.fileCalls).toBe(2)
     expect(forward.sessionCalls).toBe(2)
     expect(reversed.sessionCalls).toBe(2)
-    // The quiet child's signal must not flip with insertion order: both
-    // judgements see the fresh beats of the other child before firing.
     expect(reversed.signals).toEqual(forward.signals)
     expect(forward.signals).toEqual(['1:timeout'])
   })
@@ -523,14 +472,11 @@ describe('liveness signals: a child that shows life must not fire', () => {
       now: clock.now,
       schedule: () => ({}) as unknown,
       cancelSchedule: () => {},
-      // The engine forwards only {seq,label,phase,childId}: the host maps
-      // phase `任务 2 · …` back to the caller plan's second task.
       writesPathsForPhase: (phase: string) => phase.includes('任务 2') ? ['docs/evidence.md'] : [],
       fileHeartbeat: () => ({ path: 'docs/evidence.md', atMs: clock.now() - 1_500 }),
     })
     const cancel = vi.fn()
     guardian.adopt({ id: 'run-1', cancel })
-    // No writesPaths on the event itself — the host leg must supply them.
     guardian.agentStart(info('run-1'), { seq: 2, label: '执行', phase: '任务 2 · 进度任务带', childId: 'child-2' })
     clock.advance(11_000)
     expect(guardian.check()).toEqual([])
@@ -598,11 +544,6 @@ describe('writesPathsForPhase: phase header back to caller plan', () => {
 
 describe('guardian unload cleanup', () => {
   it('runWorkflow wires a resident guardian next to progress and archiver', async () => {
-    // Parallel existence, through the real run path: the guardian subscribes
-    // alongside progress/archiver before the run exists, so its three
-    // listeners are present when the engine hands the run back. The run then
-    // settles on its own (one completed child, no hang) so this case asserts
-    // wiring — not a real wait for the 6 s deadline.
     const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
     const on = (name: string, fn: (...args: unknown[]) => void): (() => void) => {
       const rows = listeners.get(name) ?? []
@@ -622,8 +563,6 @@ describe('guardian unload cleanup', () => {
       async start(request: WorkflowStartRequest): Promise<{ id: string, meta: WorkflowStartRequest['meta'], result: Promise<{ value: unknown, stopReason: string, agentsStarted: number }>, cancel: (reason?: string) => void, dispose: () => Promise<void> }> {
         let resolve!: (value: { value: unknown, stopReason: string, agentsStarted: number }) => void
         const result = new Promise<{ value: unknown, stopReason: string, agentsStarted: number }>(accept => { resolve = accept })
-        // Settle on the next microtask: one child that starts and ends cleanly,
-        // so the run completes without the guardian ever firing.
         queueMicrotask(() => {
           startListenerPeak = (listeners.get('workflow/agent-start') ?? []).length
           endListenerPeak = (listeners.get('workflow/agent-end') ?? []).length
@@ -642,7 +581,7 @@ describe('guardian unload cleanup', () => {
     }
     const ctx = { workflowEngine: engine, logger: () => ({ warn: () => {} }), on } as never
     const state = createActiveState()
-    const agent = { session: Session.create('sess-guardian-parallel' as SessionId) } as never
+    const agent = { session: createSession('sess-guardian-parallel' as SessionId) } as never
     const pending = runWorkflow({
       ctx,
       config: resolveConfig({ timeoutMs: 6_000 }),
@@ -653,15 +592,9 @@ describe('guardian unload cleanup', () => {
       failureMode: 'report',
     })
     const outcome = await pending
-    // Parallel existence is proven by the subscription snapshot taken while
-    // the run was live (below): all three observers — progress, archiver,
-    // guardian — held agent-start/agent-end listeners on the same bus.
     expect(startListenerPeak).toBeGreaterThanOrEqual(3)
     expect(endListenerPeak).toBeGreaterThanOrEqual(3)
-    // Listeners are released in the run's finally: by the time the run
-    // settles the subscriptions are gone — which is itself the residue check.
     expect(outcome.report).toBeDefined()
-    // A clean child means no firing, no cancel, and no residue afterwards.
     expect(cancels).toEqual([])
     expect(registeredRunGuardians(state)).toBe(0)
     expect(listeners.get('workflow/agent-start') ?? []).toEqual([])
@@ -669,8 +602,6 @@ describe('guardian unload cleanup', () => {
   })
 
   it('the run subscribes phase/log heartbeats alongside the guardian pair', async () => {
-    // B1 wiring: the host must hear the script's narration, or runHeartbeat
-    // never fires and every quiet child reads as a silent run.
     const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
     const on = (name: string, fn: (...args: unknown[]) => void): (() => void) => {
       const rows = listeners.get(name) ?? []
@@ -694,7 +625,7 @@ describe('guardian unload cleanup', () => {
     }
     const ctx = { workflowEngine: engine, logger: () => ({ warn: () => {} }), on } as never
     const state = createActiveState()
-    const agent = { session: Session.create('sess-guardian-heartbeat' as SessionId) } as never
+    const agent = { session: createSession('sess-guardian-heartbeat' as SessionId) } as never
     const pending = runWorkflow({
       ctx,
       config: resolveConfig({ timeoutMs: 6_000 }),
@@ -703,10 +634,6 @@ describe('guardian unload cleanup', () => {
       agent,
       objective: 'heartbeat wiring exists',
       failureMode: 'report',
-      // Skip the broken-run resume scan: it is real filesystem IO (a macrotask
-      // that yields the sync segment), while this test snapshots subscriptions
-      // taken synchronously before the run settles. The scan is covered in
-      // checkpoint-wiring.spec.ts; the heartbeat wiring does not depend on it.
       resumeLister: 'skip',
       callerTasks: [{
         id: 't1',
@@ -719,7 +646,6 @@ describe('guardian unload cleanup', () => {
         writesPaths: ['docs/x.md'],
       }],
     })
-    // Capture peaks before the run settles and releases its listeners.
     peaks = {
       start: (listeners.get('workflow/agent-start') ?? []).length,
       end: (listeners.get('workflow/agent-end') ?? []).length,
@@ -734,8 +660,6 @@ describe('guardian unload cleanup', () => {
   })
 
   it('a rescue log line queues guidance without interrupting the child', async () => {
-    // C3 host leg: the script broadcasts `guardian rescue …` on workflow/log;
-    // the host queues guidance for the child without interrupting its active turn.
     const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
     const on = (name: string, fn: (...args: unknown[]) => void): (() => void) => {
       const rows = listeners.get(name) ?? []
@@ -781,7 +705,7 @@ describe('guardian unload cleanup', () => {
     }
     const ctx = { workflowEngine: engine, logger: () => ({ warn: () => {} }), on, subagents } as never
     const state = createActiveState()
-    const agent = { session: Session.create('sess-guardian-rescue' as SessionId) } as never
+    const agent = { session: createSession('sess-guardian-rescue' as SessionId) } as never
     const noticed: string[] = []
     await runWorkflow({
       ctx,
@@ -815,7 +739,6 @@ describe('guardian unload cleanup', () => {
     expect(stats.disposed).toBe(true)
     expect(stats.timerArmed).toBe(false)
     expect(cleared).toBe(1)
-    // Events after disposal are ignored, never buffered.
     guardian.agentStart(info('run-1'), start(2, 'late'))
     expect(guardian.stats.children).toBe(1)
   })
@@ -824,8 +747,6 @@ describe('guardian unload cleanup', () => {
     const state = {}
     const first = createRunGuardian({ runId: 'run-1', childBudgetMs: 10_000, state })
     const second = createRunGuardian({ runId: 'run-2', childBudgetMs: 10_000, state })
-    // Adopting joins the instance registry; a guardian that never saw a run
-    // joins nothing, so an idle instance holds no supervision.
     expect(registeredRunGuardians(state)).toBe(0)
     const other = createRunGuardian({ runId: 'run-9', childBudgetMs: 10_000 })
     expect(registeredRunGuardians({})).toBe(0)
@@ -837,7 +758,6 @@ describe('guardian unload cleanup', () => {
     expect(registeredRunGuardians(state)).toBe(0)
     expect(first.stats.disposed).toBe(true)
     expect(second.stats.disposed).toBe(true)
-    // Second unload is a no-op, not a double dispose.
     expect(unloadRunGuardians(state)).toBe(0)
   })
 
@@ -867,29 +787,21 @@ describe('guardian findings reach the report (item 12)', () => {
     const findings = guardian.check()
     expect(findings).toHaveLength(1)
     const projected = guardianReportFindings(findings)
-    // Same values, plain objects: the report may not acquire the guardian's
-    // internals by accident, so the projection is an explicit list of fields.
     expect(projected).toEqual([{
       seq: 1,
       label: 'worker',
-      // No run-level narration in this fixture, so the whole run looked silent:
-      // the sweep reports heartbeat-loss rather than a lone timeout (B1).
       signal: 'heartbeat-loss',
       action: 'observe',
       reason: findings[0]!.reason,
       atMs: findings[0]!.atMs,
     }])
     expect(Object.keys(projected[0]!).sort()).toEqual(['action', 'atMs', 'label', 'reason', 'seq', 'signal'])
-    // The report copy can never outgrow the guardian's own bound.
     const journal = Array.from({ length: GUARDIAN_LIMITS.maxFindings + 5 }, (_, index) => ({ ...findings[0]!, seq: index }))
     expect(guardianReportFindings(journal)).toHaveLength(GUARDIAN_LIMITS.maxFindings)
     guardian.finish('completed')
   })
 
   it('a rescued run carries the finding on its report, never in its errors', async () => {
-    // Through the real run path, with no waiting: the rescue channel records the
-    // finding synchronously at adopt (the log line arrives before the run is
-    // bound), so the settled report can be read the moment the run returns.
     const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
     const on = (name: string, fn: (...args: unknown[]) => void): (() => void) => {
       const rows = listeners.get(name) ?? []
@@ -914,9 +826,6 @@ describe('guardian findings reach the report (item 12)', () => {
           emit('workflow/agent-start', { id: 'run-report-1' }, { seq: 1, label: 'lost worker', childId: 'child-9' })
           emit('workflow/log', { id: 'run-report-1' }, 'guardian rescue seq=1 label=lost worker guidance=continue with what you have')
           emit('workflow/agent-end', { id: 'run-report-1' }, { seq: 1, outcome: 'completed' })
-          // No script value: this case is about what the watchdog recorded, not
-          // about a task verdict, so the report settles as a validation failure
-          // with the guardian account still attached.
           resolve({ value: null, stopReason: 'completed', agentsStarted: 1 })
         })
         return {
@@ -930,7 +839,7 @@ describe('guardian findings reach the report (item 12)', () => {
     }
     const ctx = { workflowEngine: engine, logger: () => ({ warn: () => {} }), on, subagents } as never
     const state = createActiveState()
-    const agent = { session: Session.create('sess-guardian-report' as SessionId) } as never
+    const agent = { session: createSession('sess-guardian-report' as SessionId) } as never
     const outcome = await runWorkflow({
       ctx,
       config: resolveConfig({ timeoutMs: 6_000 }),
@@ -951,9 +860,7 @@ describe('guardian findings reach the report (item 12)', () => {
     expect(finding.action).toBe('rescue')
     expect(finding.reason).toContain('rescued child')
     expect(finding.atMs).toBeGreaterThan(0)
-    // The count and the rows behind it come from one read, so they agree.
     expect(report.guard!.findings).toBe(report.guardian!.findings.length)
-    // Evidence, not a failure: the task-failure lists are untouched.
     expect(report.errors.every(entry => !entry.message.toLowerCase().includes('guardian'))).toBe(true)
     expect(report.incomplete.every(entry => !entry.reason.toLowerCase().includes('guardian'))).toBe(true)
   })

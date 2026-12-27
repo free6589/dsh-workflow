@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Poll a GitHub repository's open issues and wake a DSH agent when something
-# new appears. The watcher stores only issue metadata/comments in its state
-# directory; it never logs credentials.
 set -euo pipefail
 umask 077
 
@@ -19,7 +16,7 @@ readonly LOG_FILE="${WATCH_LOG_FILE:-$STATE_DIR/watch.log}"
 readonly WAKE_LOG="${WATCH_WAKE_LOG:-$STATE_DIR/wake.log}"
 readonly QUEUE_FILE="$STATE_DIR/pending/prompt-queue.txt"
 QUEUED_PROMPT=""
-readonly WAKE_MODE="${WATCH_WAKE_MODE:-dsh}" # dsh | command | noop
+readonly WAKE_MODE="${WATCH_WAKE_MODE:-dsh}"
 readonly WAKE_COMMAND="${WATCH_WAKE_COMMAND:-}"
 readonly DSH_BIN="${DSH_BIN:-dsh}"
 readonly DSH_PROFILE="${DSH_PROFILE:-dsh-workflow-dev}"
@@ -34,8 +31,6 @@ case "$WAKE_MODE" in dsh|command|noop) ;; *) printf 'watch-issues: WATCH_WAKE_MO
 
 mkdir -p "$STATE_DIR" "$STATE_DIR/pending" "$PROMPT_DIR" "$ARCHIVE_DIR"
 
-# Out-of-the-box support for this repository's isolated test profile. A caller
-# that needs another DSH home can set DSH_HOME explicitly.
 if [[ -z "${DSH_HOME:-}" && -f "$ROOT_DIR/.dsh-home/profiles/$DSH_PROFILE/cordis.yml" ]]; then
   export DSH_HOME="$ROOT_DIR/.dsh-home"
 fi
@@ -94,7 +89,6 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 [[ "$POLL_SECONDS" =~ ^[1-9][0-9]*$ ]] || die "WATCH_POLL_SECONDS must be a positive integer"
 [[ "$MAX_ISSUES" =~ ^[1-9][0-9]*$ ]] || die "WATCH_MAX_ISSUES must be a positive integer"
 
-# One watcher per state directory. The lock is held for the process lifetime.
 exec 9>"$STATE_DIR/watch.lock"
 if ! flock -n 9; then
   log "another watcher already holds $STATE_DIR/watch.lock; exiting"
@@ -105,14 +99,8 @@ if [[ ! -f "$STATE_FILE" ]]; then
   printf '%s\n' "{\"version\":1,\"repo\":\"$REPO\",\"lastPollAt\":null,\"issues\":{}}" > "$STATE_FILE"
 fi
 
-# DSH_ENV_FILE is a credentials/configuration file, not a shell environment.
-# Only these explicit credential/configuration families are exported to the
-# wake child. Runtime and code-loading variables (NODE_OPTIONS, LD_PRELOAD,
-# PYTHONPATH, DYLD_*, ...) never match and are therefore ignored.
 is_allowed_wake_key() {
   local key="$1"
-  # Deny runtime/code-loading and process-control names first, as defense in
-  # depth against a future allowlist pattern becoming too broad.
   case "$key" in
     NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_*|\
     PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONINSPECT|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|\
@@ -129,8 +117,6 @@ is_allowed_wake_key() {
   return 1
 }
 
-# Read optional model credentials only in the wake child (never print them).
-# Parse the file as KEY=VALUE data; never source or evaluate it.
 source_wake_env() {
   [[ -n "$DSH_ENV_FILE" && -f "$DSH_ENV_FILE" ]] || return 0
   local line key value
@@ -244,8 +230,6 @@ build_prompt() {
   } > "$prompt_file"
 }
 
-# Return a comment array for one issue. One page is enough for this repository;
-# --slurp keeps the result valid if a page is ever split.
 fetch_comments() {
   local number="$1"
   local raw
@@ -261,8 +245,6 @@ process_cycle() {
     log "issue list failed; keeping previous state"
     return 1
   fi
-  # Keep only the comment count. Comment bodies are fetched only when activity
-  # is detected and are kept out of the durable state file.
   if ! jq '[.[] | {number,title,url,updatedAt,commentCount:(.comments|length)}]' \
       "$raw_issues" > "$issues_file"; then
     log "issue list normalization failed; keeping previous state"
@@ -323,7 +305,6 @@ process_cycle() {
         last_activity="$updated"
       fi
     else
-      # A title/body edit (or a deletion) changed updatedAt without a new comment.
       if [[ "$first_run" -eq 0 ]]; then
         jq -nc --arg type issue_updated --argjson n "$number" --arg title "$title" --arg url "$url" --arg updated "$updated" \
           '{type:$type,number:$n,title:$title,url:$url,updatedAt:$updated}' >> "$EVENTS_FILE"

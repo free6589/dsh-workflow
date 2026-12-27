@@ -1,97 +1,40 @@
-/**
- * Mid-run replan: merge new demands into a plan that is already executing.
- *
- * The planner is the thing behind a run; a user message that arrives while the run
- * is working must change the *remaining* plan, not restart the round. This module
- * is the host-visible half of that merge, and the only copy of the rule set: the
- * workflow script cannot import host code, so {@link replanMergeSource} emits the
- * same implementation into the guest realm and {@link mergeReplan} evaluates that
- * exact source in the host, which is why the two can never drift.
- *
- * What a merge may and may not touch is the whole safety story:
- *
- * - a settled task (`verified` / `failed` / `blocked`) is terminal and read-only,
- *   so completed, verified work is preserved and never re-executed;
- * - a running task has no per-child handle in the engine, so editing it can only
- *   mean abandoning work already paid for; an edit that names one is refused and
- *   the task runs to its own settlement;
- * - only unstarted tasks (the remaining waves) can be added, updated, removed or
- *   re-ordered, and every resulting dependency still has to point at a settled task
- *   or an earlier remaining wave.
- *
- * A refused merge changes nothing: the run continues on the plan it already had,
- * which is why a bad replan can never lose a run.
- */
 
 import type { NormalizedTask, TaskStatus } from './types.js'
 
-/** Bounds on one merge. Every number is also enforced in the guest source below. */
 export const REPLAN_LIMITS = {
-  /** Edits one boundary may apply. */
   maxEdits: 16,
-  /** Human-readable decision lines carried into the report. */
   maxDecisions: 12,
-  /** Character bound on one decision line. */
   decisionChars: 240,
-  /** Intents one boundary child may pull, and the queue bound the host enforces. */
   maxIntents: 8,
-  /** Character bound on one queued intent. */
   intentChars: 2000,
-  /** Boundary planner calls one run may spend on replanning, whatever its wave count. */
   maxBoundaries: 4,
 } as const
 
-/** One change a replan asks for. Ids are explicit because the merge never guesses. */
 export interface ReplanEdit {
   action: 'add' | 'update' | 'remove'
-  /** Target task id (`update` / `remove`). */
   id?: string
-  /** New task, or the replacement fields of an unstarted task. */
   task?: Partial<NormalizedTask> & { id?: string }
 }
 
-/** What one boundary asks the plan to become. */
 export interface ReplanRequest {
-  /** The version this merge would produce; must be exactly current + 1. */
   version: number
   edits: ReplanEdit[]
-  /** Optional explicit wave grouping for the remaining tasks, in execution order. */
   order?: string[][]
-  /** Why the merge was requested, in the planner's own words (bounded by the caller). */
   reason?: string
-  /** Intent ids folded into this merge, for the report ledger. */
   intentIds?: string[]
 }
 
-/** The plan as the scheduler holds it at a wave boundary. */
 export interface ReplanState {
-  /** Current plan version, 1-based. */
   version: number
-  /** Settled task ids and their terminal status. */
   settled: Record<string, TaskStatus>
-  /** Task ids whose child call is still running. */
   inFlight?: string[]
-  /** Unstarted waves, in execution order. */
   waves: NormalizedTask[][]
-  /** Waves already executed before this boundary (counted against the ceiling). */
   wavesUsed?: number
-  /** Total task ceiling for the run. */
   maxTasks: number
-  /** Wave ceiling for the run. */
   waveLimit: number
 }
 
-/** One applied merge, as the report and the panel narrate it. */
 export interface ReplanDecision {
-  /**
-   * Applied rows: the plan version the merge produced (the last applied row's
-   * value equals the report's plan.version). Rejected/none rows changed nothing,
-   * so they cannot claim a plan version: their value is a per-run decision
-   * sequence number — unique per row, never a plan version — and the row's
-   * reason names the plan version the boundary decided at
-   * ("attempt N at plan vM: ..."). The report gate still requires every row's
-   * value to be an integer above 1, which is why the sequence starts at 2.
-   */
   version: number
   wave: number
   decision: 'applied' | 'rejected' | 'none'
@@ -102,7 +45,6 @@ export interface ReplanDecision {
   reordered: boolean
 }
 
-/** Result of one merge attempt. A rejection leaves `waves` untouched. */
 export type ReplanOutcome =
   | {
     ok: true
@@ -116,24 +58,13 @@ export type ReplanOutcome =
   }
   | {
     ok: false
-    /** The version the plan stayed at. */
     version: number
     reason: string
   }
 
 type MergeFn = (state: ReplanState, request: ReplanRequest) => ReplanOutcome
 
-/**
- * The merge implementation, as plain ES5-shaped JavaScript.
- *
- * Kept in a string because the guest realm has no module loader: the same text is
- * `${replanMergeSource()}`'d into the workflow script. It reads only the values it
- * is given, never a global, so the same function is safe on both sides.
- */
 const MERGE_SOURCE = String.raw`
-// One merge of new demands into a plan that is already running. Pure: the input
-// state is copied before anything changes, so a rejection leaves the caller's
-// plan byte-identical.
 function mergeReplan(state, request) {
   var MAX_EDITS = 16;
   var MAX_DECISIONS = 12;
@@ -160,7 +91,6 @@ function mergeReplan(state, request) {
   var waveLimit = Math.max(1, Math.floor(Number(state.waveLimit) || 1));
   var maxTasks = Math.max(1, Math.floor(Number(state.maxTasks) || 1));
   var wavesUsed = Math.max(0, Math.floor(Number(state.wavesUsed) || 0));
-  // Copy the remaining waves first: the merge never edits its input.
   var waves = [];
   var byId = {};
   var waveOf = {};
@@ -195,12 +125,6 @@ function mergeReplan(state, request) {
   var updated = [];
   var removed = [];
   var removedIds = {};
-  // The fields a body may carry, and the lift that reads a body written beside
-  // "action" instead of under "task". A live boundary child answered that way — a
-  // demand it had understood, refused by the merge over one level of braces — so
-  // the nesting level is not part of the decision on either side of the realm
-  // boundary. Updating passes keepId=false: there the edit-level id names the
-  // target, not a replacement field.
   var BODY_FIELDS = ['id', 'title', 'objective', 'expectedOutput', 'acceptanceCriteria', 'context', 'constraints', 'writesPaths', 'dependsOn'];
   function editBody(edit, keepId) {
     if (edit.task && typeof edit.task === 'object' && !Array.isArray(edit.task)) return edit.task;
@@ -248,8 +172,6 @@ function mergeReplan(state, request) {
         newTask[nk] = raw[nk];
       }
       added.push(newTask);
-      // Register it so an explicit 'order' (which lists the whole remaining set)
-      // can place the new task, and so a later edit cannot reuse the id.
       byId[newId] = newTask;
       continue;
     }
@@ -287,9 +209,6 @@ function mergeReplan(state, request) {
   for (var bw = 0; bw < waves.length; bw++) {
     for (var bi = 0; bi < waves[bw].length; bi++) before.push(String(waves[bw][bi].id));
   }
-  // Explicit order: the planner's own grouping of the same task set. Anything else
-  // (a missing, duplicated or invented id) is refused whole rather than repaired,
-  // because a repaired order would be a schedule nobody asked for.
   var reordered = false;
   if (request.order !== undefined && request.order !== null) {
     var order = request.order;
@@ -338,21 +257,14 @@ function mergeReplan(state, request) {
       }
     }
   } else if (added.length > 0) {
-    // Additions ride their own wave: an added task may depend on anything already
-    // planned, but nothing already planned depends on it, so appending a wave is
-    // the only placement that cannot reorder work that is already scheduled.
     waves.push(added);
   }
-  // Drop waves that a removal emptied, then renumber.
   var compact = [];
   for (var dw = 0; dw < waves.length; dw++) {
     if (waves[dw].length === 0) continue;
     compact.push(waves[dw]);
   }
   waves = compact;
-  // Recompute ids/wave indexes after the edit, then validate dependencies against
-  // the *new* schedule: settled tasks are fair game (they are in the past), and an
-  // unstarted dependency must sit in an earlier remaining wave.
   byId = {};
   waveOf = {};
   for (var vw = 0; vw < waves.length; vw++) {
@@ -391,8 +303,6 @@ function mergeReplan(state, request) {
       }
     }
   }
-  // Rebuild the id lists and the decision lines only after everything validated:
-  // a rejection above must not have produced a partial-looking ledger entry.
   var finalIds = [];
   for (var lw = 0; lw < waves.length; lw++) {
     for (var li = 0; li < waves[lw].length; li++) finalIds.push(String(waves[lw][li].id));
@@ -420,15 +330,8 @@ function mergeReplan(state, request) {
 }
 `
 
-/** Script-realm source for the merge, emitted into the generated workflow script. */
 export function replanMergeSource(): string {
   return MERGE_SOURCE
 }
 
-/**
- * The same merge, evaluated once in the host.
- *
- * Tests call this function instead of a second hand-written copy, so the rule set
- * they pin is the one the guest runs.
- */
 export const mergeReplan: MergeFn = new Function(`${MERGE_SOURCE}\nreturn mergeReplan;`)() as MergeFn

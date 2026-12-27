@@ -3,12 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { criterionKey } from '../src/input.js'
 import { WORKFLOW_SCRIPT } from '../src/script.js'
 
-/**
- * Pull the workflow script's own criterionKey out of the generated source so the
- * host implementation and the in-sandbox mirror are tested against the same
- * corpus. The script cannot import host code, so the two implementations are
- * copies; this test is what keeps them from drifting.
- */
 function scriptCriterionKey(): (value: string) => string {
   const start = WORKFLOW_SCRIPT.indexOf('function criterionKey(value) {')
   expect(start).toBeGreaterThan(-1)
@@ -19,7 +13,6 @@ function scriptCriterionKey(): (value: string) => string {
   return vm.runInContext(`(() => { ${source}; return criterionKey })()`, context) as (value: string) => string
 }
 
-/** Formatting differences a verifier legitimately introduces. */
 const SAME_REQUIREMENT = [
   ['alpha works', 'alpha works.'],
   ['alpha works', 'Alpha Works'],
@@ -41,7 +34,6 @@ const SAME_REQUIREMENT = [
   ['测试通过', ' 测试通过 '],
 ]
 
-/** Different requirements that must never normalize to the same key. */
 const DIFFERENT_REQUIREMENT = [
   ['alpha works', 'beta works'],
   ['the file exists', 'the file exists with content'],

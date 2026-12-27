@@ -1,31 +1,10 @@
-/**
- * Incremental memory archive — deterministic tests.
- *
- * What these tests are for (acceptance of the `incremental_archive` task):
- *
- * 1. **The write happens when the work happens.** A round's result is on disk at
- *    the moment the round settles and while the run is still live, not in a
- *    session-end or plugin-dispose hook. The strongest form of that assertion is
- *    the one taken *inside a later child's own activation*: the earlier child's
- *    entry is already readable, and the run has not settled yet.
- * 2. **A reader with no session state finds it.** A separate `node` process —
- *    no DSH context, no session, no plugin state — reads the archive and gets the
- *    newest entry back.
- * 3. **Append-only and idempotent.** Re-archiving the same round or the same child
- *    settlement writes nothing, leaves every existing byte untouched, and never
- *    rewrites an entry that was already there.
- *
- * No model is called and no network is used: the engine is the real
- * `@deepseek-ai/dsh-workflow-ptc` implementation from `test/engine-harness.ts`,
- * with a fake subagent provider (the only expensive boundary).
- */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { resolveConfig } from '../src/config.js'
 import {
   ARCHIVE_LIMITS,
@@ -67,7 +46,6 @@ afterEach(async () => {
 
 const logger = { warn: (): void => {} }
 
-/** A context that exposes a session store the way cordis does — through `get`. */
 function ctxWith(store: unknown): { get: (name: string) => unknown } {
   return { get: (name: string) => name === 'sessions' ? store : undefined }
 }
@@ -96,9 +74,6 @@ function lines(): string[] {
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(line => line.trim() !== '') : []
 }
 
-// ---------------------------------------------------------------------------
-// A. The store itself: append-only, bounded, redacted, never fatal
-// ---------------------------------------------------------------------------
 
 describe('the archive store', () => {
   it('resolves the directory from the environment so a writer and a later reader agree', () => {
@@ -148,13 +123,10 @@ describe('the archive store', () => {
     const after = lines()
     expect(after).toHaveLength(2)
     expect(after[0]).toBe(firstLine)
-    // The stored line is a single self-contained JSON record.
     expect(JSON.parse(after[0]!)).toMatchObject({ id: 'run:r1', summary: 'the finding' })
   })
 
   it('redacts credentials before anything reaches the disk', () => {
-    // A synthetic, non-functional token shaped like a GitHub PAT: the point is the
-    // redaction pattern, and nothing here was ever a real credential.
     const secret = 'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz'
     appendArchiveEntry(entry({
       summary: `worker echoed a token: ${secret}`,
@@ -185,7 +157,6 @@ describe('the archive store', () => {
     const result = appendArchiveEntry(entry(), { dir: join(blocker, 'nested') })
     expect(result.written).toBe(false)
     expect(result.reason).toBe('write-failed')
-    // A read against the same broken location is also just "nothing there".
     expect(readArchive({ dir: join(blocker, 'nested') })).toEqual([])
   })
 
@@ -209,9 +180,6 @@ describe('the archive store', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// B. The recorder: a child's own result is archived when the child settles
-// ---------------------------------------------------------------------------
 
 describe('the archiver records a settled child', () => {
   it('archives the child transcript text under a deterministic id', () => {
@@ -250,17 +218,11 @@ describe('the archiver records a settled child', () => {
   })
 
   it('still records the settlement when the session store is unreachable', () => {
-    // cordis throws when a context has no `sessions` service (this plugin does not
-    // inject one), and the real child transcript often ends in a tool call rather
-    // than text. Both must cost the transcript excerpt, never the entry: an engine
-    // listener that raises would lose the very record this module exists to keep.
     const throwing = Object.defineProperty({}, 'sessions', {
       get(): never { throw new Error('service sessions is not provided') },
     })
     expect(childResultText(throwing as never, 'child-1')).toBeUndefined()
     expect(childResultText(ctxWith({ get: () => { throw new Error('boom') } }) as never, 'child-1')).toBeUndefined()
-    // The real failure mode this plugin meets: `ctx.sessions` itself throws on a fiber
-    // that does not `inject` the service, while `ctx.get('sessions')` answers.
     const injectedOnly = Object.defineProperty(ctxWith({ get: () => undefined }), 'sessions', {
       get(): never { throw new Error('cannot get property "sessions" without inject') },
     })
@@ -273,8 +235,6 @@ describe('the archiver records a settled child', () => {
     expect(stored).toMatchObject({ id: 'run:run-3:agent:1', status: 'completed' })
     expect(stored!.summary).toContain('the engine reported no child session id')
 
-    // A child whose last assistant message is a tool call (the normal shape of a
-    // structured child) keeps the last text-bearing message instead of nothing.
     const toolCallOnly = ctxWith({
         get: () => ({
           ownEvents: () => [
@@ -287,10 +247,6 @@ describe('the archiver records a settled child', () => {
   })
 
   it('captures the child transcript at agent-start, because the store is gone by agent-end', () => {
-    // Measured on a real run: the engine's guest disposes the child before the
-    // batched `agent-end` reaches the host, so a settlement-time lookup answers
-    // nothing and every child entry would read "no result text". The recorder
-    // therefore takes the session object at `agent-start`, while it is live.
     let live = true
     const childSession = {
       ownEvents: () => [{
@@ -310,7 +266,7 @@ describe('the archiver records a settled child', () => {
     const archiver = createMemoryArchiver({ ctx: ctx as never, logger, dir })
     archiver.adopt('run-5', 'memory-archive')
     archiver.agentStart('run-5', { seq: 3, label: '检查', phase: '任务 1 · Task a', childId: 'child-3' })
-    live = false // the child is disposed before the settlement arrives
+    live = false
     archiver.agentEnd('run-5', { seq: 3, outcome: 'completed' })
 
     const [stored] = readArchive({ dir })
@@ -320,10 +276,6 @@ describe('the archiver records a settled child', () => {
   })
 
   it('reads the structured submission of a child that answered through a tool call', () => {
-    // Measured shape: a real child's final `assistant/message` has only `reasoning`
-    // and `tool-call` parts, and the tool arguments are a JSON *string* carrying the
-    // plugin's own result schema — `summary` for an execution, `verdict` + `criteria`
-    // for a verification.
     const execution = ctxWith({
         get: () => ({
           ownEvents: () => [{
@@ -366,7 +318,6 @@ describe('the archiver records a settled child', () => {
     })
     expect(childFinding(verification as never, 'child-3').submitted).toBe('verdict pass · 2 criterion/criteria checked')
 
-    // … and it reaches the archive as the agent entry's finding.
     expect(childFinding({ get: () => ({ get: () => ({ ownEvents: () => [
       { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', arguments: JSON.stringify({ tasks: [{ id: 'a' }, { id: 'b' }] }) }] } } },
     ] }) }) } as never, 'child-1').submitted).toBe('plan: 2 task(s)')
@@ -382,23 +333,18 @@ describe('the archiver records a settled child', () => {
 
   it('ignores another run, buffers events that arrive before adoption, and is idempotent on replay', () => {
     const archiver = createMemoryArchiver({ logger, dir })
-    // Before adoption: buffered, not written.
     archiver.agentEnd('run-2', { seq: 2, outcome: 'completed' })
     expect(readArchive({ dir })).toEqual([])
     archiver.adopt('run-2', 'late')
-    // The buffered settlement is flushed on adoption …
     expect(readArchive({ dir }).map(item => item.id)).toEqual(['run:run-2:agent:2'])
 
-    // … a foreign run is ignored entirely …
     archiver.agentEnd('someone-else', { seq: 1, outcome: 'completed' })
     expect(readArchive({ dir }).map(item => item.id)).toEqual(['run:run-2:agent:2'])
 
-    // … and replaying the same settlement writes nothing.
     archiver.adopt('run-2', 'late')
     archiver.agentEnd('run-2', { seq: 2, outcome: 'completed' })
     expect(lines()).toHaveLength(1)
 
-    // A replayed round verdict is a no-op too.
     archiver.round({ runId: 'run-2', objective: 'o', summary: 'the finding', status: 'completed' })
     const afterFirstRound = readFileSync(archiveFile({ dir }), 'utf8')
     archiver.round({ runId: 'run-2', objective: 'o', summary: 'the finding', status: 'completed' })
@@ -433,9 +379,6 @@ describe('the archiver records a settled child', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// C. The production path: `runWorkflow` archives mid-run, not at session exit
-// ---------------------------------------------------------------------------
 
 const executionResult = {
   summary: 'worker done',
@@ -475,7 +418,6 @@ describe('a real run archives while it is running', () => {
   it('puts the first child\'s result on disk before the run settles, and the round verdict at settle', async () => {
     const task = taskFixture('a')
     let runSettled = false
-    /** What the archive looked like from inside the second child's own activation. */
     let seenMidRun: ReturnType<typeof readArchive> = []
     let seenMidRunId = ''
 
@@ -483,14 +425,11 @@ describe('a real run archives while it is running', () => {
       if (call.prompt.includes('You are the execution agent')) {
         return { structured: executionResult }
       }
-      // The verifier activation happens after the worker settled: at this instant
-      // the worker's entry must already be durable, and the run must still be live.
       seenMidRun = readArchive({ dir })
       seenMidRunId = lines()[0] ?? ''
       expect(runSettled).toBe(false)
       return { structured: verificationResult(task) }
     })
-    // A real session store shape: the archive reads the child transcript through it.
     ;(engine.ctx as unknown as { sessions: unknown }).sessions = {
       get: (id: string) => ({
         ownEvents: () => [
@@ -504,7 +443,7 @@ describe('a real run archives while it is running', () => {
       config: resolveConfig({ maxConcurrency: 1, maxTasks: 4}),
       state: createActiveState(),
       logger,
-      agent: { session: Session.create('sess-memory-archive' as never) } as never,
+      agent: { session: createSession('sess-memory-archive' as never) } as never,
       objective: 'Ship the verified result',
       callerTasks: [task],
       failureMode: 'report',
@@ -514,31 +453,22 @@ describe('a real run archives while it is running', () => {
 
     expect(settled.report.status).toBe('completed')
 
-    // 1. The child's own result was archived the moment that child settled.
     expect(seenMidRun.map(item => item.kind)).toEqual(['agent'])
     expect(seenMidRun[0]!.summary).toBe('result of child-1')
     expect(seenMidRun[0]!.status).toBe('completed')
 
-    // 2. The round verdict is there as soon as the run returns — no session-end,
-    //    no dispose hook, no operator edit of STATE/HANDOFF involved.
     const archived = readArchive({ dir })
     const round = archived.find(item => item.kind === 'round')!
     expect(round.id).toBe(`run:${archived.find(item => item.kind === 'agent')!.runId}`)
     expect(round).toMatchObject({ status: 'completed', objective: 'Ship the verified result' })
     expect(round.summary).toContain('verified 1/1 task(s)')
     expect(round.evidence?.[0]).toContain('[a] a works')
-    // Both children are archived, each under its own deterministic id.
     expect(archived.filter(item => item.kind === 'agent').map(item => item.id).sort())
       .toEqual([`${round.id}:agent:1`, `${round.id}:agent:2`])
-    // 3. The append-only file is what the mid-run read saw, extended — never rewritten.
     expect(lines()[0]).toBe(seenMidRunId)
   })
 
   it('archives a round that hit the deadline, with its cause, so a later session still learns it happened', async () => {
-    // T4: the deadline is FIXED_TIMEOUT_MS (1h) and cannot be awaited — the
-    // 1 s hold below finishes long before it. Pinned instead: the archive
-    // writes the round verdict at settle — the cause-carrying Timeout shape
-    // itself is pinned in reliability.spec.ts via failureReport.
     const task = taskFixture('a')
     const engine = harness((call: ChildCall): ChildAnswer => {
       if (call.prompt.includes('You are the execution agent')) {
@@ -551,22 +481,17 @@ describe('a real run archives while it is running', () => {
       config: resolveConfig({ maxConcurrency: 1, maxTasks: 2}),
       state: createActiveState(),
       logger,
-      agent: { session: Session.create('sess-memory-archive-timeout' as never) } as never,
+      agent: { session: createSession('sess-memory-archive-timeout' as never) } as never,
       objective: 'Ship the verified result',
       callerTasks: [taskFixture('a')],
       failureMode: 'report',
     })
-    // The archive mirrors the run's own report status, whatever it is — the
-    // point is that a later session finds the round, not the verdict itself.
     const round = readArchive({ dir }).find(item => item.kind === 'round')!
     expect(round.objective).toBe('Ship the verified result')
     expect(round).toMatchObject({ status: outcome.report.status })
   })
 })
 
-// ---------------------------------------------------------------------------
-// D. A reader that has nothing but the file
-// ---------------------------------------------------------------------------
 
 describe('a fresh process finds the newest archive', () => {
   function freshReader(script: string, args: string[]): string {

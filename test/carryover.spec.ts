@@ -17,19 +17,9 @@ import type { WorkflowReport } from '../src/types.js'
 import { execution, task, verification } from './fixtures.js'
 import { idOfPhase, roleOf, runWorkflowScript } from './helpers.js'
 
-/**
- * Cross-round context carry-over (v0.5).
- *
- * Boundary of this file: everything here is deterministic and offline. The only
- * fakes are the subagent hook (scripted answers, no model) and the session
- * surface (a `deriveMessages()` that returns fixtures). The prompt builders, the
- * generated script and the digest compiler are the real ones.
- */
 
-/** Distinctive research result used to prove it survives into the next round. */
 const FINDING = 'PYTEST-EVIDENCE-9f3c: the retry loop fails at 0.42% under load'
 
-/** A report shaped like the ones the plugin validates and renders. */
 function reportFixture(overrides: {
   objective?: string
   status?: 'completed' | 'partial' | 'failed'
@@ -71,22 +61,18 @@ function reportFixture(overrides: {
   } as unknown as WorkflowReport
 }
 
-/** A session-ish object whose derivation returns the given messages. */
 function sessionWith(messages: readonly Message[]): never {
   return { id: 'sess-carryover', deriveMessages: () => messages } as never
 }
 
-/** One plugin-authored report message, the way the gate writes it. */
 function reportMessage(text: string): Message {
   return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'dsh-workflow' } as never }) as Message
 }
 
-/** One ordinary user message. */
 function userMessage(text: string): Message {
   return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } as never }) as Message
 }
 
-/** Script args mirroring the request builder (caller plan, no planner). */
 function scriptArgs(tasks: unknown[], carryover?: string): Record<string, unknown> {
   const base: Record<string, unknown> = {
     objective: 'Ship the verified result',
@@ -158,8 +144,6 @@ describe('carry-over: compiling one round', () => {
   })
 
   it('keeps bare deliverable file names as locators (receipt 3/3)', () => {
-    // 回执三方：三文件都在 + archive 尾行 3/3，但抓块按证据行扫不到裸文件名 → 0 命中。
-    // 修法：locators 认裸文件名（`a.ts`），与用户汇总（交付物行）同口径。
     const text = renderReport(reportFixture({ evidence: 'verified a.ts, b.ts and c.ts' }))
     const round = parseReportRound(text)
     expect(round).not.toBeNull()
@@ -169,8 +153,6 @@ describe('carry-over: compiling one round', () => {
   })
 
   it('keeps CJK deliverable file names as locators (说明.md / 报告.txt)', () => {
-    // 中文名回执：证据行引用中文交付物，但裸文件名正则 [\w-] 不含 CJK → 0 命中。
-    // 修法：裸文件名分支含 CJK 范围（说明.md、报告.txt 能抓到）。
     const text = renderReport(reportFixture({ evidence: 'verified 说明.md and 报告.txt' }))
     const round = parseReportRound(text)
     expect(round).not.toBeNull()
@@ -180,8 +162,6 @@ describe('carry-over: compiling one round', () => {
   })
 
   it('keeps office deliverable file names as locators (说明.pdf / 报告.docx / data.xlsx / slides.pptx)', () => {
-    // 办公扩展名回执：证据行引用办公交付物，但定位器扩展名表缺 pdf/docx/xlsx/pptx → 0 命中。
-    // 修法：定位器扩展名表加办公类（pdf/docx/xlsx/pptx/csv 至少），中文名一起抓。
     const text = renderReport(reportFixture({ evidence: 'verified 说明.pdf, 报告.docx, data.xlsx and slides.pptx' }))
     const round = parseReportRound(text)
     expect(round).not.toBeNull()
@@ -222,7 +202,6 @@ describe('carry-over: graceful degradation', () => {
 })
 
 describe('carry-over: the digest is hard-capped', () => {
-  /** Many verbose rounds, newest first, the way a long session produces them. */
   function manyRounds(count: number): ReturnType<typeof collectCarryoverRounds> {
     const rounds = []
     for (let index = count; index >= 1; index -= 1) {
@@ -257,7 +236,6 @@ describe('carry-over: the digest is hard-capped', () => {
     const rounds = manyRounds(40)
     const digest = buildCarryoverDigest(rounds, { rounds: 100, chars: 1_200 })
     expect(digest.length).toBeLessThanOrEqual(1_200)
-    // Newest first: the newest objective is inside, the oldest is not.
     expect(digest).toContain('Round -1 [completed] Round 40 objective')
     expect(digest).not.toContain('Round 1 objective')
     expect(digest).toMatch(/truncated: \d+ earlier rounds omitted/)
@@ -279,9 +257,6 @@ describe('carry-over: the digest is hard-capped', () => {
       uncertainties: [],
       locators: [],
     }
-    // Tiny budget: the round is kept but some of its rows do not fit. The marker
-    // overflows by its own length (same accounting as the `[truncated: …]`
-    // marker), so only its head — `+N more` — is guaranteed to survive the cut.
     const digest = buildCarryoverDigest([round], { chars: 300 })
     expect(digest.length).toBeLessThanOrEqual(300)
     const marker = digest.match(/\+(\d+) more/)
@@ -289,7 +264,6 @@ describe('carry-over: the digest is hard-capped', () => {
     const dropped = Number(marker![1])
     const shown = (digest.match(/  verified: /g) ?? []).length + (digest.match(/  open: /g) ?? []).length
     expect(shown + dropped).toBe(9)
-    // A generous budget shows every row and marks nothing.
     const whole = buildCarryoverDigest([round], { chars: 12_000 })
     expect(whole).not.toContain('more item(s) in this round')
     expect(whole).toContain('criterion 5')
@@ -312,10 +286,6 @@ describe('carry-over: the digest is hard-capped', () => {
 })
 
 describe('carry-over: the real prompt path', () => {
-  /**
-   * Round 1: run the real generated script, producing a report whose verified
-   * evidence is the research result a follow-up must build on.
-   */
   async function roundOne(): Promise<WorkflowReport> {
     const callerTasks = [task('a', ['the retry behaviour is measured'])]
     const agent = async (_prompt: string, options: { label: string, phase?: string }) => {
@@ -334,8 +304,6 @@ describe('carry-over: the real prompt path', () => {
   }
 
   it('puts the earlier research result into the next round\'s prompts without the user repeating it', async () => {
-    // The gate writes the rendered report into the session; the digest is
-    // compiled from exactly that text.
     const round1 = await roundOne()
     const digest = buildCarryoverDigest(
       collectCarryoverRounds(sessionWith([userMessage('measure the retry loop'), reportMessage(renderReport(round1))]), { rounds: 6, chars: 6_000 }),
@@ -344,7 +312,6 @@ describe('carry-over: the real prompt path', () => {
     expect(digest).toContain('PYTEST-EVIDENCE-9f3c')
     expect(digest).toContain('Ship the verified result')
 
-    // Round 2: a follow-up whose own words never mention the finding.
     const followUp = 'now write the summary my manager asked for'
     expect(followUp).not.toContain('PYTEST-EVIDENCE')
     const round2Tasks = [task('b', ['the summary cites the measured failure rate'])]
@@ -374,13 +341,9 @@ describe('carry-over: the real prompt path', () => {
     expect(worker?.prompt).toContain('PRIOR ROUNDS')
     expect(worker?.prompt).toContain('PYTEST-EVIDENCE-9f3c')
     expect(verifier?.prompt).toContain('PYTEST-EVIDENCE-9f3c')
-    // The verifier is told the earlier work is not evidence for this task.
     expect(verifier?.prompt).toContain('never evidence for this task')
-    // The digest is the carrier: the planner sees the follow-up words, the worker
-    // sees only its task plus the digest — and the finding is in the digest.
     expect(planner?.prompt).toContain(followUp)
     expect(worker?.prompt).not.toContain(followUp)
-    // And no child is invited to ask the user to repeat it.
     expect(worker?.prompt).toContain('never ask the user to repeat information')
   })
 
@@ -416,8 +379,6 @@ describe('carry-over: the real prompt path', () => {
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, scriptArgs(callerTasks, oversized), agent)
     expect(report.status).toBe('completed')
     expect(workerPrompt).toContain('PRIOR ROUNDS')
-    // The injected block is the JSON string literal, so it is at most the hard
-    // ceiling plus the escaping of a single unbroken line (none here).
     const start = workerPrompt.indexOf('PRIOR ROUNDS (compiled')
     expect(start).toBeGreaterThan(-1)
     const block = workerPrompt.slice(start)

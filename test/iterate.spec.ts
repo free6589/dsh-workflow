@@ -17,23 +17,6 @@ import type {
 } from '../src/loop.js'
 import type { WorkflowLogger } from '../src/run.js'
 
-/**
- * The self-iteration service (`/dsh-workflow/iterate`) is a second `createLoopService`
- * instance bound to its own Schedule slot (`RSI heartbeat`), so the acceptance this file
- * pins is the independence contract the settings page's two switches depend on:
- *
- * - one switch's open creates only its own title's row;
- * - one switch's close deletes only its own title's rows;
- * - neither open, close, status nor unload sweep can adopt, charge or delete the other's
- *   row, even when both rows target the same session;
- * - the iterate prompt is the profile's template (whitespace falls back to the built-in
- *   default), and a template edit reaches the next open.
- *
- * Everything real here is the shipped service: policy, rule building, row selection,
- * serialization and cleanup all run as in production. DSH's Schedule is the boundary and
- * is replaced by the same in-memory fake `test/loop.spec.ts` uses, with the documented
- * semantics: `create` appends an active row, `catalog` reads, `edit` updates or deletes.
- */
 
 interface MutableRow {
   id: string
@@ -90,7 +73,6 @@ class FakeSchedule implements LoopScheduleLike {
     return row
   }
 
-  /** Seed one row as if another actor (the operator's Automation task) had stored it. */
   seed(row: Partial<MutableRow> & { title: string }): MutableRow {
     const full: MutableRow = {
       id: `seeded-${this.next++}`,
@@ -111,7 +93,6 @@ class FakeSchedule implements LoopScheduleLike {
 const SESSION = '2d7bd1e7-1111-2222-3333-444455556666'
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} } as unknown as WorkflowLogger
 
-/** The loop service exactly as `src/index.ts` builds it (policy from the loop keys). */
 function makeLoopService(schedule: FakeSchedule) {
   return createLoopService({
     schedule: () => schedule,
@@ -120,7 +101,6 @@ function makeLoopService(schedule: FakeSchedule) {
   })
 }
 
-/** The self-iteration service exactly as `src/index.ts` builds it. */
 function makeIterateService(schedule: FakeSchedule, template?: string) {
   return createLoopService({
     schedule: () => schedule,
@@ -197,8 +177,6 @@ describe('the self-iteration service owns its own slot, and only that slot', () 
     const deleted = await loop.stopAll('plugin unload')
     expect(deleted).toBe(1)
     expect(titles(schedule)).toEqual([ITERATE_TASK_TITLE])
-    // And the iterate instance is not mounted with a sweep either (index.ts registers
-    // no stopAll for it): closing is the switch's or the operator's own action.
     expect(await iterate.stopAll('not mounted')).toBe(1)
     expect(schedule.rows).toHaveLength(0)
   })
@@ -210,7 +188,6 @@ describe('the self-iteration service owns its own slot, and only that slot', () 
 
     const opened = await iterate.open({ sessionId: SESSION })
     expect(opened.taskId).toBe(seeded.id)
-    // The template is the one source of the stored prompt: an armed row always carries it.
     expect(schedule.rows[0]!.prompt).toBe(DEFAULT_ITERATE_TEMPLATE)
     expect(schedule.calls.filter(call => call === 'create')).toHaveLength(0)
   })
@@ -220,7 +197,6 @@ describe('the self-iteration service owns its own slot, and only that slot', () 
     const seeded = schedule.seed({ title: ITERATE_TASK_TITLE, prompt: DEFAULT_ITERATE_TEMPLATE })
     expect(isLoopSlot(seeded)).toBe(false)
     expect(isLoopSlot(seeded, SESSION)).toBe(false)
-    // ...while the loop identity still recognises only its own title, marker or not.
     const loopRow = schedule.seed({ title: LOOP_TASK_TITLE, prompt: 'marker edited away' })
     expect(isLoopSlot(loopRow)).toBe(true)
     expect(isLoopSlot(seeded, 'other-session')).toBe(false)
@@ -246,8 +222,6 @@ describe('the self-iteration service owns its own slot, and only that slot', () 
     await iterate.open({ sessionId: SESSION })
     expect(schedule.rows[0]!.prompt).toBe(DEFAULT_ITERATE_TEMPLATE)
 
-    // The profile's template changes (a settings save); the next open refreshes the
-    // row in place instead of minting a second one.
     current = DEFAULT_ITERATE_TEMPLATE.replace('self-iteration', 'self-iteration (edited)')
     await iterate.open({ sessionId: SESSION, intervalMinutes: DEFAULT_LOOP_INTERVAL_MINUTES })
     expect(schedule.rows).toHaveLength(1)

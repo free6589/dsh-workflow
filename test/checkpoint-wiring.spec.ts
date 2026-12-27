@@ -1,17 +1,3 @@
-/**
- * Engine wiring for checkpointing: periodic writes, terminal writes, the unload
- * write, the host-side watchdog, and the four-role boundary.
- *
- * Everything here is deterministic and offline: no model is called, no session is
- * created, and the only real resources are a scratch directory and real files
- * written by the real writer. The event source is a fake bus whose payloads match
- * `@deepseek-ai/dsh-workflow` exactly (`workflow/phase` carries `info` + a title,
- * `workflow/end` carries `info` + `{ stopReason, error? }`).
- *
- * One test drives the real `runWorkflow`/`disposeActiveState` pair against a
- * fake hanging engine, because the unload path is the one wiring point that lives
- * in `src/run.ts` rather than in the recorder.
- */
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,9 +25,7 @@ import type { ActiveState, WorkflowLogger } from '../src/run.js'
 import { resolveConfig } from '../src/config.js'
 import type { RoleName, TaskReport, WorkflowReport } from '../src/types.js'
 
-/* ------------------------------------------------------------------ harness -- */
 
-/** A cordis-shaped event bus: `on(name, listener)` returns a disposer. */
 class FakeEvents implements CheckpointEventSource {
   readonly on = (name: string, listener: (...args: unknown[]) => void): (() => void) => {
     const set = this.handlers.get(name) ?? new Set()
@@ -53,8 +37,6 @@ class FakeEvents implements CheckpointEventSource {
   readonly handlers = new Map<string, Set<(...args: unknown[]) => void>>()
 
   emit(name: string, ...args: unknown[]): void {
-    // Snapshot first: a listener may unsubscribe while it runs, exactly like a real
-    // event bus, and mutating the set mid-iteration would skip listeners.
     const listeners = Array.from(this.handlers.get(name) ?? [])
     for (const listener of listeners) listener(...args)
   }
@@ -112,7 +94,6 @@ function reportOf(status: WorkflowReport['status'], tasks: TaskReport[]): Workfl
       { role: 'planner', chainIndex: 0, route: 'p/m', attempt: 0, outcome: 'ok' },
       { role: 'worker', chainIndex: 0, route: 'p/m', attempt: 1, outcome: 'ok' },
       { role: 'verifier', chainIndex: 0, route: 'p/m', attempt: 1, outcome: 'failed', failureClass: 'format-error', reason: 'bad json' },
-      // A report is untrusted input: a role the plugin does not run must be dropped.
       { role: 'auditor' as unknown as RoleName, chainIndex: 0, route: 'p/m', attempt: 1, outcome: 'ok' },
       { role: 'synthesizer', chainIndex: 0, route: 'p/m', attempt: 0, outcome: 'ok' },
     ],
@@ -137,14 +118,6 @@ function options(overrides: { directory: string, events?: FakeEvents, recorder?:
 
 let scratch: string
 
-/**
- * A directory whose files are meant to outlive the test.
- *
- * With `DSH_WORKFLOW_CHECKPOINT_DIR` pinned (the smoke lane in
- * `docs/knowledge/evidence/checkpoint-engine-wire-2026-11-12/SMOKE.md`) these
- * become the witness files the note quotes; in an ordinary suite run the same
- * paths land in the per-file scratch directory and are removed with it.
- */
 function witnessDir(name: string): string {
   const pinned = process.env.DSH_WORKFLOW_CHECKPOINT_DIR
   if (pinned !== undefined && pinned.trim() !== '') return join(pinned, name)
@@ -159,29 +132,20 @@ afterAll(async () => {
   await rm(scratch, { recursive: true, force: true })
 })
 
-/* ------------------------------------------------------- 1. periodic writes -- */
 
 describe('periodic checkpoints', () => {
   it('writes a running checkpoint with the phases the script actually emitted', async () => {
     const events = new FakeEvents()
     const dir = witnessDir('witness-periodic')
-    // Test-only deadline: 60 s only keeps the clock arithmetic below small. The
-    // an explicit deadline *is* representable — `limits.timeoutMs` and
-    // `watchdog.deadlineMs` are bounded by `msCeiling`, not by the count ceiling —
-    // so nothing would be dropped there; the semantics (passed deadline -> host
-    // fact) are identical either way.
     const recorder = createCheckpointRecorder({
       ...options({ directory: dir, events }),
       limits: { maxConcurrency: 10, maxRetries: 1, maxTasks: 12, timeoutMs: 60_000 },
     })
     recorder.adopt({ id: 'run-7' })
 
-    // The engine's own payload shape: (info, title).
     events.emit('workflow/phase', { id: 'run-7' }, '规划')
     events.emit('workflow/phase', { id: 'run-7' }, '执行')
-    // A phase title this plugin never emits must not become a stage row.
     events.emit('workflow/phase', { id: 'run-7' }, 'Somebody else’s phase')
-    // A different run's events must not be filed under ours.
     events.emit('workflow/phase', { id: 'run-other' }, '规划')
 
     const written = await recorder.tick()
@@ -192,13 +156,10 @@ describe('periodic checkpoints', () => {
     expect(checkpoint.run.runId).toBe('run-7')
     expect(checkpoint.run.status).toBe('running')
     expect(checkpoint.stages.map(stage => stage.phase)).toEqual(['plan', 'execute'])
-    // The first phase is closed by the second starting, which is the only host-side
-    // evidence that it ended.
     expect(checkpoint.stages[0]?.endedAtMs).toBeDefined()
     expect(checkpoint.stages[1]?.endedAtMs).toBeUndefined()
     expect(checkpoint.limits).toEqual({ maxConcurrency: 10, maxRetries: 1, maxTasks: 12, timeoutMs: 60_000 })
     expect(checkpoint.watchdog).toEqual({ deadlineHit: false, cancelled: false, deadlineMs: 60_000 })
-    // Before a report exists the plan is unknown, not echoed back as if it were one.
     expect(checkpoint.plan).toEqual({ source: 'unavailable', taskCount: 0, tasks: [] })
     expect(checkpoint.tasks).toEqual([])
     expect(checkpoint.agents).toEqual([])
@@ -215,7 +176,6 @@ describe('periodic checkpoints', () => {
     events.emit('workflow/agent-end', { id: 'run-8' }, { seq: 1, outcome: 'completed' })
     events.emit('workflow/agent-end', { id: 'run-8' }, { seq: 2, outcome: 'failed' })
     expect(recorder.stats.agents).toEqual({ started: 2, failed: 1, cancelled: 0 })
-    // Counts are diagnostics; the schema has no field for them, so nothing was written.
     expect(recorder.stats.writes).toBe(0)
     recorder.dispose()
   })
@@ -223,8 +183,6 @@ describe('periodic checkpoints', () => {
   it('latches the run\'s durable task identity at adopt (B12)', async () => {
     const dir = join(scratch, 'identity')
     const recorder = createCheckpointRecorder(options({ directory: dir }))
-    // The engine run handle carries both: `id` is engine-generated, `meta.name` is
-    // the durable task label `src/run.ts` also hands the memory archiver.
     recorder.adopt({ id: 'run-identity', meta: { name: '  checkpoint wiring round  ' } })
     expect(recorder.stats.runName).toBe('checkpoint wiring round')
 
@@ -255,8 +213,6 @@ describe('periodic checkpoints', () => {
     events.emit('workflow/phase', { id: 'run-snapshot' }, 'plan')
 
     const input = recorder.snapshot()
-    // Not `undefined`: "no child call was observed yet" is a fact, and a consumer
-    // must not have to know whether a report exists to read these two rows.
     expect(input?.agents).toEqual([])
     expect(input?.stages?.map(stage => stage.phase)).toEqual(['plan'])
     expect(input?.tasks).toBeUndefined()
@@ -268,14 +224,11 @@ describe('periodic checkpoints', () => {
     const recorder = createCheckpointRecorder(options({ directory: dir }))
     recorder.adopt({ id: 'run-single-flight' })
 
-    // Two ticks issued in the same synchronous block: the second one coalesces onto
-    // the write already in flight instead of racing it on the same file.
     const [first, second] = await Promise.all([recorder.tick(), recorder.tick()])
     expect(first?.ok).toBe(true)
     expect(second).toBe(first)
     expect(recorder.stats.writes).toBe(1)
 
-    // A terminal write queues behind an in-flight one and is what lands last.
     const terminal = await recorder.finish({ stopReason: 'completed' })
     expect(terminal?.terminal).toBe(true)
     expect(recorder.stats.writes).toBe(2)
@@ -285,11 +238,6 @@ describe('periodic checkpoints', () => {
 
   it('records a duration far past the 16-minute mark instead of dropping it', async () => {
     const dir = join(scratch, 'long-duration')
-    // 30 min: longer than every run `src/config.ts` documents (878 s / 1148 s /
-    // 1801 s) and, at 1,800,000 ms, above the 1,000,000 count ceiling — the bound
-    // that used to swallow the field. `durationMs` is a millisecond value, so the
-    // schema bounds it by `msCeiling` (MAX_SAFE_INTEGER), and the recorder must not
-    // invent a tighter one of its own.
     const start = 1_000_000
     let now = start
     const recorder = createCheckpointRecorder({
@@ -320,7 +268,6 @@ describe('periodic checkpoints', () => {
   })
 })
 
-/* ------------------------------------------------------- 2. terminal writes -- */
 
 describe('terminal checkpoints', () => {
   it('writes the report-derived rows and releases the timer and listeners', async () => {
@@ -341,10 +288,8 @@ describe('terminal checkpoints', () => {
     expect(checkpoint.run.status).toBe('partial')
     expect(checkpoint.tasks.map(task => [task.id, task.status])).toEqual([['task-1', 'verified'], ['task-2', 'failed']])
     expect(checkpoint.evidence).toEqual([{ taskId: 'task-1', criterion: 't1 works', claim: 'observed' }])
-    // Four roles only: the planted `auditor` row is gone.
     expect(checkpoint.agents.map(row => row.role)).toEqual(['planner', 'worker', 'verifier', 'synthesizer'])
     expect(checkpoint.plan.source).toBe('planner')
-    // Released: no timer, no listeners, nothing left behind by a finished run.
     expect(recorder.stats.timerArmed).toBe(false)
     expect(recorder.stats.listeners).toBe(0)
     expect(events.listeners).toBe(0)
@@ -362,7 +307,6 @@ describe('terminal checkpoints', () => {
   })
 })
 
-/* --------------------------------------------------------- 3. unload writes -- */
 
 describe('unload checkpoints', () => {
   it('writes a cancelled checkpoint before the run is gone, and a later finish is a no-op', async () => {
@@ -378,14 +322,11 @@ describe('unload checkpoints', () => {
     expect(first.watchdog.cancelled).toBe(true)
     expect(first.watchdog.cancelReason).toContain('unloaded')
 
-    // A disposal-then-settlement race must not rewrite the terminal file.
     const late = await recorder.finish({ stopReason: 'cancelled', unloaded: true })
     expect(late).toBeUndefined()
     const second = await readCheckpoint(checkpointFile('run-11', { dir }))
     expect(second.integrity?.checksum).toBe(first.integrity?.checksum)
     expect(recorder.stats.timerArmed).toBe(false)
-    // What a host should do with this file: nothing it can name — the run was cut
-    // before any report existed, so there are no task rows to re-drive.
     const decision = resumeDecision(first)
     expect(decision.action).toBe('none')
     expect(decision.reason).toContain('no task rows')
@@ -395,11 +336,6 @@ describe('unload checkpoints', () => {
     const dir = witnessDir('witness-unload-settled')
     const recorder = createCheckpointRecorder(options({ directory: dir }))
     recorder.adopt({ id: 'run-13' })
-    // The unload now drains in-flight work first (`src/run.ts`), so a run can
-    // settle *while* the disposer is still waiting — which means its terminal
-    // `finish()` can overlap the unload write. The file must carry the run's own
-    // outcome: stamping `cancelled` over a report the user just watched finish
-    // would be a durable lie, and the next session would resume work that is done.
     const finishing = recorder.finish({
       report: reportOf('completed', [taskReport('task-1', 'verified')]),
       stopReason: 'completed',
@@ -419,13 +355,10 @@ describe('unload checkpoints', () => {
     const recorder = createCheckpointRecorder({
       ...options({ directory: dir, now: () => now }),
       startedAtMs: now,
-      // Test-only deadline (see above): 60 s keeps the clock arithmetic small and
-      // nothing more — an explicit deadline value is representable, because the
-      // checkpoint bounds timeoutMs and deadlineMs by `msCeiling`. Same code path.
       limits: { maxConcurrency: 10, maxRetries: 1, maxTasks: 12, timeoutMs: 60_000 },
     })
     recorder.adopt({ id: 'run-12' })
-    now = 1_000_000 + 60_001 // past the 60 s test deadline
+    now = 1_000_000 + 60_001
     await recorder.tick()
     const checkpoint = await readCheckpoint(checkpointFile('run-12', { dir }))
     expect(checkpoint.watchdog.deadlineHit).toBe(true)
@@ -434,17 +367,8 @@ describe('unload checkpoints', () => {
   })
 })
 
-/* ------------------------------------------- 3b. a cut run keeps its body -- */
 
 describe('no report: the observed child calls still fill the body', () => {
-  /**
-   * The cancellation shape: the engine ran children, then the run was cut before
-   * any report existed (unload, deadline, `report-invalid`). The file used to
-   * carry `tasks: []`, `agents: []` and nothing else about the work — a corpse
-   * with the pockets emptied. Every fact asserted below is one the engine's own
-   * `workflow/agent-start` / `workflow/agent-end` events stated; nothing here is
-   * derived from a child's self-report, and no role is guessed.
-   */
   it('writes task and agent rows from the engine events when no report exists', async () => {
     const events = new FakeEvents()
     const dir = join(scratch, 'observed-body')
@@ -455,7 +379,6 @@ describe('no report: the observed child calls still fill the body', () => {
     })
     recorder.adopt({ id: 'run-13' })
 
-    // Payload shape the engine really emits: (runInfo, member).
     const start = (member: Record<string, unknown>): void => { events.emit('workflow/agent-start', { id: 'run-13' }, member) }
     const end = (member: Record<string, unknown>): void => { events.emit('workflow/agent-end', { id: 'run-13' }, member) }
 
@@ -466,12 +389,9 @@ describe('no report: the observed child calls still fill the body', () => {
     now = 1_200
     end({ seq: 2, label: '执行（尝试 2）', phase: '任务 1 · 修好取消路径', childId: 'child-b', outcome: 'cancelled' })
     start({ seq: 3, label: '检查', phase: '验证任务 2', childId: 'child-c' })
-    // A label that names no host role: the call gets a task row, never an
-    // invented role.
     start({ seq: 4, label: '临时帮手', phase: '任务 4 · 无关工作', childId: 'child-d' })
     now = 1_400
     end({ seq: 4, label: '临时帮手', phase: '任务 4 · 无关工作', childId: 'child-d', outcome: 'completed' })
-    // A different run's events must not be filed under ours.
     events.emit('workflow/agent-start', { id: 'run-other' }, { seq: 9, label: '执行', childId: 'child-x' })
 
     const written = await recorder.unload('the plugin was unloaded while the run was in flight')
@@ -479,29 +399,21 @@ describe('no report: the observed child calls still fill the body', () => {
     const checkpoint = await readCheckpoint(checkpointFile('run-13', { dir }))
 
     expect(checkpoint.run.status).toBe('cancelled')
-    // Task rows: id, task name, status, attempts — from the events alone.
     expect(checkpoint.tasks.map(task => [task.id, task.title, task.status, task.attempts])).toEqual([
-      // `completed` is not `verified`: only a verifier's verdict says verified, and
-      // a row claimed as verified would drop out of `resumeDecision.unfinished`.
       ['child-a', '任务 1 · 修好取消路径', 'running', 1],
       ['child-b', '任务 1 · 修好取消路径', 'cancelled', 2],
       ['child-c', '验证任务 2', 'running', 1],
       ['child-d', '任务 4 · 无关工作', 'running', 1],
     ])
 
-    // Agent rows: only settled calls, only roles a label actually names.
     expect(checkpoint.agents.map(row => [row.role, row.attempt, row.outcome, row.startedAtMs, row.durationMs])).toEqual([
       ['worker', 1, 'ok', 1_000, 150],
       ['worker', 2, 'failed', 1_150, 50],
     ])
 
-    // An observation is not a plan: the plan source stays honestly unavailable.
     expect(checkpoint.plan).toEqual({ source: 'unavailable', taskCount: 0, tasks: [] })
-    // Evidence needs a verification verdict, which only a report carries.
     expect(checkpoint.evidence).toEqual([])
 
-    // What the body is for: a cut run now names the work to re-drive instead of
-    // answering "the checkpoint carries no task rows".
     const decision = resumeDecision(checkpoint)
     expect(decision.action).toBe('resume')
     expect(decision.unfinished).toEqual(['child-a', 'child-b', 'child-c', 'child-d'])
@@ -509,10 +421,6 @@ describe('no report: the observed child calls still fill the body', () => {
   })
 
   it('keeps a row for a call whose start predates the recorder', async () => {
-    // The recorder subscribes when it is created, but a plugin that is set up mid
-    // run can miss the start. Dropping the call would erase work that plainly ran,
-    // and inventing a start time would claim a span nobody witnessed — so the row
-    // records the end alone, with no timestamps it did not observe.
     const events = new FakeEvents()
     const dir = join(scratch, 'end-only')
     const recorder = createCheckpointRecorder(options({ directory: dir, events }))
@@ -542,7 +450,6 @@ describe('no report: the observed child calls still fill the body', () => {
       stopReason: 'completed',
     })
     const checkpoint = await readCheckpoint(checkpointFile('run-14', { dir }))
-    // The report's own rows are the ones that run really produced.
     expect(checkpoint.tasks.map(task => [task.id, task.status])).toEqual([['task-1', 'verified']])
     expect(checkpoint.agents.map(row => row.role)).toEqual(['planner', 'worker', 'verifier', 'synthesizer'])
     expect(checkpoint.plan.source).toBe('planner')
@@ -550,12 +457,9 @@ describe('no report: the observed child calls still fill the body', () => {
   })
 })
 
-/* ------------------------------------------------------------- 4. no roles -- */
 
 describe('four roles, host-side only', () => {
   it('routes the resume decision through runWorkflow (wired)', () => {
-    // The marker keeps "exported and tested" from being mistaken for an
-    // unwired feature: it names the production caller that asks the question.
     expect(RESUME_DECISION_WIRING.wired).toBe(true)
     expect(RESUME_DECISION_WIRING.entry).toBe('src/run.ts:runWorkflow')
     expect(RESUME_DECISION_WIRING.note).not.toContain('no production caller')
@@ -569,7 +473,6 @@ describe('four roles, host-side only', () => {
   })
 })
 
-/* ---------------------------------------------------------- 5. inert states -- */
 
 describe('inert when there is nothing to describe', () => {
   it('arms no timer and writes nothing before a run is adopted', async () => {
@@ -609,8 +512,6 @@ describe('inert when there is nothing to describe', () => {
 
   it('records the contract defaults when a run supplies no limits at all (B15)', async () => {
     const dir = join(scratch, 'no-limits')
-    // No `limits` at all: the schema fills the documented defaults. Coercing the
-    // missing numbers to 0 used to make every single write fail as `invalid`.
     const recorder = createCheckpointRecorder({
       logger: new Recorder().logger,
       directory: dir,
@@ -627,8 +528,6 @@ describe('inert when there is nothing to describe', () => {
   it('surfaces a limits row outside the engine-hook contract once, visibly (B07)', async () => {
     const dir = join(scratch, 'contract')
     const recorder = new Recorder()
-    // A programmatic caller that bypasses the config schema is the only way these
-    // numbers can arrive: `resolveConfig` itself refuses anything above 100 / 3.
     const violations = createCheckpointRecorder({
       ...options({ directory: dir, recorder }),
       limits: { maxConcurrency: 101, maxRetries: 5, maxTasks: 4 },
@@ -638,16 +537,13 @@ describe('inert when there is nothing to describe', () => {
     expect(warned).toHaveLength(1)
     expect(warned[0]).toContain('maxConcurrency 101 exceeds the documented maximum 100')
     expect(warned[0]).toContain('maxRetries 5 exceeds the documented maximum 3')
-    // Idempotent: re-adopting the same run does not repeat the warning.
     violations.adopt({ id: 'run-contract' })
     expect(recorder.warnings.filter(message => message.includes('engine-hook contract'))).toHaveLength(1)
-    // And the run is not broken: the recorder refuses the *write*, not the run.
     const refused = await violations.tick()
     if (refused === undefined || refused.ok) throw new Error('expected the write to be refused')
     expect(refused.reason).toBe('invalid')
     violations.dispose()
 
-    // A compliant run says nothing at all.
     const quiet = new Recorder()
     const compliant = createCheckpointRecorder(options({ directory: join(scratch, 'contract-ok'), recorder: quiet }))
     compliant.adopt({ id: 'run-contract-ok' })
@@ -656,7 +552,6 @@ describe('inert when there is nothing to describe', () => {
   })
 
   it('stops retrying after repeated write failures instead of warning forever', async () => {
-    // A directory path that is a file: every write fails with `io`.
     const blocker = join(scratch, 'blocked')
     await rm(blocker, { recursive: true, force: true })
     const { writeFile } = await import('node:fs/promises')
@@ -672,7 +567,6 @@ describe('inert when there is nothing to describe', () => {
   })
 })
 
-/* ------------------------------------------------------- 6. resume decision -- */
 
 describe('resume carry-over (the second half of the item: a run that really continues)', () => {
   const decisionOf = (seed: string, unfinished: string[]) => ({
@@ -700,7 +594,6 @@ describe('resume carry-over (the second half of the item: a run that really cont
   it('lets a caller carry-over win over a checkpoint from an older crash', () => {
     expect(resumeCarryover('this round has its own context', resumedOf('DIGEST', ['task-2'])))
       .toBe('this round has its own context')
-    // A blank caller value is not context: the resume seed still applies.
     expect(resumeCarryover('   ', resumedOf('DIGEST', ['task-2']))).toContain('context: DIGEST')
   })
 
@@ -756,21 +649,13 @@ describe('resume decision', () => {
   })
 
   it('does not re-drive a run the caller cancelled (P1-6b)', () => {
-    // `run.cause` is the one field that separates the caller's own stop from an
-    // accident: the status alone reads `cancelled` for an unload, a deadline and a
-    // person pressing stop alike. Before this rule a cancelled run came back on the
-    // next round as an outage to recover, against a decision already made.
     const stopped = resumeDecision(checkpointOf('cancelled', [
       { id: 'task-1', status: 'verified' },
       { id: 'task-2', status: 'pending' },
     ], 1_000_000, 'cancelled'))
     expect(stopped.action).toBe('none')
     expect(stopped.reason).toContain('caller cancelled')
-    // The unfinished ids stay in the answer: "do not re-drive" is not "nothing was
-    // left undone", and a host that logs the decision should see what it skipped.
     expect(stopped.unfinished).toEqual(['task-2'])
-    // The other half of the rule: environment accidents keep their re-drive,
-    // because a later attempt after an unload or a deadline can succeed.
     for (const cause of ['unloaded', 'timeout', 'engine-error']) {
       const again = resumeDecision(checkpointOf('cancelled', [{ id: 'task-2', status: 'pending' }], 1_000_000, cause))
       expect(again.action).toBe('resume')
@@ -778,15 +663,11 @@ describe('resume decision', () => {
   })
 
   it("keeps today's answer when the checkpoint records no cause (files written before it)", () => {
-    // Backward compatibility is a rule here, not a coincidence: the field is
-    // optional and every file written before it existed lacks it. Absence cannot be
-    // read as "the caller stopped this", so the pre-existing answer stands.
     const legacy = checkpointOf('cancelled', [{ id: 'task-1', status: 'pending' }])
     expect('cause' in legacy.run).toBe(false)
     const decision = resumeDecision(legacy)
     expect(decision.action).toBe('resume')
     expect(decision.unfinished).toEqual(['task-1'])
-    // Same for a run that failed for a reason the recorder never captured.
     expect(resumeDecision(checkpointOf('failed', [{ id: 'task-1', status: 'failed' }])).action).toBe('resume')
   })
 
@@ -794,23 +675,13 @@ describe('resume decision', () => {
     const sixHours = 6 * 60 * 60 * 1000
     const twelveHours = 12 * 60 * 60 * 1000
     const running = checkpointOf('running', [{ id: 'task-1', status: 'running' }])
-    // Inside the staleness range but far outside the interval range (1 s .. 5 min):
-    // the shared clamp used to fold a 12-hour request into 5 minutes and resume a
-    // run that was still in flight.
     expect(resumeDecision(running, { now: 1_000_000 + sixHours, staleAfterMs: twelveHours }).action).toBe('wait')
-    // Below the floor (500 ms) the bound is raised to 1 s, so a 500 ms old file waits.
     expect(resumeDecision(running, { now: 1_000_000 + 500, staleAfterMs: 1 }).action).toBe('wait')
-    // Above the ceiling the bound stays 24 h: a week-long request cannot make a
-    // day-old checkpoint look live.
     expect(resumeDecision(running, { now: 1_000_000 + 86_400_000 + 1, staleAfterMs: 7 * 86_400_000 }).action).toBe('resume')
-    // The default is still two minutes.
     expect(CHECKPOINT_WIRING_LIMITS.staleAfterMs).toEqual({ min: 1_000, max: 86_400_000, default: 120_000 })
   })
 
   it('treats a stamp in the future as possibly live, never as stale (B13)', () => {
-    // A clock behind the writer (or a replayed file) must not read as "old": age is
-    // floored at 0, and the answer stays `wait`, which is the fail-safe direction
-    // because `resume` starts a second run over work another process may hold.
     const ahead = checkpointOf('running', [{ id: 'task-1', status: 'running' }], 1_000_000 + 60_000)
     const decision = resumeDecision(ahead, { now: 1_000_000 })
     expect(decision.action).toBe('wait')
@@ -860,8 +731,6 @@ describe('resume decision', () => {
       time: { startedAtMs: 1_000_000, updatedAtMs: 1_000_000 },
       minContext: { objective: 'ship it', digest: 'INTACT-DIGEST' },
     })
-    // Tear one file after sealing: the checksum no longer matches, so the scan
-    // must pass over it instead of throwing.
     const { writeFile } = await import('node:fs/promises')
     await writeFile(checkpointFile('run-torn', { dir }), JSON.stringify({ ...torn, run: { ...torn.run, objective: 'tampered' } }))
     const found = await findResumableCheckpoint({ dir })
@@ -874,7 +743,6 @@ describe('resume decision', () => {
   it('ignores files that answer completed or wait', async () => {
     const dir = join(scratch, 'resume-skip')
     const nowSeed = Date.now()
-    // A `completed` file has nothing left to re-drive.
     await writeCheckpoint(checkpointFile('run-done', { dir }), {
       run: { runId: 'run-done', objective: 'ship it', status: 'completed' },
       plan: { source: 'planner', tasks: [] },
@@ -882,7 +750,6 @@ describe('resume decision', () => {
       time: { startedAtMs: 1_000_000, updatedAtMs: 1_000_000 },
       minContext: { objective: 'ship it', digest: 'DONE-DIGEST' },
     })
-    // A fresh `running` file may still be owned by a live process: fail-safe `wait`.
     await writeCheckpoint(checkpointFile('run-live', { dir }), {
       run: { runId: 'run-live', objective: 'ship it', status: 'running' },
       plan: { source: 'planner', tasks: [] },
@@ -909,14 +776,12 @@ describe('resume decision', () => {
       time: { startedAtMs: 1_000_001, updatedAtMs: 1_000_001 },
       minContext: { objective: 'my chat', digest: 'MINE-DIGEST' },
     })
-    // Same directory, but only my chat's crash is visible to my session.
     expect((await findResumableCheckpoint({ dir, sessionId: 'sess-mine' }))?.decision.runId).toBe('run-my-chat')
     expect((await findResumableCheckpoint({ dir, sessionId: 'sess-other' }))?.decision.runId).toBe('run-other-chat')
     expect(await findResumableCheckpoint({ dir, sessionId: 'sess-stranger' })).toBeUndefined()
   })
 })
 
-/* ------------------------------------------- 7. the run/disposal integration -- */
 
 class HangingRun {
   readonly id = 'run-wire-1'
@@ -960,7 +825,6 @@ describe('run lifecycle and disposal', () => {
         objective: 'ship the thing',
         failureMode: 'report',
       })
-      // Wait until the plugin has registered the run (and therefore adopted it).
       while (state.runs.size === 0) await new Promise(resolve => { setImmediate(resolve) })
       expect(registeredCheckpointRecorders(state)).toBe(1)
       events.emit('workflow/phase', { id: run.id }, 'plan')
@@ -971,11 +835,7 @@ describe('run lifecycle and disposal', () => {
       const checkpoint = await readCheckpoint(checkpointFile(run.id, { dir }))
       expect(checkpoint.run.status).toBe('cancelled')
       expect(checkpoint.watchdog.cancelled).toBe(true)
-      // End to end, through the real `runWorkflow`: the durable task label the
-      // engine hands back reaches the file, not only a synthetic `adopt` (B12).
       expect(checkpoint.run.name).toBe(run.meta.name)
-      // The default deadline is 0 = unlimited, which the checkpoint omits
-      // (absent and 0 both name "no deadline"), so the file records no bound.
       expect(checkpoint.limits.timeoutMs).toBeUndefined()
       expect(checkpoint.time.deadlineAtMs).toBeUndefined()
       expect(checkpoint.stages.map(stage => stage.phase)).toEqual(['plan'])
@@ -1004,9 +864,6 @@ describe('run lifecycle and disposal', () => {
     await checkpointing.tick()
     expect(checkpointing.stats.writesStopped).toBe(false)
 
-    // The next tick is the one that gives up, and it is the only one that says so:
-    // without this line the run went quiet after three per-write warnings, which
-    // reads exactly like a run whose checkpoints are healthy.
     expect(await checkpointing.tick()).toBeUndefined()
     expect(checkpointing.stats.writesStopped).toBe(true)
     const giveUp = recorder.warnings.filter(message => message.includes('stopped after 3 consecutive failures'))
@@ -1024,7 +881,6 @@ describe('run lifecycle and disposal', () => {
       expect(checkpointDir()).toBe('/tmp/wiring-explicit')
       expect(checkpointDir({ dir: '/tmp/wiring-arg' })).toBe('/tmp/wiring-arg')
       expect(checkpointFile('run x/y')).toBe(`/tmp/wiring-explicit/${checkpointFileName('run x/y')}`)
-      // Two ids a sanitizer alone would merge must not share a file.
       expect(checkpointFile('run x/y')).not.toBe(checkpointFile('run x_y'))
     } finally {
       if (previous === undefined) delete process.env.DSH_WORKFLOW_CHECKPOINT_DIR
@@ -1033,9 +889,6 @@ describe('run lifecycle and disposal', () => {
   })
 
   it('runs fresh when no checkpoint says resume, and resumes from the newest resumable one', async () => {
-    // No-checkpoint path: the scratch checkpoint dir is empty for this run id,
-    // so the scan answers "start fresh" and a fresh run leaves its own
-    // cancelled file (cut before any report: nothing to re-drive).
     const emptyDir = await mkdtemp(join(scratch, 'resume-run-fresh-'))
     const previous = process.env.DSH_WORKFLOW_CHECKPOINT_DIR
     process.env.DSH_WORKFLOW_CHECKPOINT_DIR = emptyDir
@@ -1052,9 +905,6 @@ describe('run lifecycle and disposal', () => {
     let freshCheckpoint: WorkflowCheckpoint | undefined
     let seeded: Awaited<ReturnType<typeof findResumableCheckpoint>>
     const seedDir = await mkdtemp(join(scratch, 'resume-run-seed-'))
-    // Seed the session-scoped checkpoint BEFORE starting the fresh run: if the
-    // scan ever crossed sessions, the fresh run in 'sess-resume-fresh' would
-    // pick up 'sess-resume-mine''s crash and the request check below would fail.
     const staleSeed = Date.now() - CHECKPOINT_WIRING_LIMITS.staleAfterMs.default - 60_000
     await writeCheckpoint(checkpointFile('run-old-unfinished', { dir: seedDir }), {
       run: { runId: 'run-old-unfinished', objective: 'finish the parser', status: 'cancelled', sessionId: 'sess-resume-mine' },
@@ -1068,8 +918,6 @@ describe('run lifecycle and disposal', () => {
     })
     try {
       process.env.DSH_WORKFLOW_CHECKPOINT_DIR = emptyDir
-      // The empty dir has no file for this session: the scan says "start
-      // fresh" and the engine receives no seeded carry-over.
       expect(await findResumableCheckpoint({ dir: emptyDir, sessionId: 'sess-resume-fresh' })).toBeUndefined()
       const pending = runWorkflow({
         ctx: freshCtx,
@@ -1087,7 +935,6 @@ describe('run lifecycle and disposal', () => {
       freshCheckpoint = await readCheckpoint(freshFile)
       expect(freshCheckpoint.run.status).toBe('cancelled')
       expect(resumeDecision(freshCheckpoint).action).toBe('none')
-      // Resume path: the seeded file answers `resume` for its own session only.
       seeded = await findResumableCheckpoint({ dir: seedDir, sessionId: 'sess-resume-mine' })
       expect(await findResumableCheckpoint({ dir: seedDir, sessionId: 'sess-resume-fresh' })).toBeUndefined()
     } finally {
@@ -1096,8 +943,6 @@ describe('run lifecycle and disposal', () => {
       await rm(emptyDir, { recursive: true, force: true })
       await rm(seedDir, { recursive: true, force: true })
     }
-    // Assert outside the env-var window: the seeded file names what a fresh
-    // run in the same session would continue from.
     expect(freshCheckpoint?.run.status).toBe('cancelled')
     expect(seeded?.decision.action).toBe('resume')
     expect(seeded?.decision.unfinished).toEqual(['task-b'])
@@ -1105,7 +950,6 @@ describe('run lifecycle and disposal', () => {
   })
 })
 
-/* ------------------------------------------------------------------ exports -- */
 
 describe('recorder surface', () => {
   it('exposes exactly the operations the lifecycle needs', () => {
@@ -1117,10 +961,6 @@ describe('recorder surface', () => {
   })
 
   it('records durationMs up to msCeiling, not countCeiling (R10)', () => {
-    // The schema reader accepts durations to `msCeiling` (MAX_SAFE_INTEGER,
-    // `schema.ts:624`); the writer used to stop at `countCeiling` (1e6 ms =
-    // 16m40s), so any run past that recorded no duration at all. Both sides
-    // now read the same ceiling: a run that ran long says how long it ran.
     const day = 86_400_000
     let now = 1_000_000
     const recorder = createCheckpointRecorder(options({
@@ -1128,7 +968,7 @@ describe('recorder surface', () => {
       now: () => now,
     }))
     recorder.adopt({ id: 'run-long' })
-    now = 1_000_000 + 2 * day // 48h elapsed, past countCeiling, within msCeiling
+    now = 1_000_000 + 2 * day
     const snap = recorder.snapshot()
     recorder.dispose()
     expect((snap?.time as { durationMs?: number } | undefined)?.durationMs).toBe(2 * day)

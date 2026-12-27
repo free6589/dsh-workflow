@@ -8,14 +8,6 @@ import {
   type UpstreamEvidenceSource,
 } from '../src/upstream.js'
 
-/**
- * The upstream evidence block a dependent task receives (Wave 3, S3/S4).
- *
- * The rule under test is the narrow one: only a real artifact counts. A verified
- * upstream that produced nothing but a prose summary satisfies its own criteria
- * through the report's answer-only path, but it hands nothing downstream, so the
- * dependent is reported failed instead of being fed a self-report.
- */
 
 function produced(id: string, overrides: Partial<UpstreamEvidenceSource> = {}): UpstreamEvidenceSource {
   return {
@@ -85,10 +77,8 @@ describe('upstreamDigest', () => {
   it('holds one dependency to the per-task budget', () => {
     const long = produced('a', { summary: 'x'.repeat(5000) })
     const digest = upstreamDigest([long], ['a'], LIMITS)
-    // The per-task block plus the header line: the block itself is what is clipped.
     const block = digest.text.slice(UPSTREAM_HEADER.length + 1)
     expect(block.length).toBeLessThanOrEqual(LIMITS.perTaskChars)
-    // The 5,000-character summary is not copied whole: it is clipped with the marker.
     expect(block).toContain('...')
     expect(block).toContain('task a: ')
   })

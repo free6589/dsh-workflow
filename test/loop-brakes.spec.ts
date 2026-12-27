@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { describe, expect, it, vi } from 'vitest'
 import { HARD_LIMITS, resolveConfig, takeRemovedKeys } from '../src/config.js'
 import { installHeartbeatListen, readHeartbeatListenObservations } from '../src/heartbeat-listen.js'
@@ -27,12 +28,6 @@ import type { LoopBrakeFacts, LoopBrakeInput, LoopBrakePort, LoopRoundRecord } f
 import { createActiveState } from '../src/run.js'
 import type { WorkflowLogger } from '../src/run.js'
 
-/**
- * The `agent/pre-step` payload this listener reads.
- *
- * The type used to live in `src/gate.ts`; M3.3 deleted that module, and the narrow
- * listener is the only consumer left, so the shape is stated here.
- */
 interface PreStepPayload {
   agent: { session: Session }
   messages: UserMessage[]
@@ -41,18 +36,6 @@ interface PreStepPayload {
   signal: AbortSignal
 }
 
-/**
- * The loop's finite brakes and the pre-step listener that applies them.
- *
- * A heartbeat is one Host Schedule delivery and the driver owns no timer, so these
- * tests pin the two things a timer would otherwise have guaranteed: that every stop
- * condition is evaluated on the delivery itself, and that a stopped heartbeat spends
- * nothing (a `reject`, not a turn).
- *
- * Since M3.2 the listener is the narrow one (`src/heartbeat-listen.ts`): the old front
- * desk no longer routes a beat, so the cases that drive a stop install that listener
- * rather than the gate.
- */
 
 const silent: WorkflowLogger = { warn: () => {}, info: () => {} }
 
@@ -62,7 +45,6 @@ function config(overrides: Record<string, unknown> = {}) {
 
 const NOW = Date.UTC(2026, 10, 19, 4, 0, 0)
 
-/** Facts with every brake clear; each test overrides exactly the one it pins. */
 function facts(overrides: Partial<LoopBrakeFacts> = {}): LoopBrakeFacts {
   return {
     stopFile: false,
@@ -93,13 +75,6 @@ function round(overrides: Partial<LoopRoundRecord> = {}): LoopRoundRecord {
   }
 }
 
-/**
- * Session double for the read-only brake path.
- *
- * `loopBrakeFacts` only reads two things — plugin records and derived messages — so the
- * double exposes exactly those and refuses to append, which keeps a test from silently
- * passing through a write it never meant to make.
- */
 class LoopSession {
   readonly id: string
   readonly header = {}
@@ -139,7 +114,6 @@ function brakeInput(session: LoopSession, overrides: Partial<LoopBrakeInput> = {
   }
 }
 
-/* ----------------------------------------------------------------- brakes -- */
 
 describe('each brake stops on its own observed fact', () => {
   it('continues when every brake is clear', () => {
@@ -204,17 +178,12 @@ describe('the caps are derived, so they cannot disagree with the rule', () => {
   })
 
   it('checks the directory the session was opened in, not only the process one', () => {
-    // Measured on the development machine: the Host ran with cwd=/home/fish while the
-    // workspace was a mounted project, so a marker created where the operator works was
-    // never read and the loop kept charging rounds.
     expect(loopStopFiles('/work/project', '/home/fish', {})).toEqual([
       join('/work/project', '.rsi', 'STOP'),
       join('/home/fish', '.rsi', 'STOP'),
     ])
     expect(loopStopFiles(undefined, '/srv', {})).toEqual([join('/srv', '.rsi', 'STOP')])
-    // The same directory twice is one candidate, not two.
     expect(loopStopFiles('/srv', '/srv', {})).toEqual([join('/srv', '.rsi', 'STOP')])
-    // An override names one path and keeps meaning it.
     expect(loopStopFiles('/work', '/srv', { DSH_WORKFLOW_STOP_FILE: '/ctl/STOP' })).toEqual(['/ctl/STOP'])
   })
 
@@ -222,27 +191,19 @@ describe('the caps are derived, so they cannot disagree with the rule', () => {
     const project = mkdtempSync(join(tmpdir(), 'loop-stop-'))
     mkdirSync(join(project, '.rsi'), { recursive: true })
     writeFileSync(join(project, '.rsi', 'STOP'), 'stop')
-    const session = Session.create('sess-stop-marker' as never)
-    // A process directory that holds no marker: without the session's own directory this
-    // review can only answer `continue`.
+    const session = createSession('sess-stop-marker' as never)
     const clean = mkdtempSync(join(tmpdir(), 'loop-clean-'))
     const brakes = createLoopBrakes({ schedule: () => undefined, logger: { warn: () => undefined }, root: clean, env: {} })
     const verdict = brakes.review({
       sessionId: 'sess-stop-marker' as never,
-      // The session was opened in the project; the process directory is this repo, which
-      // has no marker at test time.
       session: { header: { ...session.header, cwd: project } } as never,
       config: resolveConfig({}),
     })
     expect(verdict).toMatchObject({ code: 'loop/stop-file' })
-    // The explanation names the path that fired, not the process one it never read.
     expect(verdict).toMatchObject({ detail: `the operator stop marker exists (${join(project, '.rsi', 'STOP')})` })
   })
 
   it('says the number it has: the rule\'s cap, never a remaining count', () => {
-    // The catalog row carries `COUNT` as written; nothing in it says how many beats are
-    // left. The switch used to print "N rounds left", which went stale after the first
-    // beat. This pins the copy to the word the number can support.
     const copy = readFileSync(join(process.cwd(), 'src/client/i18n.js'), 'utf8')
     expect(copy).toContain('at most {rounds} rounds')
     expect(copy).toContain('最多 {rounds} 轮')
@@ -256,7 +217,6 @@ describe('the caps are derived, so they cannot disagree with the rule', () => {
   })
 })
 
-/* ---------------------------------------------------------------- records -- */
 
 describe('the accounting a brake reads is the session log', () => {
   it('charges one reservation per admitted round and reports the streak', () => {
@@ -284,8 +244,6 @@ describe('the accounting a brake reads is the session log', () => {
       ],
     })
     const computed = loopBrakeFacts(brakeInput(session), { stopFile: false, disposed: false, now: NOW })
-    // Measured from today's first round (one hour ago), not from last month's: a loop
-    // opened in a session with old history must not stop on its first beat.
     expect(computed.elapsedMs).toBe(60 * 60_000)
     expect(evaluateLoopBrakes(computed).kind).toBe('continue')
   })
@@ -307,7 +265,7 @@ describe('the accounting a brake reads is the session log', () => {
   })
 
   it('persists an admitted round on a real session, and reads it back', () => {
-    const session = Session.create('sess-record' as never)
+    const session = createSession('sess-record' as never)
     appendLoopRound(session, round({ round: 1 }), silent)
     const stored = readLoopRounds(session)
     expect(stored).toHaveLength(1)
@@ -322,7 +280,6 @@ describe('the accounting a brake reads is the session log', () => {
   })
 })
 
-/* -------------------------------------------------------------- the port -- */
 
 describe('the port the listener calls', () => {
   function port(options: { root?: string; disposed?: boolean; rows?: FakeRow[] } = {}) {
@@ -338,7 +295,7 @@ describe('the port the listener calls', () => {
   }
 
   it('reviews and charges a round without writing to Schedule', async () => {
-    const session = Session.create('sess-port' as never)
+    const session = createSession('sess-port' as never)
     const { brakes, schedule } = port()
     const input = { sessionId: 'sess-port', session, config: config() }
     expect(brakes.review(input)).toEqual({ kind: 'continue' })
@@ -362,7 +319,6 @@ describe('the port the listener calls', () => {
   })
 })
 
-/* --------------------------------------------------------- pre-step hook -- */
 
 describe('the narrow listener routes a heartbeat instead of reading it as a request', () => {
   it('charges exactly one round and hands the step on', async () => {
@@ -375,8 +331,6 @@ describe('the narrow listener routes a heartbeat instead of reading it as a requ
 
     expect(review).toHaveBeenCalledTimes(1)
     expect(admit).toHaveBeenCalledTimes(1)
-    // The continuation decision is the session's own ordinary turn: the listener hands
-    // the step on and starts no run, whatever the workflow mode says.
     expect(decision).toEqual({ kind: 'enter', messages: [] })
     expect(next).toHaveBeenCalledTimes(1)
   })
@@ -385,7 +339,6 @@ describe('the narrow listener routes a heartbeat instead of reading it as a requ
     const review = vi.fn(() => ({ kind: 'continue' as const }))
     const admit = vi.fn()
     const child = new LoopSession()
-    // A child's header carries the delegation depth; a heartbeat there is mis-targeted.
     Object.assign(child, { header: { origin: 'subagent', delegationDepth: 1 } })
     const wired = listenForTest({ loop: stubPort({ review, admit }) })
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
@@ -409,14 +362,12 @@ describe('the narrow listener routes a heartbeat instead of reading it as a requ
     expect(decision).toEqual({ kind: 'reject' })
     expect(admit).not.toHaveBeenCalled()
     expect(next).not.toHaveBeenCalled()
-    // The row is deleted by the listener, not by the caller: the beat must not come back.
     expect(stop).toHaveBeenCalledWith({ sessionId: 'sess-loop', code: 'loop/daily-cap', detail: '24 rounds already ran today' })
   })
 
   it('still passes a heartbeat when no driver is wired, and counts nothing', async () => {
     const wired = listenForTest()
-    // A real session, so "counts nothing" is read off the same log the brakes write.
-    const session = Session.create('sess-loop' as never)
+    const session = createSession('sess-loop' as never)
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
 
     const decision = await wired.handler(payloadFor(session), next)
@@ -424,17 +375,13 @@ describe('the narrow listener routes a heartbeat instead of reading it as a requ
     expect(decision).toEqual({ kind: 'enter', messages: [] })
     expect(next).toHaveBeenCalledTimes(1)
     expect(readLoopRounds(session)).toHaveLength(0)
-    // A beat it let through is still recorded — as what it did, not as a decision.
     expect(readHeartbeatListenObservations({ dir: wired.dir })).toMatchObject([
       { sessionId: 'sess-loop', outcome: 'continued' },
     ])
   })
 
   it('leaves a user message that merely quotes the marker to the next listener', () => {
-    // The marker alone is not a beat: the delivery source has to agree with it. The
-    // narrow listener is the only dispatcher left, so "a person typing the prefix is not
-    // a heartbeat" is its answer, and it must cost nothing: no review, no round.
-    const session = Session.create('sess-own-note' as never)
+    const session = createSession('sess-own-note' as never)
     const message = text(`${LOOP_PROMPT_PREFIX} this is my own note`, 'user')
     const wired = listenForTest()
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [message] }))
@@ -456,7 +403,7 @@ describe('a tripped brake refuses the step and removes the driver', () => {
     mkdirSync(join(root, '.rsi'), { recursive: true })
     writeFileSync(join(root, '.rsi', 'STOP'), 'operator pause\n')
     const schedule = new FakeSchedule([loopRow('sess-hooked')])
-    const session = Session.create('sess-hooked' as never)
+    const session = createSession('sess-hooked' as never)
     const wired = listenForTest({ schedule, stopFile: () => join(root, '.rsi', 'STOP') })
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
 
@@ -469,7 +416,7 @@ describe('a tripped brake refuses the step and removes the driver', () => {
 
   it('lets a clean heartbeat through and charges it', async () => {
     const schedule = new FakeSchedule([loopRow('sess-clean')])
-    const session = Session.create('sess-clean' as never)
+    const session = createSession('sess-clean' as never)
     const wired = listenForTest({ schedule, stopFile: () => join(mkdtempSync(join(tmpdir(), 'loop-clean-')), 'STOP') })
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
 
@@ -501,7 +448,7 @@ describe('a tripped brake refuses the step and removes the driver', () => {
 describe('an unloaded plugin cannot continue a loop', () => {
   it('rejects a heartbeat once the plugin is disposed, and deletes the row', async () => {
     const schedule = new FakeSchedule([loopRow('sess-unloaded')])
-    const session = Session.create('sess-unloaded' as never)
+    const session = createSession('sess-unloaded' as never)
     const wired = listenForTest({ schedule, stopFile: () => '/nonexistent/STOP' })
     wired.state.disposed = true
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
@@ -522,8 +469,6 @@ describe('the continuation path leaves the engine bounds exactly as configured',
     expect(HARD_LIMITS.maxConcurrency).toBe(100)
     expect(HARD_LIMITS.maxRetries).toBe(3)
     expect(() => config({ maxConcurrency: 101 })).toThrow(/maxConcurrency/)
-    // `maxRetries` is a removed key (D-155): a stored 4 loads, is ignored, and the run
-    // keeps the fixed retry count, so no narrower bound can be widened through a patch.
     takeRemovedKeys()
     expect(config({ maxRetries: 4 }).maxRetries).toBe(1)
     expect(takeRemovedKeys()).toEqual(['maxRetries'])
@@ -531,21 +476,17 @@ describe('the continuation path leaves the engine bounds exactly as configured',
 
   it('starts no run for a heartbeat, so it cannot widen concurrency or retries', async () => {
     const schedule = new FakeSchedule([loopRow('sess-bounds')])
-    const session = Session.create('sess-bounds' as never)
+    const session = createSession('sess-bounds' as never)
     const wired = listenForTest({ schedule, stopFile: () => '/nonexistent/STOP' })
     const next = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
 
     const decision = await wired.handler(payloadFor(session), next)
 
-    // The continuation decision is the session's own ordinary turn: the listener hands
-    // the step to the next listener and starts no workflow, so neither bound can be
-    // widened.
     expect(decision).toEqual({ kind: 'enter', messages: [] })
     expect(next).toHaveBeenCalledTimes(1)
   })
 })
 
-/* ---------------------------------------------------------------- helpers -- */
 
 interface FakeRow {
   id: string
@@ -571,7 +512,6 @@ function loopRow(sessionId: string): FakeRow {
   }
 }
 
-/** Schedule double: records every call and honours `delete` for owned rows. */
 class FakeSchedule {
   readonly calls: string[] = []
   rows: FakeRow[]
@@ -624,16 +564,6 @@ function stubPort(overrides: Partial<LoopBrakePort> = {}): LoopBrakePort {
   }
 }
 
-/**
- * Install the real narrow listener over a minimal context and hand back its handler.
- *
- * Since M3.2 this listener is the only thing on the chain that decides a heartbeat's
- * fate, so these cases drive it directly. A case that names a Schedule double and a
- * stop-marker path gets the real brake port (clock and marker injected, so no test
- * depends on the repository's own `.rsi/STOP` or on wall time); every other case gets a
- * stub. Nothing else is stubbed: the review, the refusal, the deleted row and the
- * recorded line are the shipped ones.
- */
 function listenForTest(options: {
   schedule?: FakeSchedule
   stopFile?: () => string

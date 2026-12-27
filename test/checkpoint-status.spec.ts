@@ -57,7 +57,6 @@ describe('checkpoint status scan', () => {
       await utimes(path, stamp, stamp)
     }
 
-    // Reproduce a directory enumeration whose 25th entry is the newest file.
     readdirSyncMock.mockReturnValue(names)
     const found = readLatestCheckpointSync({ dir })
 

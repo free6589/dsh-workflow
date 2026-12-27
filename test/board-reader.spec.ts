@@ -1,11 +1,3 @@
-/**
- * Round-56: TaskBoard → TaskReader read adapter (`src/dispatcher/board-reader.ts`).
- *
- * Two cases only: missing-id passthrough (undefined, other errors rethrown)
- * and the status mapping (in_progress→running, failed→blocked with reason).
- * All fixtures are fake (run-1/fail-1/ghost); the real `TaskBoard` store is
- * used, tmp dirs only.
- */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

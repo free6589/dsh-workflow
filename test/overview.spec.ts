@@ -1,13 +1,3 @@
-/**
- * The read-only unified progress view (feature C).
- *
- * The point of this surface is that it answers one question without lying: "what is
- * still going?" has two owners — this plugin's background registry and the host task
- * board — and the view must show both without adding them together, and must say so
- * when one side cannot answer. These tests pin that at both layers: the pure gather
- * for every state an operator can be in, and the registered tool for "registered,
- * read-only, and honest about a missing board".
- */
 import { describe, expect, it, vi } from 'vitest'
 import { apply } from '../src/index.js'
 import type { BackgroundRunView } from '../src/background.js'
@@ -20,27 +10,22 @@ interface ExecutableTool {
   output: { render(args: unknown, value: unknown): { type: string; text: string }[] }
 }
 
-/** One run view as the registry hands it out. */
 function runView(runId: string, status: BackgroundRunView['status'], elapsedMs: number, objective: string): BackgroundRunView {
   return { runId, status, startedAt: '2026-12-14T00:00:00.000Z', elapsedMs, objective }
 }
 
-/** A board that answers this snapshot value, whatever it is. */
 function snapshotRead(snapshot: unknown): BoardRead {
   return { present: true, snapshot }
 }
 
-/** A board that answers with these cards. */
 function boardRead(tasks: unknown[]): BoardRead {
   return snapshotRead({ tasks })
 }
 
-/** A board card as the board's own snapshot carries it. */
 function card(id: string, title: string, status: string, parentId?: string): Record<string, unknown> {
   return parentId === undefined ? { id, title, status } : { id, title, status, parentId }
 }
 
-/** The board is not mounted on this profile. */
 const NO_BOARD: BoardRead = { present: false }
 
 describe('overview: both registries, each in its own group', () => {
@@ -53,13 +38,11 @@ describe('overview: both registries, each in its own group', () => {
     expect(view.runs.finished.map(row => row.runId)).toEqual(['wfg-2'])
     expect(view.runs.finishedCount).toBe(1)
     expect(view.runs.completedCount).toBe(1)
-    // No board means no board: not a zero-count board, and never a merged count.
     expect(view.board).toMatchObject({ present: false, readable: false, cards: [], waiting: 0 })
     const text = renderOverview(view, 'zh')
     expect(text).toContain('1 路在跑，1 路已完成')
     expect(text).toContain('wfg-1')
     expect(text).toContain('任务板：板没挂，这一栏是空的。')
-    // Nothing is invented on the board's side of the answer.
     expect(text).not.toContain('张待接')
     expect(text).not.toContain('板上没有卡')
   })
@@ -75,7 +58,6 @@ describe('overview: both registries, each in its own group', () => {
     const text = renderOverview(view, 'zh')
     expect(text).toContain('这个插件实例没有保留任何运行。')
     expect(text).toContain('待接 2 张，已完成 1 张')
-    // The run half stays empty: a card is not a run, so no run row is invented.
     expect(text).not.toMatch(/wfg-/)
     expect(text).not.toContain('路在跑')
   })
@@ -89,12 +71,10 @@ describe('overview: both registries, each in its own group', () => {
     expect(view.runs.running).toHaveLength(1)
     expect(view.runs.finishedCount).toBe(1)
     expect(view.board.waiting).toBe(2)
-    // A subtask is still a card of its own, and its lineage travels with it.
     expect(view.board.cards.find(row => row.id === 't2')?.parentId).toBe('t1')
     const text = renderOverview(view, 'zh')
     expect(text).toContain('工作流：1 路在跑，1 路已结束。')
     expect(text).toContain('任务板：待接 2 张，在跑 1 张')
-    // No sentence, count or field claims three or more things in total.
     expect(text).not.toMatch(/共 \d+|合计|总共/)
     expect(JSON.stringify(view)).not.toContain('"total"')
   })
@@ -159,7 +139,6 @@ describe('overview: the board half is never guessed', () => {
   })
 })
 
-/* ------------------------------------------------------------------- tool -- */
 
 class FakeContext {
   readonly effects: (() => Promise<void> | void)[] = []
@@ -212,7 +191,6 @@ function exec(): Record<string, unknown> {
   }
 }
 
-/** A board face: one way to read it, one way to write it, and a spy on the write. */
 function boardFace(tasks: unknown[]) {
   return { apply: vi.fn(), snapshot: () => ({ tasks }) }
 }
@@ -230,7 +208,6 @@ describe('overview tool: registered, read-only, honest about a missing board', (
     const rendered = tool!.output.render({}, value)
     expect(rendered[0]!.text).toContain('接第一单')
     expect(rendered[0]!.text).toContain('待接 1 张')
-    // Read-only: the board's write path was never called.
     expect(face.apply).not.toHaveBeenCalled()
     await ctx.dispose()
   })
@@ -249,8 +226,6 @@ describe('overview tool: registered, read-only, honest about a missing board', (
     const ctx = new FakeContext()
     apply(ctx as never, {})
     const tool = ctx.toolsByName.get('dsh_workflow_overview')!
-    // No run can be started here (the engine refuses), so the switch has to be read
-    // from the answer's shape rather than from a second run.
     const value = await tool.execute({ include_finished: false }, exec()) as unknown as Overview
     expect(value.runs.finished).toEqual([])
     expect(tool.output.render({}, value)[0]!.text).toContain('没有保留任何运行')
@@ -275,7 +250,6 @@ describe('what the board no longer shows', () => {
     const text = renderOverview(view, 'zh')
     expect(text).toContain('待接 1 张')
     expect(text).toContain('另有 2 张已归档或隐藏')
-    // The waiting row list must not name a card the board does not show.
     expect(text).not.toContain('Card b')
     expect(text).not.toContain('Card c')
   })

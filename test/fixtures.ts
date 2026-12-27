@@ -17,12 +17,6 @@ export function task(
   }
 }
 
-/**
- * Task shaped as a tool caller passes it (TaskInput).
- *
- * The normalized fixture carries `writesPaths: null` ("the plan did not say"),
- * which is a report-side value; a caller either omits the field or names paths.
- */
 export function callerTask(id: string, criteria?: string[], writesPaths?: string[]): Record<string, unknown> {
   const base = task(id, criteria)
   return {
@@ -34,6 +28,19 @@ export function callerTask(id: string, criteria?: string[], writesPaths?: string
     context: base.context,
     constraints: base.constraints,
     ...writesPaths === undefined ? {} : { writesPaths },
+  }
+}
+
+export function planTask(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    title: `Task ${id}`,
+    objective: `Do ${id}`,
+    expectedOutput: `Output ${id}`,
+    acceptanceCriteria: [`${id} works`],
+    context: '',
+    constraints: [],
+    ...overrides,
   }
 }
 

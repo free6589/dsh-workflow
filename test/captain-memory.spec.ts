@@ -8,14 +8,6 @@ import {
 } from '../src/captain-memory.js'
 import { runArchiveCli } from '../src/memory/cli.js'
 
-/**
- * The captain's three sheets (round-071): the short-term progress ledger the plugin
- * already keeps, plus two new files beside it — the long-term user profile and one
- * retrospective line per round.
- *
- * The cases pin the four properties the design promises: beside the ledger, no
- * credentials, bounded when read, never fatal when written.
- */
 
 let dir = ''
 beforeEach(() => {
@@ -41,12 +33,10 @@ describe('captain memory: three sheets beside the ledger', () => {
 
   it('remembers a standing preference, redacted and idempotent', () => {
     expect(rememberCaptainProfile('用户习惯用中文回答，先给结论', { dir })).toBe(true)
-    // Same words twice: one line, not two.
     expect(rememberCaptainProfile('用户习惯用中文回答，先给结论', { dir })).toBe(false)
     const written = readFileSync(join(dir, CAPTAIN_PROFILE_FILE), 'utf8')
     expect(written.trim().split('\n')).toHaveLength(1)
     expect(written).toContain('用户习惯用中文回答')
-    // A credential-shaped value never reaches the sheet.
     expect(rememberCaptainProfile('api_key=sk-live-abcdef0123456789abcdef', { dir })).toBe(true)
     const after = readFileSync(join(dir, CAPTAIN_PROFILE_FILE), 'utf8')
     expect(after).not.toContain('sk-live-abcdef0123456789abcdef')

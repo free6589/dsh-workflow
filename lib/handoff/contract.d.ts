@@ -1,107 +1,35 @@
-/**
- * Handoff contract (交接契约): fixed four-line handoff for the next agent.
- *
- * The contract is exactly four rows:
- *
- * 1. 结论 / Conclusion — what was decided or achieved.
- * 2. 证据指针 / Evidence — pointers that lead back to something the next agent
- *    can open and look at: a file path (optionally with a line and/or a
- *    checksum), a command that can be run again, or a checkpoint id. Bare
- *    prose is never evidence.
- * 3. 未决问题 / Open questions — what is still unknown or disputed.
- * 4. 下一步 / Next steps — what the next agent should do.
- *
- * Two different things can go wrong, and they are not the same failure:
- *
- * - A missing row fails closed: {@link assertHandoffContract} throws a
- *   {@link HandoffContractError} that carries both languages, so the next agent
- *   is rejected with a reason instead of silently continuing on half a handoff.
- * - A weak evidence pointer degrades: the pointer is kept verbatim, marked
- *   `unverified`, and every renderer prints `unverified evidence pointer: …`.
- *   The next agent still gets the conclusion, the open questions and the next
- *   steps — and it is told, inside the same block, that the evidence does not
- *   hold up. Throwing instead would delete the three rows that did hold up at
- *   the exact moment they are worth the most.
- *
- * The judgement is structural only: this module never touches the filesystem.
- * The report travels — into a conversation, a carry-over digest, another
- * agent's context — so an existence check made here would be a claim about this
- * machine at this second: the reader cannot re-run it, and it goes stale the
- * moment an artifact is rebuilt. Saying plainly what was written is more useful
- * than pretending to verify it.
- */
-/** What one evidence pointer aims at. */
 export type HandoffEvidenceKind = 'path' | 'command' | 'checkpoint';
-/**
- * Why a pointer is not evidence, in both languages. Carried by the pointer
- * itself, so the annotation can be rendered in either language later.
- */
 export interface HandoffUnverifiedPointer {
-    /** The pointer as the caller wrote it, in compact `key=value` form and bounded. */
     raw: string;
-    /** What is wrong with it, bilingual. */
     reason: HandoffErrorText;
 }
-/**
- * One evidence pointer.
- *
- * Exactly one of `path` / `command` / `checkpoint` names the target; `checksum`
- * and `line` are optional check bits that narrow it. A pointer that fails the
- * structural check carries `unverified` instead of a target: it is kept, not
- * dropped, so the reader sees what was actually claimed.
- */
 export interface HandoffEvidencePointer {
-    /** Checkpoint file path or artifact file path (e.g. `checkpoints/run.json`, `src/report.ts`). */
     path?: string;
-    /** A command the next agent can run again (e.g. `npm test`, `git show HEAD:src/a.ts`). */
     command?: string;
-    /** A checkpoint identifier (e.g. a run id written by `src/checkpoint/`). */
     checkpoint?: string;
-    /** Checksum of the referenced content (hex, 7-128 characters). */
     checksum?: string;
-    /** 1-based line number inside the referenced file. */
     line?: number;
-    /** Present only when the pointer could not be verified structurally. */
     unverified?: HandoffUnverifiedPointer;
 }
-/** The fixed four-line handoff contract. */
 export interface HandoffContract {
-    /** 结论 / Conclusion. */
     conclusion: string;
-    /** 证据指针 / Evidence pointers (at least one; weak ones are marked, not dropped). */
     evidence: HandoffEvidencePointer[];
-    /** 未决问题 / Open questions (at least one). */
     openQuestions: string[];
-    /** 下一步 / Next steps (at least one). */
     nextSteps: string[];
 }
-/** Bilingual error text: Chinese first, English second. */
 export interface HandoffErrorText {
     zh: string;
     en: string;
 }
-/** Bounds for handoff fields (same scale as the checkpoint text bounds). */
 export declare const HANDOFF_LIMITS: {
-    /** Maximum characters of the conclusion. */
     readonly conclusionChars: 4000;
-    /** Maximum characters of one open question / next step. */
     readonly itemChars: 600;
-    /** Maximum characters of one evidence path. */
     readonly pathChars: 400;
-    /** Maximum characters of one evidence pointer (a path, a command, a checkpoint id, or a raw text). */
     readonly pointerChars: 400;
-    /** Maximum evidence pointers in one contract. */
     readonly evidenceItems: 32;
-    /** Maximum open questions in one contract. */
     readonly questionItems: 32;
-    /** Maximum next steps in one contract. */
     readonly stepItems: 32;
 };
-/**
- * Bilingual error catalogue. Every validation failure maps to one entry here,
- * so the caller can show either language without re-deriving the message. The
- * `EVIDENCE_*` entries are also the reasons a pointer is marked unverified.
- */
 export declare const HANDOFF_ERRORS: {
     readonly MISSING_CONCLUSION: {
         readonly zh: "交接契约缺少“结论”：结论不能为空，必须是一行非空文字。";
@@ -148,22 +76,13 @@ export declare const HANDOFF_ERRORS: {
         readonly en: "This field is over its length limit: write it shorter, not longer.";
     };
 };
-/** Why a handoff operation failed. `field` drives test and caller branching. */
 export declare class HandoffContractError extends Error {
     readonly field: string;
     readonly zh: string;
     readonly en: string;
     constructor(field: string, text: HandoffErrorText, detail?: string);
 }
-/**
- * Validate an unknown value as a handoff contract.
- *
- * A missing row fails closed. A weak evidence pointer does not: it is kept and
- * marked `unverified`, because the block is what the next agent reads.
- */
 export declare function assertHandoffContract(value: unknown): HandoffContract;
-/** True when the value already satisfies the contract's shape; never throws. */
 export declare function isHandoffContract(value: unknown): value is HandoffContract;
-/** The pointers that failed the structural check, in order. Empty when every pointer holds up. */
 export declare function handoffUnverifiedPointers(contract: HandoffContract): HandoffEvidencePointer[];
 //# sourceMappingURL=contract.d.ts.map

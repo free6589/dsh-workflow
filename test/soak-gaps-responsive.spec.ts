@@ -1,21 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * soak-gaps responsive guards (fix/soak-gaps).
- *
- * mobile-overlap covered one-row sheets at 390/360 and desktop at 1500, but five
- * responsive seams still have no component guard: the four-row sheet, the 720/721
- * breakpoint boundary, cross-breakpoint drag (matchMedia change), two open groups at
- * once, and the 421-499 width band. True pixels stay with the soak block; these are
- * constructed-DOM guards only, and they change no product behaviour.
- *
- * Current behaviour (read off src/client/index.js, DESIGN-progress-tab.md section 26):
- * the sheet is the one box at every width (always on, no matchMedia read in JS,
- * the stylesheet keeps its own 720 and 480 copies only for wrapping). So every guard
- * below pins the width-independent sheet contract at the widths and edges the soak
- * did not measure.
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
@@ -174,7 +159,6 @@ function runOf(members: ProgressMember[]): ProgressRun {
   return { runId: 'r-soak', name: 'task team soak', anchorSeq: 1, members, details: [] }
 }
 
-/** Four numbered tasks, one settled call each: four openable groups. */
 function fourTaskRun(): ProgressRun {
   return runOf([
     member(1, '规划助手', '规划', 'completed'),
@@ -185,7 +169,6 @@ function fourTaskRun(): ProgressRun {
   ])
 }
 
-/** Two numbered tasks: two openable groups for the dual-open guard. */
 function twoTaskRun(): ProgressRun {
   return runOf([
     member(1, '规划助手', '规划', 'completed'),
@@ -232,10 +215,6 @@ function clickNode(view: () => unknown, id: string): unknown {
 
 describe('soak-gaps responsive guards', () => {
   it('four-row sheet: four groups stay ordered and scroll-capped, with no placeholder room', () => {
-    // The soak only ever opened one row. Four open groups must still sit in one
-    // capped sheet: four groups in click order, the sheet keeps its one scroll, and the
-    // page ends on its own footer now — the bar measures itself to the composer instead of
-    // relying on the 35vh placeholder the centring fix used to need.
     const view = mount(fourTaskRun())
     clickNode(view, 't1')
     clickNode(view, 't2')
@@ -249,16 +228,11 @@ describe('soak-gaps responsive guards', () => {
     expect(progress.css).toContain('overflow-y: auto')
     const order = walk(page)
     expect(order.filter((element) => classesOf(element).includes('gw-progress-sheet-room'))).toHaveLength(0)
-    // The sheet is still after the figure and before the dock's footer.
     expect(order.indexOf(sheet)).toBeGreaterThan(order.indexOf(hookOf(page, 'data-gw-progress-graph')))
     expect(order.indexOf(sheet)).toBeLessThan(order.indexOf(hookOf(page, 'data-gw-progress-dock')))
   })
 
   it('720/721 single pixel: the sheet contract is identical on both sides of the seam', () => {
-    // max-width 720 includes exactly 720; the figure stacks only strictly below 720.
-    // 720 is therefore the "rows but sheet" slot by design. Both widths share the one
-    // sheet box now, so the contract must read the same from either side of the seam:
-    // sheet after the figure and before the dock, groups in click order, same ids.
     const readAt = (width: number) => {
       void width
       const view = mount(twoTaskRun())
@@ -274,16 +248,12 @@ describe('soak-gaps responsive guards', () => {
     }
     const at720 = readAt(720)
     const at721 = readAt(721)
-    // Same groups, same order, same bodies: the one-pixel step changes nothing.
     expect(hooksOf(at720, 'data-gw-progress-node-calls').map(textOf))
       .toEqual(hooksOf(at721, 'data-gw-progress-node-calls').map(textOf))
     expect(mediaBlock('max-width: 720px')).not.toBe('')
   })
 
   it('drag across the breakpoint: no JS media read, so a drag cannot strand the list', () => {
-    // The old seam was a matchMedia max-width 720 query plus a change listener.
-    // There is nothing left to pick by width (one sheet everywhere), so JS must not
-    // ask the shell about the width at all: no read means no stale read after a drag.
     const queries: string[] = []
     const record = globalThis as unknown as { matchMedia?: (query: string) => unknown }
     const previous = record.matchMedia
@@ -307,8 +277,6 @@ describe('soak-gaps responsive guards', () => {
   })
 
   it('dual open: two open groups keep click order, ids and the shared close', () => {
-    // Two open groups were never verified together. They must read in click order,
-    // keep the ids the nodes' aria-controls names, and close together from the sheet.
     const view = mount(twoTaskRun())
     clickNode(view, 't1')
     const both = clickNode(view, 't2')
@@ -328,9 +296,6 @@ describe('soak-gaps responsive guards', () => {
   })
 
   it('421-499 band: the sheet keeps the clock column the float drops', () => {
-    // 421-499px was never measured. This band sits between the 390/360 soak and the
-    // 480px rule, so the guard pins the contract, not pixels: the sheet is the one box
-    // (position static, no second scroll), and at and below 480 it keeps the clock column.
     const view = mount(twoTaskRun())
     const page = clickNode(view, 't1')
     expect(hooksOf(page, 'data-gw-progress-sheet')).toHaveLength(1)

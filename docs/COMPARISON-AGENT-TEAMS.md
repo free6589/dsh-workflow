@@ -4,6 +4,13 @@
 > (`release/1.2.5`, `f8d08f73`), 2026-12-13. Every claim below carries a
 > `file:line` pointer or a live-call transcript. Claims we could not measure
 > are listed in [What we did not verify](#what-we-did-not-verify).
+>
+> Architecture note (2026-12-27, plugin **2.0.0** / DSH **0.4.0-rc.1**): the
+> comparison below describes plugin **1.2.5** on DSH **0.2.3-alpha.3**. The
+> plugin no longer uses the DSH `workflowEngine` service; since 2.0.0 it runs
+> its own in-process engine and starts children through
+> `ctx.subagents.startActivation`. The measurements and pointers below are kept
+> as the record of that comparison.
 
 This page answers two questions a user actually asks: **which of the two
 should I use**, and **what is missing from each**. It is not a feature

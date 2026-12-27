@@ -1,28 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Settings-page upgrade entry: the page shows the installed plugin version next to
- * the newest known release, and the upgrade reuses the existing install channel
- * (`dsh plugin add`) instead of a second installer.
- *
- * The first block asserts the additive surface that predates the button: no
- * FIELDS/GROUPS/ROLES shape, no dictionary key set outside the `update.*` keys, and no
- * save-path behavior is pinned here — those stay owned by `test/client.spec.ts` and
- * `test/i18n-parity.spec.ts`.
- *
- * The second block drives the card the way a reader does: real hook cells, a click, a
- * re-render. The install verb rides the Host route `GET/POST /dsh-workflow/update`
- * (`src/update-surface.ts`), because a browser click cannot run `dsh plugin`; the
- * transport here is an injected fake, so nothing in this file touches a socket.
- */
 
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 
-/** The package version this worktree ships. */
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
 
-/** The route the card talks to; the Host lane owns the other end of it. */
 const UPDATE_ROUTE = '/dsh-workflow/update'
 
 function loadBundle(): Record<string, any> {
@@ -52,13 +35,11 @@ const bundle = loadBundle()
 const isVersion = (value: unknown): value is string =>
   typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value)
 
-/** The seven keys the read-only card shipped with, verbatim. */
 const BASELINE_KEYS = [
   'update.title', 'update.body', 'update.copy', 'update.current',
   'update.state.latest', 'update.state.newer', 'update.terminal',
 ]
 
-/** The six keys the button adds, in both languages. */
 const BUTTON_KEYS = [
   'update.check', 'update.install', 'update.installing',
   'update.refresh', 'update.unavailable', 'update.failed',
@@ -71,8 +52,6 @@ describe('settings-page upgrade entry', () => {
     expect(isVersion(update.latest), String(update.latest)).toBe(true)
     expect(update.version).toBe(PKG.version)
     expect(typeof update.command).toBe('string')
-    // The only supported channel: the README's `plugin add` line, never a
-    // second installer.
     expect(update.command as string).toContain('dsh plugin')
     expect(update.command as string).toContain('add github:free6589/dsh-workflow#v')
   })
@@ -109,18 +88,15 @@ describe('settings-page upgrade entry', () => {
     expect(rendered).toContain('data-gw-update-terminal')
     expect(rendered).toContain('data-action')
     expect(rendered).toContain('update-copy')
-    // No form field: the card never joins draft/ops/save.
     expect(rendered).not.toContain('data-field')
   })
 
   it('prints no verdict until an answer can back it', async () => {
-    // (a) first paint: nothing was asked, so nothing may be judged.
     const net = queueFetch([{ body: NEWER }])
     const card = mountCard({ t: en, updateFetch: net.fetchImpl })
     expect(verdictOf(card.run())).toBeUndefined()
     expect(net.calls).toHaveLength(0)
 
-    // (b) an answer that could not name a release is not "you are on the latest".
     const blind = queueFetch([{
       body: {
         ok: true, action: 'status',
@@ -130,26 +106,18 @@ describe('settings-page upgrade entry', () => {
     const blindCard = mountCard({ t: en, updateFetch: blind.fetchImpl })
     const blindTree = await blindCard.click('update-check')
     expect(verdictOf(blindTree)).toBeUndefined()
-    // "no tags read" is not "you are on the latest": the phase attribute says so too.
     expect(attr(blindTree, 'data-gw-update-phase')).toBe('check')
-    // The body must not name a "latest release" the Host never named: `latest: null`
-    // means the list could not be read, not that this build is the newest.
     expect(JSON.stringify(blindTree)).not.toContain('latest release')
     expect(JSON.stringify(blindTree)).toContain('could not read the release list')
 
-    // Nothing to install is known, so the card must not show an install order either:
-    // no command line, no "paste it to finish the upgrade", no copy button.
     for (const attrName of ['data-gw-update-command', 'data-gw-update-terminal', 'update-copy']) {
       expect(JSON.stringify(blindTree), `${attrName} in the blind answer`).not.toContain(attrName)
     }
 
-    // (c) a real answer prints it.
     expect(verdictOf(await card.click('update-check'))).toBe('newer')
   })
 
   it('does not tell the reader to refresh when nothing was installed', async () => {
-    // A status answer that names this build as the newest installs nothing: there is no
-    // new build to activate, and the page already says "you are on the latest release".
     const net = queueFetch([{
       body: {
         ok: true, action: 'status',
@@ -160,8 +128,6 @@ describe('settings-page upgrade entry', () => {
     const tree = await card.click('update-check')
 
     expect(elementWith(tree, 'data-gw-update-state')).toBeDefined()
-    // The answer really did land in the `latest` phase; the refresh note is what must
-    // not follow it. Written with `walk` because `elementWith` is the "must exist" helper.
     expect(attr(tree, 'data-gw-update-phase')).toBe('latest')
     expect(walk(tree).find((element) => element.props['data-gw-update-refresh'] !== undefined)).toBeUndefined()
   })
@@ -181,11 +147,9 @@ describe('settings-page upgrade entry', () => {
   })
 })
 
-/* ------------------------------------------------------------ the harness ---- */
 
 type Element = { type: unknown, props: Record<string, unknown>, children: unknown[] }
 
-/** Every element of a stub tree, depth first. */
 function walk(node: unknown, out: Element[] = []): Element[] {
   if (node === null || node === undefined || typeof node !== 'object') return out
   if (Array.isArray(node)) {
@@ -200,13 +164,6 @@ function walk(node: unknown, out: Element[] = []): Element[] {
   return out
 }
 
-/**
- * The hook cells of the render in progress.
- *
- * A phase is only real if a click repaints, so the stub below keeps the same ordered
- * cells React keeps and replays them on every render. Modelled on `test/client.spec.ts`
- * `mountSwitch`, minus the mount effect: this card deliberately does nothing on mount.
- */
 type Frame = { cells: unknown[], index: number }
 
 let frame: Frame | undefined
@@ -232,7 +189,6 @@ const clickReact = {
   useSyncExternalStore: () => undefined,
 }
 
-/** The bundle again, loaded with {@link clickReact}. */
 const clickable = ((): Record<string, any> => {
   let registration: { id: string, factory: (require: (id: string) => unknown) => Record<string, any> } | undefined
   const record = globalThis as unknown as { window?: { __ModuleLoader__?: { load(spec: never): void } } | undefined }
@@ -255,7 +211,6 @@ const dicts = clickable['DSH_WORKFLOW_DICT'] as { zh: Record<string, string>, en
 const en = internals.translator('en') as (key: string, params?: Record<string, unknown>) => string
 const zh = internals.translator('zh') as (key: string, params?: Record<string, unknown>) => string
 
-/** Render the card with real cells, so a click is a real second render. */
 function mountCard(props: Record<string, unknown>) {
   const local: Frame = { cells: [], index: 0 }
   const run = (): unknown => {
@@ -268,8 +223,6 @@ function mountCard(props: Record<string, unknown>) {
       frame = before
     }
   }
-  // Resolved promises plus the handler's own chain: a macrotask flush is enough and,
-  // unlike a fixed number of microtasks, does not depend on how many `then`s were added.
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 4; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0))
   }
@@ -283,39 +236,33 @@ function mountCard(props: Record<string, unknown>) {
   return { run, click, settle }
 }
 
-/** One element of the tree that carries `key`, or a loud failure. */
 function elementWith(tree: unknown, key: string): Element {
   const element = walk(tree).find((candidate) => candidate.props[key] !== undefined)
   expect(element, `an element carrying ${key}`).toBeDefined()
   return element!
 }
 
-/** The card's verdict word, or `undefined` when the card printed none. */
 function verdictOf(tree: unknown): unknown {
   const element = walk(tree).find((candidate) => candidate.props['data-gw-update-state'] !== undefined)
   return element?.props['data-gw-update-state']
 }
 
-/** The value of one attribute the card is pinned on. */
 function attr(tree: unknown, key: string): unknown {
   return elementWith(tree, key).props[key]
 }
 
-/** The text of the `data-gw-update-command` node: the line the reader can paste. */
 function commandLine(tree: unknown): string {
   return elementWith(tree, 'data-gw-update-command').children
     .filter((child) => typeof child === 'string')
     .join('')
 }
 
-/** Every `data-action` the tree renders, in document order. */
 function actions(tree: unknown): unknown[] {
   return walk(tree)
     .filter((element) => element.props['data-action'] !== undefined)
     .map((element) => element.props['data-action'])
 }
 
-/** The element a `data-action` names, or undefined (for the "must not exist" cases). */
 function actionElement(tree: unknown, action: string): Element | undefined {
   return walk(tree).find((element) => element.props['data-action'] === action)
 }
@@ -323,13 +270,6 @@ function actionElement(tree: unknown, action: string): Element | undefined {
 type Call = { url: string, method: string, body: Record<string, unknown> | undefined }
 type Answer = { status?: number, body?: unknown, throws?: boolean, holds?: boolean }
 
-/**
- * A fetch stand-in: records every call and answers from a script, one answer per call.
- *
- * `holds` keeps the answer pending until `release()`, which is the window a test needs to
- * see the in-flight phase; `throws` is a socket that closed. No answer left means the
- * card made a call the test did not expect, which fails loudly instead of hanging.
- */
 function queueFetch(script: Answer[]) {
   const calls: Call[] = []
   const held: Array<() => void> = []
@@ -349,7 +289,6 @@ function queueFetch(script: Answer[]) {
   }
 }
 
-/** A status answer: a newer release this Host says it can install. */
 const NEWER = {
   ok: true,
   action: 'status',
@@ -359,15 +298,8 @@ const NEWER = {
   },
 }
 
-/**
- * The command line the Host names for the release it just reported, verbatim.
- *
- * Same shape as the static `UPDATE_COMMAND`, different version: it is what the card must
- * print, interpolate and copy once this answer has landed.
- */
 const NEWEST_COMMAND = 'dsh plugin --profile web add github:free6589/dsh-workflow#v0.13.32'
 
-/** A status answer from a Host with no plugin manager: nothing can be installed here. */
 const UNAVAILABLE = {
   ok: true,
   action: 'status',
@@ -377,14 +309,12 @@ const UNAVAILABLE = {
   },
 }
 
-/** The install answer, read back at the version that was asked for. */
 const INSTALLED = {
   ok: true,
   action: 'install',
   installed: { from: '0.13.31', to: '0.13.32', spec: 'github:free6589/dsh-workflow#v0.13.32', saveExact: true },
 }
 
-/** Run `body` with a clipboard the test can read, then put `navigator` back. */
 async function withClipboard(body: (copied: string[]) => Promise<void>): Promise<void> {
   const copied: string[] = []
   const record = globalThis as unknown as Record<string, unknown>
@@ -403,7 +333,6 @@ async function withClipboard(body: (copied: string[]) => Promise<void>): Promise
   }
 }
 
-/* ------------------------------------------------------------ the button ---- */
 
 describe('settings-page upgrade card: the button and its four phases', () => {
   it('rests in the check phase and asks nobody: a mount is zero fetch calls', async () => {
@@ -415,8 +344,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     expect(attr(tree, 'data-gw-update-phase')).toBe('check')
     expect(actions(tree)).toContain('update-check')
     expect(actions(tree)).toContain('update-copy')
-    // The honest baseline is on screen before anything is asked: both numbers and the
-    // command a reader can paste anywhere.
     const rendered = JSON.stringify(tree)
     expect(rendered).toContain(internals.PLUGIN_VERSION as string)
     expect(rendered).toContain(internals.UPDATE_LATEST as string)
@@ -431,14 +358,12 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     expect(net.calls).toHaveLength(1)
     expect(net.calls[0]!.url).toBe(`${UPDATE_ROUTE}?action=status`)
     expect(net.calls[0]!.method).toBe('GET')
-    // Still `check`: the button changed meaning, the phase did not jump ahead.
     expect(attr(tree, 'data-gw-update-phase')).toBe('check')
     const install = actionElement(tree, 'update-install')
     expect(install, 'the primary button now installs').toBeDefined()
     expect(JSON.stringify(install)).toContain('0.13.32')
     expect(attr(tree, 'data-gw-update-state')).toBe('newer')
     expect(JSON.stringify(tree)).toContain('0.13.32')
-    // A read is a read: no install was posted to find this out.
     expect(net.calls.every((call) => call.method === 'GET')).toBe(true)
   })
 
@@ -446,11 +371,7 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     const net = queueFetch([{ body: NEWER }])
     const card = mountCard({ t: en, updateFetch: net.fetchImpl })
     const tree = await card.click('update-check')
-    // 1. The command line itself.
     expect(commandLine(tree)).toBe(NEWEST_COMMAND)
-    // 2. The body sentence: it names the release the command installs. `{current}` is
-    //    legitimately the installed 0.13.31, so the old version is ruled out by tag, not
-    //    by the bare number.
     const sentences = walk(tree)
       .map((element) => element.children.filter((child) => typeof child === 'string').join(''))
       .filter((text) => text.includes('latest release'))
@@ -458,7 +379,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     expect(sentences[0]).toContain('latest release 0.13.32')
     expect(sentences[0]).toContain('#v0.13.32')
     expect(sentences[0]).not.toContain('#v0.13.31')
-    // 3. The clipboard.
     await withClipboard(async (copied) => {
       await card.click('update-copy')
       expect(copied).toEqual([NEWEST_COMMAND])
@@ -468,9 +388,7 @@ describe('settings-page upgrade card: the button and its four phases', () => {
   it('keeps the static command byte for byte when no Host answer ever lands', async () => {
     const net = queueFetch([{ throws: true }])
     const card = mountCard({ t: en, updateFetch: net.fetchImpl })
-    // First paint: nobody has been asked.
     expect(commandLine(card.run())).toBe(internals.UPDATE_COMMAND)
-    // A dead socket: still the baseline, and still what a copy puts on the clipboard.
     const failed = await card.click('update-check')
     expect(commandLine(failed)).toBe(internals.UPDATE_COMMAND)
     await withClipboard(async (copied) => {
@@ -489,7 +407,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     }])
     const card = mountCard({ t: en, updateFetch: net.fetchImpl })
     const tree = await card.click('update-check')
-    // An empty string must not blank the line out: the baseline is the fallback.
     expect(commandLine(tree)).toBe(internals.UPDATE_COMMAND)
   })
 
@@ -502,8 +419,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     const busy = elementWith(pending, 'data-gw-update-busy')
     expect(busy.props['disabled']).toBe(true)
     expect(JSON.stringify(busy)).toContain(dicts.en['update.installing']!)
-    // The command line never goes away: it is the fallback when the click cannot finish.
-    // It now carries the Host's own line for the release on screen, not the frozen one.
     expect(JSON.stringify(pending)).toContain(NEWEST_COMMAND)
     const posts = net.calls.filter((call) => call.method === 'POST')
     expect(posts).toHaveLength(1)
@@ -514,14 +429,10 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     await card.settle()
     const done = card.run()
     expect(attr(done, 'data-gw-update-phase')).toBe('latest')
-    // The version on the card is the read-back one, not the one that was asked for.
     expect(attr(done, 'data-gw-update-current')).toBe('0.13.32')
-    // …and the verdict follows the read-back too: "newer" next to a finished install would
-    // be the card contradicting itself.
     expect(attr(done, 'data-gw-update-state')).toBe('latest')
     expect(elementWith(done, 'data-gw-update-refresh')).toBeDefined()
     expect(JSON.stringify(done)).toContain(dicts.en['update.refresh']!)
-    // Exactly two calls for the whole cycle: one GET and one POST. Nothing reloaded.
     expect(net.calls).toHaveLength(2)
     expect(actions(done)).not.toContain('update-install')
   })
@@ -538,23 +449,16 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     expect(attr(failed, 'data-gw-update-error-code')).toBe('update/readback')
     expect(String(attr(failed, 'data-gw-update-error'))).toContain('the plugin row still reads 0.13.31')
     expect(JSON.stringify(elementWith(failed, 'data-gw-update-error'))).toContain(dicts.en['update.failed']!.replace('{message}', ''))
-    // Retry goes back to a fresh read, and the copyable command is still there.
     expect(actions(failed)).toContain('update-check')
     expect(actions(failed)).toContain('update-copy')
     await withClipboard(async (copied) => {
       await card.click('update-copy')
-      // The Host already named this release, so the button copies *that* line, never the
-      // static baseline the build was frozen on.
       expect(copied).toEqual([NEWEST_COMMAND])
     })
-    // A rollback that names the version it restored puts that version back on screen.
     expect(JSON.stringify(failed)).toContain('0.13.31')
   })
 
   it('takes the line from the refused install itself, for the page and the copy button', async () => {
-    // The status answer named 0.13.32; the click was refused, and the refusal names the
-    // line that is still valid (the newest release this Host could confirm). The answer
-    // to the click is the newer fact, so it wins on screen and on the clipboard.
     const refusedLine = 'dsh plugin --profile web add github:free6589/dsh-workflow#v0.13.33'
     const net = queueFetch([
       { body: NEWER },
@@ -575,8 +479,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     expect(attr(failed, 'data-gw-update-phase')).toBe('failed')
     expect(attr(failed, 'data-gw-update-error-code')).toBe('update/unknown-tag')
     expect(commandLine(failed)).toBe(refusedLine)
-    // The body sentence interpolates the same line, so the reader is not offered one
-    // command in prose and another in the copyable box.
     const sentences = walk(failed)
       .map((element) => element.children.filter((child) => typeof child === 'string').join(''))
       .filter((text) => text.includes('latest release'))
@@ -592,7 +494,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
   it('keeps the line it already had when the refused install names none', async () => {
     const net = queueFetch([
       { body: NEWER },
-      // An empty `command` is "this Host names no line", not "blank the box out".
       { status: 502, body: { ok: false, code: 'update/install', error: 'pnpm exited 1', command: '', rolledBack: false } },
     ])
     const card = mountCard({ t: en, updateFetch: net.fetchImpl })
@@ -617,7 +518,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     const note = elementWith(tree, 'data-gw-update-unavailable')
     expect(note.props['data-gw-update-reason']).toBe('update/unavailable')
     expect(JSON.stringify(note)).toContain(dicts.en['update.unavailable']!)
-    // The newer release is still true, so the verdict does not pretend otherwise.
     expect(attr(tree, 'data-gw-update-state')).toBe('newer')
   })
 
@@ -642,7 +542,6 @@ describe('settings-page upgrade card: the button and its four phases', () => {
     await card.click('update-check')
     const pending = await card.click('update-install')
     const busy = actionElement(pending, 'update-install')!
-    // A disabled button in a carrier that still delivers the click must not install twice.
     const again = busy.props['onClick'] as (() => unknown) | undefined
     await again?.()
     await card.settle()
@@ -653,9 +552,7 @@ describe('settings-page upgrade card: the button and its four phases', () => {
   })
 
   it('never reloads or navigates the page: the refresh is the reader\'s', async () => {
-    // Source level: no such call exists in the bundle at all, in any phase.
     expect(SOURCE).not.toMatch(/\blocation\.(?:reload|href|assign|replace)\b/)
-    // Behaviour level: a location that records any touch, over a whole install cycle.
     const touched: string[] = []
     const trap = new Proxy({}, {
       get: (_target, key) => { touched.push(String(key)); throw new Error(`the card read location.${String(key)}`) },
@@ -721,26 +618,17 @@ describe('the update route, as the card calls it', () => {
     const check = internals.checkUpdate as (fetchImpl?: unknown) => Promise<Record<string, unknown>>
     const install = internals.installUpdate as (tag: string, fetchImpl?: unknown) => Promise<Record<string, unknown>>
 
-    // No fetch to reach the Host with.
     await expect(check(undefined)).resolves.toMatchObject({ ok: false, code: 'update/transport' })
-    // A dead socket.
     await expect(check(async () => { throw new Error('socket closed') })).resolves.toMatchObject({ ok: false, code: 'update/transport' })
-    // A body that is not JSON.
     await expect(check(async () => ({ status: 200, json: async () => { throw new Error('not json') } }))).resolves.toMatchObject({ ok: false, code: 'update/response' })
-    // An `ok` body with no status block is a refusal to report, not a state.
     await expect(check(async () => ({ status: 200, json: async () => ({ ok: true }) }))).resolves.toMatchObject({ ok: false, code: 'update/response' })
-    // A 403 is the composition's fence; a 405 is the method refused in front of the route.
     await expect(check(async () => ({ status: 403, json: async () => undefined }))).resolves.toMatchObject({ ok: false, code: 'update/user-only' })
     await expect(check(async () => ({ status: 405, json: async () => undefined }))).resolves.toMatchObject({ ok: false, code: 'update/method' })
-    // The route's own code is reported as-is, never re-worded by the page.
     await expect(check(async () => ({ status: 500, json: async () => ({ ok: false, code: 'update/discover', error: 'the release feed is unreachable' }) })))
       .resolves.toMatchObject({ ok: false, code: 'update/discover', error: 'the release feed is unreachable' })
 
-    // A normalised status keeps every field the card renders.
     await expect(check(async () => ({ status: 200, json: async () => NEWER })))
       .resolves.toMatchObject({ ok: true, update: { current: '0.13.31', latest: '0.13.32', canInstall: true } })
-    // A rollback answer carries its flag, the version it restored, and the line the Host
-    // says is still valid — the card must see all three, not only the code.
     await expect(install('v0.13.32', async () => ({
       status: 500,
       json: async () => ({
@@ -764,8 +652,6 @@ describe('the update route, as the card calls it', () => {
 
 describe('the card stops offering an upgrade it already made', () => {
   it('prints no command and no copy button once the Host says nothing is newer', async () => {
-    // The body used to keep "Upgrade with: … #v<the installed version>" under a verdict
-    // saying there is nothing to upgrade — a command that reinstalls what is already there.
     const same = { ...NEWER, update: { ...NEWER.update, latest: '0.13.31', current: '0.13.31', canInstall: false } }
     const net = queueFetch([{ body: same }])
     const card = mountCard({ t: en, updateFetch: net.fetchImpl })
@@ -779,8 +665,6 @@ describe('the card stops offering an upgrade it already made', () => {
   })
 
   it('keeps the check button live after answering "latest"', async () => {
-    // A release published after that answer can only be noticed by asking again; the
-    // button used to go dead, leaving a page reload as the only way to learn about it.
     const same = { ...NEWER, update: { ...NEWER.update, latest: '0.13.31', current: '0.13.31', canInstall: false } }
     const first = queueFetch([{ body: same }])
     const card = mountCard({ t: en, updateFetch: first.fetchImpl })

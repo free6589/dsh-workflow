@@ -3,13 +3,13 @@
 <p align="center"><img src="docs/images/banner.svg" alt="DSH Workflow" width="100%"></p>
 <p align="center"><strong>A multi-step workflow plugin for DeepSeek Harness (DSH).</strong><br>Turn a complex goal into planned tasks, checked work, and an honest final report.</p>
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/free6589/dsh-workflow/releases/latest">Releases</a> · <a href="docs/LOCAL-TESTING.md">Install and troubleshooting</a></p>
-<p align="center"><a href="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml/badge.svg?branch=main"></a> <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white"> <img alt="DSH 0.2.x" src="https://img.shields.io/badge/DSH-0.2.x-536DFE"> <a href="https://github.com/free6589/dsh-workflow/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/free6589/dsh-workflow"></a> <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a></p>
+<p align="center"><a href="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/free6589/dsh-workflow/actions/workflows/ci.yml/badge.svg?branch=main"></a> <img alt="Node.js 24.22.3+" src="https://img.shields.io/badge/Node.js-24.22.3%2B-339933?logo=node.js&logoColor=white"> <img alt="DSH 0.4.0-rc.1" src="https://img.shields.io/badge/DSH-0.4.0--rc.1-536DFE"> <a href="https://github.com/free6589/dsh-workflow/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/free6589/dsh-workflow"></a> <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a></p>
 
 ## What is it?
 
 **DSH Workflow adds a multi-step work tool to DSH.** Give the model a complex goal. When it decides orchestration is useful, it calls `dsh_workflow` to split the goal into tasks, run them, check their results, and return a report.
 
-DSH provides the agent runtime, tools, workflow engine, and subagent services. This plugin adds task planning, dependency waves, stage-by-stage checks, bounded retries, and structured reporting. You do not write workflow scripts, and the plugin does not replace DSH.
+DSH provides the agent runtime, tools, and subagent services. The plugin ships its own in-process workflow engine: it runs a generated JavaScript orchestration script and starts each child agent through DSH's subagent activation API. On top of that it adds task planning, dependency waves, stage-by-stage checks, bounded retries, and structured reporting. You do not write workflow scripts, and the plugin does not replace DSH.
 
 **Ordinary messages are not intercepted or rewritten.** Your message reaches the model as written. The model decides whether to call `dsh_workflow`, so simple questions do not need a workflow.
 
@@ -49,7 +49,7 @@ The real DSH screenshots captured on 2026-11-26 are retained under docs/images/a
 
 ## Install
 
-**Requirements:** Node.js 22 or newer; DSH `>=0.2.1-rc.2 <0.3.0`; and a profile with workflow-engine and subagent services (the standard base and headless bundles include them).
+**Requirements:** Node.js `^24.22.3` or `>=26.13.1`; DSH `^0.4.0-rc.1`; and a profile with the `subagents` service and a subagent provider (`spawn` is the default; the standard base and headless bundles include both).
 
 Check versions:
 
@@ -70,7 +70,7 @@ Install the plugin — `main` follows the moving tip, the tag pins the current r
 # moving tip
 dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main
 # pinned to the current release
-dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v1.3.29
+dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#v2.0.0
 ~~~
 
 Start or restart the profile:
@@ -87,20 +87,11 @@ Confirm the bundle row:
 dsh --profile dsh-workflow-dev --dump-config | grep -A4 'dsh-workflow'
 ~~~
 
-Look for `id: dsh-workflow` and `name: DSH Workflow`. DSH must also compose `workflowEngine`, and `dsh_workflow` must appear in the live model tool list.
+Look for `id: dsh-workflow` and `name: DSH Workflow`. The profile must compose the `subagents` service, and `dsh_workflow` must appear in the live model tool list.
 
 ### DSH Web users
 
-The Web profile's workflow provider is disabled by default. Enable its existing row in `<profile>/cordis.patch.yml`:
-
-~~~yaml
-- id: workflow-ptc
-  config:
-    provider: spawn
-  disabled: false
-~~~
-
-Restart the Web profile. The startup log should no longer say `pending (waiting for service: workflowEngine)`. See [Local testing](docs/LOCAL-TESTING.md) for detailed activation checks.
+No extra Web profile setup is needed. Earlier DSH versions shipped a disabled `workflow-ptc` provider row that had to be enabled for a workflow engine to exist; DSH 0.4 removed that provider, and this plugin no longer depends on it. If you enabled such a row before, remove it from `<profile>/cordis.patch.yml`. See [Local testing](docs/LOCAL-TESTING.md) for detailed activation checks.
 
 ## First task
 
@@ -142,7 +133,7 @@ surfaces exist for the same reason: `_run_cards` refuses more cards than the con
 
 <p align="center"><img src="docs/images/architecture-overview.svg" alt="DSH Workflow architecture" width="100%"></p>
 
-The plugin registers its tool with DSH, starts a generated JavaScript workflow through DSH's workflow engine, and delegates tasks to DSH subagents. Before returning the result, it validates the report structure and redacts sensitive-looking values.
+The plugin registers its tool with DSH, runs a generated JavaScript orchestration script in its own in-process engine, and starts child agents through DSH's subagent activation API. When a script asks a child for structured output, the JSON Schema travels in the child's prompt and the child answers with JSON text; the engine parses and validates that text and treats an invalid answer as a failed attempt. Before returning the result, the plugin validates the report structure and redacts sensitive-looking values.
 
 ## Basic configuration
 
@@ -220,8 +211,8 @@ A patch may still contain these old keys. They are ignored; the load log and set
 
 | Problem | What to check |
 |---|---|
-| `dsh_workflow` does not appear | Restart the correct profile; confirm the bundle row and the DSH workflowEngine/subagent services. |
-| Headless works but Web does not | Enable the Web profile's `workflow-ptc` provider as described above. |
+| `dsh_workflow` does not appear | Restart the correct profile; confirm the bundle row and that DSH composes the `subagents` service with a registered provider. |
+| A run fails to start a child | Confirm the profile registers a subagent provider such as `spawn` (`@deepseek-ai/dsh-subagent-spawn-in-process`); the error names `no subagent provider registered`. |
 | Model or route call fails | Confirm provider and model IDs exist in this DSH runtime; inspect the report's failure category and route trail. |
 | A task fails verification | Read the failed criteria and evidence. Unverified work is reported as `partial` or `failed`. |
 | A run appears stuck | Check `timeoutMs` and `childTimeoutMs`. Guardian may queue one recovery hint without interrupting its active turn or cancelling the workflow. |
@@ -233,6 +224,8 @@ A patch may still contain these old keys. They are ignored; the load log and set
 | Path | Purpose |
 |---|---|
 | `src/index.ts` | Plugin entry point and service registration. |
+| `src/workflow-engine.ts` | In-process workflow engine: runs the orchestration script in a `node:vm` context and starts child agents through DSH subagents. |
+| `src/team-engine.ts` | Binds the engine to DSH subagents; falls back to a host-supplied `workflowEngine` service when one exists. |
 | `src/script-parts/` | Planning, waves, routing, prompts, and synthesis. |
 | `src/run.ts` | Run lifecycle, reporting, and cleanup. |
 | `src/report.ts` | Report validation and final status. |
@@ -258,7 +251,7 @@ clone, install, build, or test this repository.
 <details>
 <summary><strong>Version history and published tags</strong></summary>
 
-The package manifest for the latest DSH Workflow release declares `1.3.29`, and the `v1.2.4` GitHub Release shows real standalone subagent task titles on the progress page's duty roster. The existing [`v0.13.73` release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) predates this rename and its uploaded asset is `dsh-grok-workflow-0.13.73.tgz`. Do not use that tag to install DSH Workflow. To follow the moving tip, install from `main` with `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main`; to pin a released version, use the `v1.3.29` tag.
+The package manifest for the latest DSH Workflow release declares `2.0.0`, and the `v1.2.4` GitHub Release shows real standalone subagent task titles on the progress page's duty roster. The existing [`v0.13.73` release](https://github.com/free6589/dsh-workflow/releases/tag/v0.13.73) predates this rename and its uploaded asset is `dsh-grok-workflow-0.13.73.tgz`. Do not use that tag to install DSH Workflow. To follow the moving tip, install from `main` with `dsh plugin --profile dsh-workflow-dev add github:free6589/dsh-workflow#main`; to pin a released version, use the `v2.0.0` tag.
 
 Historical releases (published under the former package name): `v0.1.0`, `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.2.3`, `v0.2.4`, `v0.2.5`, `v0.2.6`, `v0.2.7`, `v0.3.0`, `v0.4.0`, `v0.5.0`, `v0.5.1`, `v0.6.0`, `v0.7.0`, `v0.8.0`, `v0.9.0`, `v0.9.1`, `v0.9.2`, `v0.9.3`, `v0.9.4`, `v0.10.0`, `v0.10.1`, `v0.10.2`, `v0.11.0`, `v0.11.1`, `v0.11.2`, `v0.11.3`, `v0.11.4`, `v0.11.5`, `v0.11.6`, `v0.11.7`, `v0.11.8`, `v0.11.9`, `v0.11.10`, `v0.11.11`, `v0.11.12`, `v0.11.13`, `v0.11.14`, `v0.11.15`, `v0.11.16`, `v0.11.17`, `v0.11.18`, `v0.11.19`, `v0.11.20`, `v0.11.21`, `v0.12.0`, `v0.12.1`, `v0.12.2`, `v0.12.3`, `v0.12.4`, `v0.12.5`, `v0.12.6`, `v0.12.7`, `v0.12.8`, `v0.12.9`, `v0.12.10`, `v0.12.11`, `v0.12.12`, `v0.12.13`, `v0.12.14`, `v0.12.15`, `v0.12.16`, `v0.12.18`, `v0.12.19`, `v0.13.0`, `v0.13.1`, `v0.13.2`, `v0.13.3`, `v0.13.4`, `v0.13.5`, `v0.13.6`, `v0.13.7`, `v0.13.8`, `v0.13.9`, `v0.13.10`, `v0.13.11`, `v0.13.12`, `v0.13.13`, `v0.13.14`, `v0.13.15`, `v0.13.16`, `v0.13.17`, `v0.13.18`, `v0.13.19`, `v0.13.20`, `v0.13.21`, `v0.13.22`, `v0.13.23`, `v0.13.24`, `v0.13.25`, `v0.13.26`, `v0.13.28`, `v0.13.29`, `v0.13.30`, `v0.13.31`, `v0.13.32`, `v0.13.33`, `v0.13.34`, `v0.13.35`, `v0.13.36`, `v0.13.37`, `v0.13.38`, `v0.13.39`, `v0.13.40`, `v0.13.41`, `v0.13.42`, `v0.13.43`, `v0.13.44`, `v0.13.45`, `v0.13.46`, `v0.13.47`, `v0.13.48`, `v0.13.49`, `v0.13.50`, `v0.13.51`, `v0.13.52`, `v0.13.53`, `v0.13.54`, `v0.13.55`, `v0.13.56`, `v0.13.57`, `v0.13.58`, `v0.13.59`, `v0.13.60`, `v0.13.61`, `v0.13.63`, `v0.13.68`, `v0.13.69`, `v0.13.70`, `v0.13.72` and `v0.13.73`.
 
@@ -268,8 +261,8 @@ The unpinned command follows `main`. `v0.2.0-rc.1` is not a release: it predates
 
 ## Security and compatibility
 
-- The package declares `engines.dsh: ">=0.2.1-rc.2 <0.3.0"` and requires Node.js 22 or newer.
-- The plugin reuses DSH's workflow engine, sandbox, tool policy, and subagent runtime. It does not bypass DSH approvals or grant new permissions.
+- The package declares `engines.dsh: "^0.4.0-rc.1"` and `engines.node: "^24.22.3 || >=26.13.1"`.
+- The plugin reuses DSH's tool policy and subagent runtime. Its orchestration scripts run in the plugin's own in-process `node:vm` context, not in a DSH sandbox. It does not bypass DSH approvals or grant new permissions.
 - Child agents inherit the parent session's tools and permissions. Verification is an independent check, not a formal proof or a hard read-only sandbox.
 - Credential redaction is best-effort. Do not put secrets in task prompts, objectives, or logs.
 - MIT License: [LICENSE](LICENSE).

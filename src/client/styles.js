@@ -10,7 +10,6 @@
       label: { display: 'flex', flexDirection: 'column', gap: '3px', paddingTop: '6px' },
       labelTitle: { fontSize: '13px', fontWeight: 600 },
       hint: { opacity: 0.75, fontSize: '12px', lineHeight: 1.6 },
-      /** A whole-page state (reading / failed / not served): a column, never a squeezed line. */
       state: { display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-start', padding: '4px 2px' },
       control: { minWidth: 0, paddingTop: '6px' },
       input: { width: '100%', minWidth: 0, boxSizing: 'border-box', height: '32px', padding: '0 10px', borderRadius: '8px', border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.4))', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '13px' },
@@ -18,14 +17,7 @@
       statusOn: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: '4px', border: `1px solid ${STATUS_COLOR.done}`, background: 'var(--dsw-alias-state-success-tertiary, rgba(26,157,90,0.10))', borderRadius: '10px', padding: '10px 14px', fontSize: '13px' },
       statusOff: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: '4px', border: `1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l2, rgba(128,128,128,0.28)))`, background: 'var(--dsw-alias-fill-l2, var(--dsw-alias-fill-l2, rgba(128,128,128,0.08)))', borderRadius: '10px', padding: '10px 14px', fontSize: '13px' },
       statusDot: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', marginRight: '8px', flex: 'none' },
-      /**
-       * A heads-up box. Both colours are tokens: the previous pair was a literal
-       * `#f5c542` on `var(--dsw-alias-label-inverse, #fff)7e6`, which reads as a bright light-mode block in a dark
-       * composition and ignores a contrast pass. The `currentColor`/translucent fallbacks
-       * keep the box visible on a theme that does not define the warn tokens.
-       */
       warn: { border: '1px solid var(--dsw-alias-state-warn-primary, currentColor)', background: 'var(--dsw-alias-state-warn-tertiary, rgba(183,121,31,0.12))', borderRadius: '10px', padding: '9px 13px', fontSize: '12px', lineHeight: 1.6 },
-      /** The same box when it wraps a whole section (a refused write): same tokens, roomier. */
       danger: { display: 'flex', flexDirection: 'column', gap: '0', border: '1px solid var(--dsw-alias-state-warn-primary, currentColor)', background: 'var(--dsw-alias-state-warn-tertiary, rgba(183,121,31,0.12))', borderRadius: '12px', padding: '16px 20px 8px' },
       chain: { display: 'flex', flexDirection: 'column', gap: '8px', borderLeft: '2px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))', paddingLeft: '12px', maxHeight: '340px', overflowY: 'auto', paddingRight: '4px', paddingTop: '2px', paddingBottom: '2px' },
       roleCard: { display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--dsw-alias-bg-l1, rgba(128,128,128,0.05))', border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))', borderRadius: '10px', padding: '12px 14px' },
@@ -34,7 +26,6 @@
       route: { display: 'flex', gap: '8px', alignItems: 'center' },
       switch: { position: 'relative', width: '38px', height: '21px', borderRadius: '999px', border: 0, cursor: 'pointer', flex: 'none', background: 'var(--dsw-alias-state-idle-primary, #d1d5db)', display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-start', padding: '2px' },
       switchOn: { position: 'relative', width: '38px', height: '21px', borderRadius: '999px', border: 0, cursor: 'pointer', flex: 'none', background: 'var(--dsw-alias-state-success-primary, #2f9e44)', display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', padding: '2px' },
-      /** The moving part. Without it the pill reads as a flat block, not a switch. */
       switchThumb: { width: '17px', height: '17px', borderRadius: '50%', background: 'var(--dsw-alias-label-inverse, var(--dsw-alias-label-inverse, #fff))', boxShadow: '0 1px 2px rgba(0,0,0,0.3)', transition: 'transform 120ms ease' },
       button: { minHeight: '32px', padding: '5px 12px', borderRadius: '8px', border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.45))', background: 'transparent', color: 'inherit', cursor: 'pointer', font: 'inherit' },
       primary: { minHeight: '32px', padding: '5px 18px', borderRadius: '8px', border: '1px solid transparent', background: 'var(--dsw-alias-link, #3b6ef6)', color: 'var(--dsw-alias-label-inverse, #fff)', cursor: 'pointer', font: 'inherit', fontWeight: 600 },
@@ -46,33 +37,12 @@
       empty: { display: 'block', border: '1px dashed var(--dsw-alias-border-l2, rgba(128,128,128,0.4))', borderRadius: '8px', padding: '10px 12px', background: 'transparent' },
       ok: { color: STATUS_COLOR.done },
       mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12px' },
-      /**
-       * One switch's cell in the composer tool row. Ambient, not a card: it must not
-       * compete with the model selector it sits beside, so it is one muted line on the
-       * theme's own surface tokens rather than a panel with a border of its own.
-       */
       loopDock: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '2px 2px', fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary, inherit)' },
       loopLabel: { fontWeight: 600 },
-      /**
-       * The workflow switch's lamp. Filled when the session runs workflow work, a hollow
-       * ring when it does not — the non-textual half of "off", so a grey pill is never
-       * the only signal that the switch is off. Both are component-local inline styles:
-       * no page-level rule and nothing that touches a neighbour in the row.
-       */
       dockDot: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', flex: 'none', background: STATUS_COLOR.done },
       dockDotOff: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', flex: 'none', boxSizing: 'border-box', border: '2px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l2, rgba(128,128,128,0.7)))', background: 'transparent' },
     }
 
-    // One injected rule set for what inline styles cannot express: hairline
-    // dividers between stacked rows (`.gw-row + .gw-row`), the disclosure
-    // marker for the collapsed group, its inner indent, and the one thing no
-    // inline style can be: a width-dependent rule.
-    //
-    // A field row is a two-column grid whose label column has a 200px minimum, so
-    // below ~430px the pair cannot fit and the row used to push the card wider than
-    // the panel — the page scrolled sideways instead of stacking. `!important` is
-    // required here and nowhere else: the row's own layout is an inline style, which
-    // only an `!important` rule in a stylesheet can override.
     function PageStyle() {
       return h('style', null, [
         '.gw-row + .gw-row { border-top: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.14)); }',
@@ -88,8 +58,6 @@
         'button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }',
         'input[data-field]:disabled, select[data-field]:disabled, textarea[data-field]:disabled, input[data-route-provider]:disabled, select[data-route-provider]:disabled, input[data-route-model]:disabled, input[data-route-cap]:disabled, select[data-route-model]:disabled { background: var(--dsw-alias-fill-l2, rgba(128,128,128,0.08)); }',
         '@media (max-width: 560px) { .gw-row { grid-template-columns: minmax(0, 1fr) !important; gap: 4px !important; } }',
-        // The route chain is an inner scroll box; on a narrow window its own left rule
-        // and padding are what push the card out, so they shrink first.
         '@media (max-width: 560px) { .gw-chain { padding-left: 8px !important; } }',
 '@media (max-width: 560px) { .gw-route-row { flex-wrap: wrap; gap: 6px; }',
 '  .gw-route-row > .gw-route-provider-wrap, .gw-route-row > .gw-route-model-wrap { flex: 1 1 calc(50% - 22px) !important; }',

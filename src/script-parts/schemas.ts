@@ -1,8 +1,5 @@
 export function guestSchemas(): string {
-  return String.raw`// One plan task as the planner may write it. dependsOn is the only addition the
-// DAG needs (X3: keep the schema minimal, validate in the script). The same object
-// is reused inside waves, so a task is described once, not twice.
-const PLAN_TASK_SCHEMA = {
+  return String.raw`const PLAN_TASK_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -19,17 +16,12 @@ const PLAN_TASK_SCHEMA = {
   required: ['id', 'title', 'objective', 'expectedOutput', 'acceptanceCriteria', 'context', 'constraints']
 };
 
-// Two accepted shapes: a flat tasks list (one wave, levelled from dependsOn if
-// any task declares dependencies) and an explicit waves list of task lists.
 const PLAN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   properties: {
     tasks: { type: 'array', items: PLAN_TASK_SCHEMA },
     waves: { type: 'array', items: { type: 'array', items: PLAN_TASK_SCHEMA } },
-    // The captain's continue/stop decision (round-071). Optional, and every value
-    // other than 'stop' reads as 'continue', so a planner that never sets it keeps
-    // the pre-round-071 behaviour and an unusable value is not a plan rejection.
     onFailure: { type: 'string', enum: ['continue', 'stop'] }
   },
   required: []
@@ -91,8 +83,6 @@ const VERIFICATION_SCHEMA = {
         properties: {
           criterion: { type: 'string' },
           met: { type: 'boolean' },
-          // Soft limits, surfaced to the model as field documentation: a long
-          // quoted block is the usual cause of unescaped quotes in the JSON.
           evidence: { type: 'string', description: 'Soft limit: 800 characters. Use 「」 or single quotes instead of the ASCII double quote.' }
         },
         required: ['criterion', 'met', 'evidence']
@@ -162,22 +152,6 @@ function normalizeExecution(raw) {
   };
 }
 
-// Verification tiers (P1-7). The default tier needs one narrative evidence string
-// per acceptance criterion. The structural tier exists for mechanical work, where
-// the honest proof is "the command ran and exited 0" rather than a sentence about
-// it: a criterion whose evidence is empty is backed by one *unused* command from
-// this verification's own commandsRun whose status is passed, and that command is
-// written in as the criterion's evidence so the report still carries one record per
-// criterion and can be checked against this object byte for byte.
-//
-// Three boundaries make this a tier and not a way to switch verification off:
-//   - the source is the verification's own commandsRun, never the executor's
-//     testsRun, so a worker's self-report can never back its own criterion;
-//   - one passing command backs at most one criterion, so a single npm test
-//     cannot stand in for a list of unrelated criteria;
-//   - verdict, met, at least one checkedEvidence item and a completed execution are
-//     still required by checkVerification at both tiers, so nothing here can turn a
-//     failed or unverified task into a verified one.
 function withStructuralEvidence(criteria, commandsRun) {
   if (verificationLevel !== 'structural') return criteria;
   const unused = commandsRun.filter(function (item) { return item.status === 'passed'; });
@@ -190,9 +164,6 @@ function withStructuralEvidence(criteria, commandsRun) {
   });
 }
 
-// What a structurally backed criterion carries into the report. It names the tier
-// and the command, so a reader sees what actually stood behind the criterion
-// instead of a narrative nobody wrote.
 function structuralEvidenceText(command) {
   return '[structural] ' + command.command + ' — status passed (exit 0): ' + (command.detail || 'no output recorded');
 }
@@ -207,8 +178,6 @@ function normalizeVerification(raw) {
     if (!criterion) return null;
     return { criterion: criterion, met: item.met === true, evidence: text(item.evidence, 4000) };
   }, 40);
-  // Built before the return so the structural tier can draw on the verifier's own
-  // commands when it fills a criterion's evidence (see withStructuralEvidence).
   const commandsRun = objectList(raw.commandsRun, function (item) {
     if (!item || typeof item !== 'object') return null;
     const command = text(item.command, 2000);
@@ -232,15 +201,6 @@ function normalizeVerification(raw) {
   };
 }
 
-// Verification compares a verifier's criterion text against the task's own
-// criterion text. A byte-exact comparison turns a formatting difference (a
-// trailing period, collapsed spacing, a different case) into a failed attempt,
-// so a correct result burns every retry and is finally reported as failed.
-// The key removes exactly those formatting differences and nothing else: the
-// requirement's words must still match, so distinct criteria stay distinct.
-// Mirrored by criterionKey in src/input.ts (test/criterion.spec.ts asserts the
-// parity); a task whose criteria collide after normalization is rejected in
-// normalizeTask so every criterion stays addressable by exactly one entry.
 function criterionKey(value) {
   if (typeof value !== 'string') return '';
   return value
@@ -256,31 +216,8 @@ function matchesCriterion(verification, criterion) {
   return verification.criteria.filter(function (item) { return criterionKey(item.criterion) === key; });
 }
 
-// The decision belongs to the structured judgement: verdict, plus one criteria
-// entry per acceptance criterion carrying met and evidence. issues is prose — the
-// verifier's notes — and it used to override that judgement, so a verifier that
-// said pass with every criterion met still failed the task for listing a caveat.
-// Measured (t49: 8 of the 12 reports in the test home): every quality failure in
-// that log was this branch, and the notes themselves say "non-blocking", "minor
-// observation rather than a failure", "does not affect any acceptance criterion".
-// The notes are not lost: a verified task copies them into the report's
-// uncertainties.
-//
-// The verification tier (P1-7) decides what may count as a criterion's evidence; it
-// never decides whether the gate runs. At both tiers a pass still requires a
-// structured judgement, a completed execution, a pass verdict, at least one checked
-// evidence item, exactly one criteria item per acceptance criterion and met on
-// each. structural only permits one of those evidence strings to be a command the
-// verifier itself ran (already written in by withStructuralEvidence above), never
-// the executor's word for it.
 function checkVerification(task, execution, verification) {
   if (!verification) return { passed: false, reason: 'verifier returned no valid structured result' };
-  // A self-reported status is not a verification result, but it IS an admission.
-  // Only a complete execution may be verified: when the executor says the work is
-  // incomplete (partial) or failed, no verifier pass can turn that into a verified
-  // task. Without this, a plan that rewrote the objective as "attempt X and report
-  // honestly" could be verified while the requested end state never existed (t59:
-  // a /proc write that failed was reported COMPLETED).
   if (!execution) {
     return { passed: false, reason: 'executor returned no execution result' };
   }
@@ -300,9 +237,6 @@ function checkVerification(task, execution, verification) {
     const item = matches[0];
     if (!item.met) missing.push('criterion not met: ' + criterion);
     else if (!item.evidence) {
-      // The tier changes what counts as evidence, not whether evidence is required:
-      // under structural the run already tried to fill this from an unused passing
-      // command, so an empty one here means no command was left to back it.
       missing.push(verificationLevel === 'structural'
         ? 'criterion has no evidence and no unused passing command backs it (structural tier): ' + criterion
         : 'criterion has no evidence: ' + criterion);
@@ -312,9 +246,6 @@ function checkVerification(task, execution, verification) {
   return { passed: true, reason: '' };
 }
 
-// A structured judgement — first call or same-attempt resubmit — still has to
-// pass the content check above. Returns the attempt failure it deserves, or null
-// when it passes, so both paths of a role share one rule.
 function verificationFailure(task, execution, verification, role) {
   const check = checkVerification(task, execution, verification);
   if (check.passed) return null;

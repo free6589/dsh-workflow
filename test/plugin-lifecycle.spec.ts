@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { apply } from '../src/index.js'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { callerTask, execution, task, verification } from './fixtures.js'
 import {runWorkflowScript, roleOf, idOfPhase, attemptOf} from './helpers.js'
 
@@ -8,11 +8,9 @@ interface ExecutableTool {
   name: string
   execute(args: Record<string, unknown>, exec: Record<string, unknown>): Promise<unknown>
   output: { render(args: unknown, value: unknown): { type: string; text: string }[] }
-  /** Cooperative host-side tool deadline; absent means the registry arms none. */
   timeoutMs?: number
 }
 
-/** The subset of a background run view these boundary tests read. */
 interface RunView {
   runId: string
   status: string
@@ -99,8 +97,6 @@ class FakeContext {
   readonly logger = () => ({ warn: (message: string) => { this.warnings.push(message) } })
   readonly workflowEngine = this.engine
 
-  // Real cordis Context always exposes `on`; these tool-path tests run on a
-  // runtime with the hook, so stub it (the hookless runtime is pinned in config.spec.ts).
   readonly on = (): (() => void) => () => {}
 
   effect(installer: () => () => Promise<void> | void): () => Promise<void> | void {
@@ -125,11 +121,9 @@ function exec(signal = new AbortController().signal, delegationDepth = 0): Recor
   }
 }
 
-/** Read one background run without waiting. */
 const readRun = async (ctx: FakeContext, runId: string): Promise<RunView> =>
   await ctx.status!.execute({ run_id: runId }, exec()) as unknown as RunView
 
-/** Read one background run, polling until it leaves `running` (or the wait fails). */
 async function settledRun(ctx: FakeContext, runId: string): Promise<RunView> {
   let view = await readRun(ctx, runId)
   await vi.waitFor(async () => {
@@ -146,23 +140,13 @@ describe('plugin lifecycle and tool boundary', () => {
     apply(ctx as never, { maxConcurrency: 2 })
     expect(ctx.tool?.name).toBe('dsh_workflow')
     expect(ctx.status?.name).toBe('dsh_workflow_status')
-    // Two sections: the tool guidance and the house rules. The rule is a prompt section
-    // rather than a rewrite of the user's message (`src/house-rules.ts`), and it renders
-    // empty for a session whose switch is off — this card's sessions write no mode record.
     expect(ctx.promptSections).toHaveLength(2)
     const started = await ctx.tool!.execute({
       objective: 'do the thing',
       tasks: [callerTask('a')],
     }, exec()) as { runId: string; status: string }
-    // The call returns before the run settles: that is the only mode.
     expect(started.status).toBe('running')
     expect(started.runId).toMatch(/^wfg-/)
-    // The primary tool's first result is an admission receipt, not a WorkflowReport.
-    // Its renderer must accept the exact value returned by execute(). This context
-    // exposes no settings service, so the interface language falls back to the
-    // shipped Chinese — the receipt is Chinese, with the run id and status tool
-    // name carried verbatim (D-report-i18n: an English receipt on a Chinese page is
-    // the mixed-language defect this pins shut).
     const immediate = ctx.tool!.output.render({}, started)
     expect(immediate[0]!.text).toContain(started.runId)
     expect(immediate[0]!.text).toContain('还在跑')
@@ -179,10 +163,6 @@ describe('plugin lifecycle and tool boundary', () => {
     await ctx.dispose()
   })
 
-  // The tool returns before the run can reach a deadline, so a host-side tool
-  // deadline would only lie about the contract (`defineTool{(timeoutMs})` asserts
-  // that the tool forwards `exec.signal`, which background mode deliberately does
-  // not do). Pinned for the default and for a configured run deadline.
   it('carries no host tool deadline (the run deadline is the run\'s own bound)', () => {
     const ctx = new FakeContext()
     apply(ctx as never, {})
@@ -257,8 +237,6 @@ describe('plugin lifecycle and tool boundary', () => {
     await vi.waitFor(() => expect(ctx.engine.runs).toHaveLength(1))
     const second = await ctx.tool!.execute({ objective: 'second' }, exec()) as { runId: string }
     await vi.waitFor(() => expect(ctx.engine.runs).toHaveLength(2))
-    // A refused admission never mints a run number: the cap is checked before the
-    // registry admits, so the caller learns at call time.
     await expect(ctx.tool!.execute({ objective: 'third' }, exec())).rejects.toThrow(/maxActiveRuns/)
     expect((await readRun(ctx, first.runId)).status).toBe('running')
     expect((await readRun(ctx, second.runId)).status).toBe('running')
@@ -279,7 +257,6 @@ describe('plugin lifecycle and tool boundary', () => {
     const run = ctx.engine.runs[0]!
     await vi.waitFor(() => expect(run.cancel).toHaveBeenCalled())
     expect(run.dispose).toHaveBeenCalled()
-    // The registry is closed with the plugin: the old run number is unknown.
     await expect(ctx.status!.execute({ run_id: started.runId }, exec())).rejects.toThrow(/no workflow run/)
   })
 
@@ -361,8 +338,6 @@ describe('plugin lifecycle and tool boundary', () => {
   })
 
   it('returns the deadline while workflow startup is still pending, then disposes a late run', async () => {
-    // The default deadline is 0 = unlimited, so the test configures an explicit
-    // bound — fake timers stand in for it so the suite stays fast.
     vi.useFakeTimers()
     try {
       const ctx = new FakeContext()
@@ -372,8 +347,6 @@ describe('plugin lifecycle and tool boundary', () => {
       const started = await ctx.tool!.execute({ objective: 'startup never resolves before the deadline' }, exec()) as { runId: string }
       await vi.waitFor(() => expect(ctx.engine.startCalls).toHaveLength(1))
       await vi.advanceTimersByTimeAsync(3_600_000 + 1_000)
-      // Always release the fake engine so a regression fails cleanly instead of
-      // leaving a pending promise behind for the rest of the suite.
       release()
       const view = await settledRun(ctx, started.runId)
       expect(view.status).toBe('failed')
@@ -389,7 +362,6 @@ describe('plugin lifecycle and tool boundary', () => {
   })
 
   it('keeps a background run alive when the caller cancels its turn signal', async () => {
-    // Background is the only mode: the turn signal is not a cancellation source.
     const ctx = new FakeContext()
     apply(ctx as never, {})
     let release!: () => void
@@ -406,8 +378,6 @@ describe('plugin lifecycle and tool boundary', () => {
   })
 
   it('returns timeout when startup resolves after the deadline', async () => {
-    // The default deadline is 0 = unlimited — an explicit bound is configured
-    // here; fake timers stand in for it instead of a real wait.
     vi.useFakeTimers()
     try {
       const ctx = new FakeContext()
@@ -430,8 +400,6 @@ describe('plugin lifecycle and tool boundary', () => {
   })
 
   it('returns timeout when startup rejects after the deadline', async () => {
-    // The default deadline is 0 = unlimited — an explicit bound is configured
-    // here; fake timers stand in for it instead of a real wait.
     vi.useFakeTimers()
     try {
       const ctx = new FakeContext()
@@ -453,9 +421,6 @@ describe('plugin lifecycle and tool boundary', () => {
   })
 
   it('returns a failed report when the deadline cancels the run', async () => {
-    // The default deadline is 0 = unlimited — an explicit bound is configured
-    // here. The engine never settles, so advancing past the configured deadline
-    // must fail the run.
     vi.useFakeTimers()
     try {
       const ctx = new FakeContext()

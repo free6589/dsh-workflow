@@ -1,15 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Wave1 task 5 (dead-key): retire the dead `progress.flow.visit` key, mark the
- * unnumbered branch with its owning card, and record the no-downgrade note.
- *
- * RED first: every assertion below describes the world AFTER the fix. On the
- * unmodified tree each of them fails for a concrete reason (dead key still in
- * both dicts, unnumbered branch carries no owner marker, no upgrade note yet).
- * Deterministic, no network: reads only the checked-in bundle, fixtures and CHANGELOG.
- */
 const SOURCE = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
 const CHANGELOG = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
 
@@ -17,7 +8,6 @@ type Dict = Record<string, string>
 type Element = { type: unknown, props: Record<string, unknown>, children: unknown[] }
 type Translator = (key: string, params?: Record<string, unknown>) => string
 
-/** The plugin dictionary pair the bundle ships, loaded the way the host loads it. */
 function loadDicts(): { zh: Dict, en: Dict } {
   let registration: { id: string, factory: (require: (id: string) => unknown) => Record<string, any> } | undefined
   const record = globalThis as unknown as { window?: { __ModuleLoader__?: { load(spec: never): void } } | undefined }
@@ -45,7 +35,6 @@ interface Bundle {
   DSH_WORKFLOW_INTERNALS: { translator: (locale: string) => Translator }
 }
 
-/** Every element of a stub tree, depth first. */
 function walk(node: unknown, out: Element[] = []): Element[] {
   if (node === null || node === undefined || typeof node !== 'object') return out
   if (Array.isArray(node)) {
@@ -60,12 +49,10 @@ function walk(node: unknown, out: Element[] = []): Element[] {
   return out
 }
 
-/** Every element carrying one data hook, in document order. */
 function hooksOf(tree: unknown, name: string): Element[] {
   return walk(tree).filter((element) => Object.prototype.hasOwnProperty.call(element.props, name))
 }
 
-/** One attribute as the DOM would spell it. */
 function attr(element: Element, name: string): string | undefined {
   const value = element.props[name]
   if (value === undefined || value === null) return undefined
@@ -74,10 +61,6 @@ function attr(element: Element, name: string): string | undefined {
 
 describe('wave1-05 dead key retirement and upgrade note', () => {
   it('drops progress.flow.visit from both dictionaries and keeps the source free of it', () => {
-    // The visit badge retired with the old edition: no code reads this key anymore
-    // (grep the bundle: only the two dict lines name it), so both tables lose it.
-    // Why this matters: a key nobody reads is a slot reserved for a sentence the
-    // page no longer says, and the next reader has to guess whether it is live.
     const dict = loadDicts()
     expect('progress.flow.visit' in dict.zh, 'zh still carries the dead key').toBe(false)
     expect('progress.flow.visit' in dict.en, 'en still carries the dead key').toBe(false)
@@ -85,10 +68,6 @@ describe('wave1-05 dead key retirement and upgrade note', () => {
   })
 
   it('marks every unnumbered branch with the owning u1 card', () => {
-    // A run with work but no plan number shares one card (`u1`); its branches hang
-    // under that card, so a branch with no number must still carry `data-task="u1"`.
-    // Why: without the owner id the DOM names the call but not the card it belongs
-    // to, and a reader of the markup cannot tell whose call it is.
     let registration: { id: string, factory: (require: (id: string) => unknown) => any } | undefined
     const record = globalThis as unknown as { window?: { __ModuleLoader__?: { load(spec: never): void } } | undefined }
     const previous = record.window
@@ -133,7 +112,6 @@ describe('wave1-05 dead key retirement and upgrade note', () => {
     const graph = progress.derivePanelGraph(run as never, zh)
     const subs = graph.nodes.filter((node) => node.kind === 'sub')
     expect(subs.length).toBeGreaterThan(0)
-    // The model names the owner card even when there is no plan number.
     for (const sub of subs) expect(sub.subtask?.taskId).toBe('u1')
     const page = progress.component({
       t: zh,
@@ -142,7 +120,6 @@ describe('wave1-05 dead key retirement and upgrade note', () => {
     })
     const branches = hooksOf(page, 'data-gw-progress-pnode').filter((node) => node.props['data-kind'] === 'sub')
     expect(branches.length).toBeGreaterThan(0)
-    // The DOM carries the same owner the model reports: `u1_s2` says whose it is.
     for (const branch of branches) {
       expect(attr(branch, 'data-gw-progress-pnode')?.startsWith('u1_s')).toBe(true)
       expect(attr(branch, 'data-task'), 'unnumbered branch drops its owner card').toBe('u1')
@@ -150,9 +127,6 @@ describe('wave1-05 dead key retirement and upgrade note', () => {
   })
 
   it('records the no-downgrade upgrade note', () => {
-    // An old build reading a new record skips the row it does not know instead of
-    // failing the whole read: the [Unreleased] note says so in both languages, so
-    // nobody expects a downgrade to keep working.
     const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## [Unreleased]'), CHANGELOG.indexOf('## [0.13.54]'))
     expect(unreleased).toContain('旧读新跳过')
     expect(unreleased).toContain('progress.flow.visit')

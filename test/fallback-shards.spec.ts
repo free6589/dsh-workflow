@@ -1,12 +1,3 @@
-/**
- * Planner-failure fallback: the objective must survive planning degradation as
- * bounded task segments. Each segment obeys TASK_LIMITS.taskTextChars, the
- * segments concatenate back to the original objective byte for byte, and the
- * same origin_goal_id links every segment to the one original goal.
- *
- * These cases run the real generated workflow script in a VM with a failing
- * planner and scripted workers/verifiers; no model API is called.
- */
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { resolveConfig } from '../src/config.js'
@@ -25,13 +16,6 @@ function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex')
 }
 
-/**
- * Run the real script with a planner that always fails.
- *
- * The scripted verifier answers the task it was actually handed (`taskFromPrompt`)
- * instead of a hard-coded criterion, so these cases keep testing the fallback and
- * not a copy of its wording.
- */
 async function runFallback(objective: string, overrides: Record<string, unknown> = {}): Promise<{
   report: WorkflowReport
   validated: WorkflowReport
@@ -50,7 +34,6 @@ async function runFallback(objective: string, overrides: Record<string, unknown>
   return { report, validated, config }
 }
 
-/** An objective whose surrogate pairs straddle every `taskTextChars` boundary. */
 function surrogateHeavyObjective(chars: number): string {
   const units = 'a'.repeat(chars).split('')
   for (let boundary = TASK_TEXT_LIMIT; boundary < chars; boundary += TASK_TEXT_LIMIT) {
@@ -71,7 +54,6 @@ describe('planner-failure fallback segments', () => {
       expect(validated.plan.error ?? '').toContain('planner failed')
       expect(validated.status).toBe('partial')
 
-      // The count is the splitter's, which is what host validation re-derives.
       const expectedSegments = shardCountFor(objective, TASK_TEXT_LIMIT)
       expect(validated.plan.tasks).toHaveLength(expectedSegments)
       const segments = validated.plan.tasks.map(item => item.objective)
@@ -88,7 +70,6 @@ describe('planner-failure fallback segments', () => {
         expect(planTask.context).toContain(`origin_goal_id: ${planTask.originGoalId}`)
       }
       expect(new Set(validated.plan.tasks.map(item => item.originGoalId)).size).toBe(1)
-      // The raw script report carries the same segment fields before host parsing.
       expect(report.plan.tasks.map(item => item.objective).join('')).toBe(objective)
     },
   )
@@ -98,7 +79,6 @@ describe('planner-failure fallback segments', () => {
 
     const lengths = validated.plan.tasks.map(item => item.objective.length)
     expect(lengths).toEqual([2_001, 2_000])
-    // The whole point: no task is a stub that a worker cannot act on.
     expect(Math.min(...lengths)).toBeGreaterThan(1_000)
   })
 
@@ -141,17 +121,12 @@ describe('planner-failure fallback segments', () => {
     expect(segments.join('')).toBe(objective)
     expect(sha256(segments.join(''))).toBe(sha256(objective))
     for (const segment of segments) {
-      // A half pair would come back as U+FFFD instead of the original text.
       expect(Buffer.from(segment, 'utf8').toString('utf8')).toBe(segment)
       expect(segment.length).toBeLessThanOrEqual(TASK_TEXT_LIMIT)
     }
   })
 
   it('accepts the extra segment that surrogate back-off adds at every boundary', async () => {
-    // Eight 4,000-character windows, each boundary splitting a surrogate pair, so
-    // the splitter backs every boundary off by one and needs nine segments.
-    // Budgeting from `ceil(chars / taskTextChars)` alone (8) rejected this
-    // fallback as "over the task cap" even though every segment was legal.
     const objective = surrogateHeavyObjective(32_000)
     const expected = shardCountFor(objective, TASK_TEXT_LIMIT)
 
@@ -163,10 +138,6 @@ describe('planner-failure fallback segments', () => {
   })
 
   it('accepts a 32,000-character objective dense in JSON escapes', async () => {
-    // Every character is a quote, so the serialized plan is roughly twice the
-    // objective and runs past the 48,000-character aggregate budget that bounds
-    // *authored* task text. The fallback carries the caller's own 32,000
-    // characters and nothing more, so escaping must not decide whether it runs.
     const objective = '"'.repeat(32_000)
     const { report, validated } = await runFallback(objective)
 
@@ -190,8 +161,6 @@ describe('planner-failure fallback segments', () => {
       expect(planTask.acceptanceCriteria).toEqual([
         `Objective segment ${index + 1}/${many.plan.tasks.length} is carried out and supported by concrete evidence`,
       ])
-      // The segment says it is one piece of one goal, so a verifier can confirm
-      // the segment without standing in for the whole objective.
       expect(planTask.context).toContain('cannot establish that the whole objective was met')
     })
 
@@ -205,9 +174,6 @@ describe('planner-failure fallback segments', () => {
     const { report, config } = await runFallback(objective)
     expect(() => assertWorkflowReport(report, objective, config)).not.toThrow()
 
-    // Shift one character across the first boundary: the concatenation still
-    // reproduces the objective, but the segments are no longer what the splitter
-    // produced, so the report is not the fallback the script was asked to build.
     const shifted = structuredClone(report) as WorkflowReport
     const first = shifted.plan.tasks[0]!.objective
     const second = shifted.plan.tasks[1]!.objective
@@ -228,9 +194,6 @@ describe('planner-failure fallback segments', () => {
   })
 
   it('injects the host splitter into the script instead of a second copy', () => {
-    // The script realm cannot import host code, so the splitter is rendered into
-    // it. Both sides must agree on the segmentation for the same objective, which
-    // is what makes the report check exact.
     for (const objective of ['x'.repeat(8_001), surrogateHeavyObjective(9_000), 'a b c。'.repeat(2_000)]) {
       const fromHost = splitObjective(objective, TASK_TEXT_LIMIT)
       expect(fromHost.join('')).toBe(objective)

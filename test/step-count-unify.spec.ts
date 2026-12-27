@@ -1,10 +1,3 @@
-/**
- * 顶上句与卡住句用同一个步号（分支层）。
- *
- * 背景（114/256 轮结论）：真机造不出阻塞态（引擎收尾先补 cancelled 再写 run-end，
- * 留不下无结局行），所以阻塞态不断言真机，只直接构造无结局行断言卡住文案。
- * 本用例确定性、无网络：固定本地时钟基座，不依赖机器时区与外部服务。
- */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -50,16 +43,12 @@ function blockedRun(): ProgressRun {
 describe('step-count unify: headline and stuck use one step number', () => {
   it('blocked: the stuck sentence reads the same step the headline stands on', () => {
     const graph = bundle.DSH_WORKFLOW_PROGRESS.derivePanelGraph(blockedRun(), zh)
-    // WHY 同一口径：顶上句的 at 是读者站位（分支层），卡住句必须说同一处，
-    // 否则同一屏出现两个步号。114 轮结论：真机造不出阻塞态，用例直接构造无结局行。
     expect(graph.stuck).toBeDefined()
     expect(graph.headline.at).toBe(graph.stuck!.at)
     expect(graph.stuck).toEqual({ nodeId: 't1', at: 4, kind: 'blocked' })
   })
 
   it('failed: the verdict still comes from the whole card, but the number matches the headline', () => {
-    // WHY 失败态的“哪一次没过”必须看整卡（要看到被替代的重试），但报数用读者站位，
-    // 否则“第几步”与顶上句各说各话。
     const run: ProgressRun = {
       runId: 'r-failed-unify', name: 'x', anchorSeq: 1,
       members: [
@@ -75,7 +64,6 @@ describe('step-count unify: headline and stuck use one step number', () => {
   })
 
   it('rejected: the summary verdict already stands where the headline stands', () => {
-    // WHY 退回态 verdict 落在汇总盒，顶上句收尾时同样站在汇总盒，两处天然同层。
     const run: ProgressRun = {
       runId: 'r-rejected-unify', name: 'x', anchorSeq: 1,
       members: [
@@ -85,7 +73,6 @@ describe('step-count unify: headline and stuck use one step number', () => {
       details: [], stopReason: 'error',
     }
     const graph = bundle.DSH_WORKFLOW_PROGRESS.derivePanelGraph(run, zh)
-    // 无 summaryRejected 时不卡住：不断言具体数，只断言“要么不卡、要么同层”。
     if (graph.stuck !== undefined) expect(graph.headline.at).toBe(graph.stuck.at)
   })
 })

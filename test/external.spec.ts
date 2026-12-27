@@ -1,16 +1,7 @@
-/**
- * The foreign-child bridge (`src/external.ts`): pure rules, then the wiring on real sessions.
- *
- * Requirement (progress-page rework §3): a child another entrance opened — the `subagent`
- * tool, an agent team, a skill's headless run — must show up on the progress page with the
- * pictures it rendered, while a conversation that had no such child keeps the page it had.
- *
- * The test stays inside this repository's boundary: real `Session`, real
- * `appendPluginRecord`, real `foldProgressRuns`; the host's `session/event` feed is emitted
- * by hand (its dispatch belongs to DSH, not to this plugin), and no model or network is
- * involved.
- */
-import{ Session, SESSION_FORMAT_VERSION, appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import{ describe, expect, it } from 'vitest'
 import {
   EXTERNAL_SEQ_BASE,
@@ -44,7 +35,6 @@ import {
 import { setMode } from '../src/mode.js'
 import { foldProgressRuns } from '../src/progress-tab.js'
 
-/** The header of one subagent child, in the shape the harness writes it. */
 function childHeader(id: string, parentId: string) {
   return {
     version: SESSION_FORMAT_VERSION,
@@ -57,7 +47,6 @@ function childHeader(id: string, parentId: string) {
   }
 }
 
-/** Every plugin record one session log carries, in log order. */
 function recordsOf(session: Session) {
   const out: Array<{ type: string, data: Record<string, unknown> }> = []
   for (const event of session.ownEvents()) {
@@ -67,18 +56,9 @@ function recordsOf(session: Session) {
   return out
 }
 
-/**
- * A host whose `on` and `get('sessions')` are the two seams the bridge uses.
- *
- * `record` writes a progress record into a session the way the recorder does and then
- * relays it on the event feed, because a real `appendPluginRecord` publishes: the bridge
- * learns a conversation's open runs from the same feed it translates children from, and a
- * test that skipped the relay would be testing a bridge nobody runs.
- */
 function fakeHost() {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const sessions = new Map<string, Session>()
-  /** How many of each session's own records have already been published on the feed. */
   const published = new Map<string, number>()
   let publishing = false
   const ctx = {
@@ -99,16 +79,6 @@ function fakeHost() {
   const emit = (event: string, ...args: unknown[]) => {
     for (const handler of Array.from(listeners.get(event) ?? [])) handler(...args)
   }
-  /**
-   * Publish every record appended since the last pass, the way the real host does.
-   *
-   * A real `appendPluginRecord` reaches `session/event` like any other append, so the
-   * bridge sees its own `agent-start` row go by and claims that child id. A fake feed
-   * that only relayed hand-written records hid exactly that feedback: the in-memory
-   * `claimed` set stayed clean, the bridge kept translating a child it had already
-   * claimed, and the real machine dropped the title, the pictures and the real
-   * outcome of every translated child while these tests stayed green.
-   */
   const publish = () => {
     if (publishing) return
     publishing = true
@@ -140,7 +110,6 @@ function fakeHost() {
       publish()
     },
     publish,
-    /** Append a progress record to a session and relay it, as a real append would. */
     record(session: Session, type: string, data: Record<string, unknown>) {
       appendPluginRecord(session, type as never, data as never)
       publish()
@@ -190,10 +159,8 @@ describe('foreign-child bridge: pure rules', () => {
       },
     }
     expect(externalImagesOf({ ...meta, ...message }).map((image) => image.attachmentId)).toEqual(['a1', 'a2'])
-    // `/edit_image` writes its result as a user message: the blocks sit at the top level.
     const userBlock = { content:[{ type: 'image', attachment: { attachmentId: 'a3', mediaType: 'image/webp', bytes: 5, width: 3, height: 3 } }] }
     expect(externalImagesOf(userBlock).map((image) => image.attachmentId)).toEqual(['a3'])
-    // One attachment reported by two carriers is one picture.
     const both = {
       meta: { images:[{ attachment_id: 'a2', media_type: 'image/jpeg', bytes: 4, width: 2, height: 2 }] },
       ...message,
@@ -268,14 +235,14 @@ describe('foreign-child bridge: one live conversation', () => {
 
   function setUp() {
     const host = fakeHost()
-    const parent = Session.create('parent-1' as never)
+    const parent = createSession('parent-1' as never)
     host.sessions.set('parent-1', parent)
     const stop = installExternalBridge({ ctx: host.ctx, logger: { warn: () => {} }, label: () => LABEL })
     return{ host, parent, stop }
   }
 
   function child(host: ReturnType<typeof fakeHost>, id: string, parentId = 'parent-1') {
-    const session = Session.create(id as never, [], childHeader(id, parentId) as never)
+    const session = createSession(id, { header: childHeader(id, parentId) as never })
     host.sessions.set(id, session)
     return session
   }
@@ -295,7 +262,6 @@ describe('foreign-child bridge: one live conversation', () => {
     host.emit('session/event', kid, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
 
     const records = recordsOf(parent)
-    // No second run node: the child is one more row on the run the reader is looking at.
     expect(records.filter((record) => record.type === PROGRESS_RUN_START)).toHaveLength(1)
     const start = records.find((record) => record.type === PROGRESS_AGENT_START)
     expect(start?.data).toMatchObject({ runId: 'run-live', label: LABEL, phase: LABEL, childId: 'child-join' })
@@ -304,7 +270,6 @@ describe('foreign-child bridge: one live conversation', () => {
     expect(image?.data['images']).toEqual([
      { attachmentId: 'att-1', mediaType: 'image/png', bytes: 9, width: 3, height: 3, name: 'shot.png' },
     ])
-    // A joined run belongs to the workflow: this layer must not close it.
     expect(records.some((record) => record.type === PROGRESS_RUN_END)).toBe(false)
   })
 
@@ -357,11 +322,9 @@ describe('foreign-child bridge: one live conversation', () => {
     const { host, parent } = setUp()
     host.record(parent, PROGRESS_RUN_START, { runId: 'run-live-cache', name: '任务团队' })
 
-    // Sixty-four closed conversations are enough to pressure the bounded cache.
-    // None should displace the still-open run belonging to parent-1.
     for (let index = 0; index < EXTERNAL_SESSION_LIMIT; index += 1) {
       const otherId = `other-parent-${index}`
-      const other = Session.create(otherId as never)
+      const other = createSession(otherId as never)
       host.sessions.set(otherId, other)
       const runId = `other-run-${index}`
       host.record(other, PROGRESS_RUN_START, { runId, name: 'Other workflow' })
@@ -399,8 +362,6 @@ describe('foreign-child bridge: one live conversation', () => {
     host.emit('session/event', overflow, { type: 'turn/start', data: { turn: 1 } })
 
     host.emit('session/event', first, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
-    // The overflow child's later event may now be admitted, but the first child
-    // must not be resurrected as a second row when its settlement arrives.
     host.emit('session/event', overflow, { type: 'assistant/message', data: { content: [{ type: 'text', text: 'done' }] } })
 
     const records = recordsOf(parent)
@@ -434,7 +395,6 @@ describe('foreign-child bridge: one live conversation', () => {
   })
 
   it('skips a child this plugin opened itself, by either witness', () => {
-    // The registry the recorder fills.
     rememberOwnedChild('child-owned')
     const owned = setUp()
     const kid = child(owned.host, 'child-owned')
@@ -442,21 +402,17 @@ describe('foreign-child bridge: one live conversation', () => {
     owned.host.emit('session/event', kid, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
     expect(recordsOf(owned.parent)).toEqual([])
 
-    // The engine row seen on the feed before the child's first event.
     const seen = setUp()
     seen.host.record(seen.parent, PROGRESS_RUN_START, { runId: 'run-x', name: '任务团队' })
     seen.host.record(seen.parent, PROGRESS_AGENT_START, { runId: 'run-x', seq: 1, label: '执行', childId: 'child-seen' })
     const kid2 = child(seen.host, 'child-seen')
     seen.host.emit('session/event', kid2, { type: 'turn/start', data: { turn: 1 } })
-    // Only the recorder's own two rows exist: the bridge wrote nothing for this child.
     expect(recordsOf(seen.parent).filter((record) => record.type === PROGRESS_AGENT_START)).toHaveLength(1)
   })
 
   it('titles the row from the parent catalog even when the child message is envelope-only', () => {
     const { host, parent } = setUp()
     const kid = child(host, 'child-catalog-only')
-    // The parent records the catalog while spawning; the child's task message
-    // carries nothing but delegation envelope around the same task.
     host.emit('session/event', parent, {
       type: 'subagent/catalog',
       data: { version: 3, childId: 'child-catalog-only', mode: 'continuable', label: '做栏目录制管理页' },
@@ -481,11 +437,6 @@ describe('foreign-child bridge: one live conversation', () => {
   })
 
   it('keeps translating a child whose own row has already claimed it (real feed order)', async () => {
-    // The exact order one real machine run produced (2026-12-13, session-2562563f):
-    // the child's turn/start opens the row, the host publishes that `agent-start`
-    // back on the feed (which claims the child id), and only then do the parent's
-    // catalog and the child's own message arrive. Claiming is what a row does to its
-    // own child, so it must not stop the bridge from naming, picturing or settling it.
     const { host, parent } = setUp()
     const kid = child(host, 'child-real-order')
     host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
@@ -505,16 +456,12 @@ describe('foreign-child bridge: one live conversation', () => {
       },
     })
     host.emit('session/event', kid, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
-    // The catalog names the row from inside the parent's own publication, so it is
-    // written on a microtask, after that publication closes.
     await Promise.resolve()
 
     const records = recordsOf(parent)
     const titles = records.filter((record) => record.type === PROGRESS_AGENT_TITLE)
     expect(titles).toHaveLength(1)
     expect(titles[0]?.data).toMatchObject({ runId: externalRunId('child-real-order'), title: '查天气' })
-    // The row must settle from the child's own `turn/end`, not from its disposal —
-    // a disposal-settled row reports `failed` no matter how the work really ended.
     const ends = records.filter((record) => record.type === PROGRESS_AGENT_END)
     expect(ends).toHaveLength(1)
     expect(ends[0]?.data).toMatchObject({ outcome: 'completed' })
@@ -528,8 +475,6 @@ describe('foreign-child bridge: one live conversation', () => {
       type: 'subagent/catalog',
       data: { version: 3, childId: 'child-same-tick', mode: 'continuable', label: '查天气' },
     })
-    // The task message is translated synchronously; it must not steal the name the
-    // catalog already queued, even though its own write happens on a later tick.
     host.emit('session/event', kid, {
       type: 'user/message',
       data: { role: 'user', content: [{ type: 'text', text: '查一下新加坡今天的天气' }] },
@@ -543,20 +488,14 @@ describe('foreign-child bridge: one live conversation', () => {
 
   it('writes one row per engine child even when its first event beats every claim (panel-fixes-37 race)', () => {
     const raced = setUp()
-    // The run the reader is watching, as the ffba6eca sample had it open.
     raced.host.record(raced.parent, PROGRESS_RUN_START,{  runId: 'run-37', name: '任务团队' })
-    // The twin engine starts spawning under this parent: the window opens before the child exists.
     rememberPendingEngineSpawn('parent-1')
     expect(hasPendingEngineSpawn('parent-1')).toBe(true)
     const kid = child(raced.host, 'af937915-253b-43d0-b135-38f9bafaab51')
-    // The child's first event arrives while the activation is still in flight — the race the
-    // sample logged: the bridge used to answer it with a 外部子代理 row of its own.
     raced.host.emit('session/event', kid,{  type: 'turn/start', data:{  turn: 1 } })
-    // The receipt names the child: the engine claims it and the window closes.
     rememberOwnedChild('af937915-253b-43d0-b135-38f9bafaab51')
     releasePendingEngineSpawn('parent-1')
     expect(hasPendingEngineSpawn('parent-1')).toBe(false)
-    // The child keeps talking, then the engine's own row lands with the real label.
     raced.host.emit('session/event', kid,{  type: 'turn/end', data:{  turn: 1, reason:{  kind: 'completed' } } })
     raced.host.record(raced.parent, PROGRESS_AGENT_START, {
       runId: 'run-37', seq: 1, label: '执行', childId: 'af937915-253b-43d0-b135-38f9bafaab51',
@@ -564,7 +503,6 @@ describe('foreign-child bridge: one live conversation', () => {
     const starts = recordsOf(raced.parent).filter((record) => record.type === PROGRESS_AGENT_START)
     expect(starts).toHaveLength(1)
     expect(starts[0]?.data).toMatchObject({ runId: 'run-37', seq: 1, label: '执行', childId: 'af937915-253b-43d0-b135-38f9bafaab51' })
-    // No settle of the bridge's own may exist either: the race wrote its failed 外部子代理 end.
     expect(recordsOf(raced.parent).some((record) => record.type === 'plugin:dsh-workflow/progress/agent-end')).toBe(false)
   })
 
@@ -604,11 +542,9 @@ describe('foreign-child bridge: one live conversation', () => {
   it('still writes a truly foreign child that spoke during an engine spawn window', () => {
     const mixed = setUp()
     rememberPendingEngineSpawn('parent-1')
-    // A tool-spawned child, not the engine's: it first speaks inside the window.
     const foreign = child(mixed.host, 'child-tool')
     mixed.host.emit('session/event', foreign,{  type: 'turn/start', data:{  turn: 1 } })
     releasePendingEngineSpawn('parent-1')
-    // The window is closed; the child's next event opens its row and the turn settles it.
     mixed.host.emit('session/event', foreign, {
       type: 'user/message',
       data:{  role: 'user', content:[{ type: 'text', text: '继续' }] },
@@ -623,13 +559,12 @@ describe('foreign-child bridge: one live conversation', () => {
 
   it('ignores a top-level session, and a child whose parent cannot be reached', () => {
     const{ host, parent } = setUp()
-    const top = Session.create('top-level' as never)
+    const top = createSession('top-level' as never)
     host.sessions.set('top-level', top)
     host.emit('session/event', top, { type: 'turn/start', data: { turn: 1 } })
     expect(recordsOf(top)).toEqual([])
     expect(recordsOf(parent)).toEqual([])
-    // A child whose parent is not live has nowhere to write: appending needs a real session.
-    const orphan = Session.create('child-orphan' as never, [], childHeader('child-orphan', 'missing-parent') as never)
+    const orphan = createSession('child-orphan', { header: childHeader('child-orphan', 'missing-parent') as never })
     host.sessions.set('child-orphan', orphan)
     host.emit('session/event', orphan, { type: 'turn/start', data: { turn: 1 } })
     expect(recordsOf(orphan)).toEqual([])
@@ -689,7 +624,6 @@ describe('foreign-child bridge: one live conversation', () => {
     stop()
     expect(host.listenerCount('session/event')).toBe(0)
     expect(host.listenerCount('session/disposed')).toBe(0)
-    // A post-dispose event reaches nobody and writes nothing.
     const kid = child(host, 'child-after')
     host.emit('session/event', kid, { type: 'turn/start', data: { turn: 1 } })
     expect(recordsOf(kid)).toEqual([])

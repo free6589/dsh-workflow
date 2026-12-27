@@ -1,44 +1,3 @@
-/**
- * Versioned checkpoint schema for workflow runs.
- *
- * A checkpoint is a bounded, verifiable snapshot of one workflow run: what was
- * asked (run/plan), what ran (tasks/agents/stages), what was proven (evidence),
- * where it ran (git), when (time), and the smallest context a fresh agent needs
- * to resume it (min-context). The writer in `./writer.js` turns a checkpoint
- * into one atomic, checksummed JSON file; this module owns the data contract.
- *
- * Integration points (documented engine hooks, read-only from this module):
- *
- * - Run identity and watchdog state come from the run lifecycle in
- *   `src/run.ts` (`ActiveRunInfo`, the t47 deadline watchdog) and the plugin
- *   disposal path (`ActiveState.unloadedAt`, shutdown signals).
- * - Task/agent rows mirror the report structures in `src/types.ts`
- *   (`TaskReport`, `RouteTrailEntry`, `ConfirmedEvidence`) so a checkpoint can
- *   be built from a `WorkflowReport` without reinterpreting anything.
- * - The run itself is started through `ctx.workflowEngine.start` (see
- *   `docs/ARCHITECTURE.md` §16) and child work is created through the engine's
- *   `agent()` hook; stage rows are meant to be recorded from those lifecycle
- *   events by a later integration task. This module never calls the engine.
- *
- * Limits policy: the checkpoint *records* whatever limits a run actually used —
- * except that a row outside the documented engine-hook contract is **refused**,
- * because a checkpoint is the artifact a later run is re-driven from and must not
- * be able to describe a run the plugin would never start. The contract is
- * default concurrency 10 / hard maximum 100 and retries default 1 / hard maximum 3
- * (AGENTS.md "Architecture invariants", D-003); it is pinned once in
- * {@link ENGINE_HOOK_LIMITS}, which derives from `HARD_LIMITS` in `src/config.ts`
- * so the accepted configuration and the recorded contract cannot drift apart.
- * The read side (`assertCheckpoint`) stays lenient on purpose: a file written by
- * an older build, when the config cap was wider, must still be readable, and
- * {@link limitContractViolations} names what is out of envelope for a caller that
- * wants to report it.
- *
- * Secrets: every free-text field passes through `redactSecrets` at build time
- * (see `src/redact.ts`). Field-level wholesale redaction (`redactDeep`) is
- * deliberately NOT used because it would blank structural fields such as
- * `sessionId` whose *names* look sensitive; only free text carries untrusted
- * content in this schema.
- */
 
 import { createHash } from 'node:crypto'
 import { DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_TASKS, FIXED_MAX_RETRIES, HARD_LIMITS } from '../config.js'
@@ -46,95 +5,42 @@ import { normalizeWritesPaths } from '../paths.js'
 import { redactSecrets } from '../redact.js'
 import type { RoleName } from '../types.js'
 
-/** Schema version written into every checkpoint and checked on read. */
 export const CHECKPOINT_VERSION = 'dsh-workflow.checkpoint/v1'
 
-/**
- * Hard ceilings for checkpoint fields. They bound the file so a noisy run
- * cannot grow a checkpoint without limit, and the reader refuses anything
- * larger than {@link CHECKPOINT_LIMITS.maxBytes} before parsing it.
- */
 export const CHECKPOINT_LIMITS = {
-  /**
-   * Maximum whole-file size accepted by writer and reader — a *file* bound, not
-   * a payload bound. A sealed file is the canonical payload plus its `integrity`
-   * record, which is 122 fixed bytes plus the decimal digits of the byte count
-   * (129 bytes at a 7-digit count), so the legal payload tops out at 1,048,447
-   * rather than here. {@link sealCheckpoint} on its own still seals a payload up
-   * to `maxBytes` in memory; `writeCheckpoint` is what refuses the file that
-   * would result. Pinned by `test/checkpoint-bound.spec.ts`.
-   */
   maxBytes: 1_048_576,
-  /** Maximum characters of the run objective and the min-context objective. */
   objectiveChars: 4_000,
-  /** Maximum characters of a cancel/cause line. */
   causeChars: 600,
-  /** Maximum characters of a task title. */
   titleChars: 600,
-  /** Maximum characters of an error or failure reason. */
   errorChars: 1_000,
-  /** Maximum characters of one acceptance criterion. */
   criterionChars: 600,
-  /** Maximum characters of one evidence claim. */
   claimChars: 1_000,
-  /** Maximum characters of one evidence locator. */
   locatorChars: 400,
-  /** Maximum characters of the min-context digest (carry-over scale, src/carryover.ts). */
   digestChars: 12_000,
-  /** Maximum characters of a git branch name. */
   branchChars: 200,
-  /** Maximum characters of a run id and a session id. */
   idChars: 120,
-  /** Maximum characters of a route label. */
   routeChars: 200,
-  /** Maximum rows in the min-context digest per section. */
   digestRows: 64,
-  /** Maximum declared write paths per plan task (mirrors WRITE_PATH_LIMITS.items). */
   writesPathItems: 16,
-  /** Maximum characters of one declared write path (mirrors WRITE_PATH_LIMITS.chars). */
   writesPathChars: 300,
-  /** Maximum plan tasks and task-state rows. */
   maxTasks: 128,
-  /** Maximum agent-call rows. */
   maxAgents: 512,
-  /** Maximum stage rows. */
   maxStages: 16,
-  /** Maximum evidence rows. */
   maxEvidence: 1_024,
-  /** Maximum recorded attempts per task (config ceiling is 3 retries + 1). */
   attemptsCeiling: 16,
-  /** Structural ceiling for recorded limit numbers (matches config's 1e6 backstop). */
   countCeiling: 1_000_000,
-  /**
-   * Structural ceiling for millisecond durations and timeouts. Accepts 0
-   * (unlimited) and any configured timeoutMs up to MAX_SAFE_INTEGER, so a
-   * checkpoint records the configured deadline honestly instead of refusing
-   * or clamping it.
-   */
   msCeiling: Number.MAX_SAFE_INTEGER,
 } as const
 
-/**
- * The documented engine-hook contract for run limits (AGENTS.md architecture
- * invariants; the task brief repeats it verbatim), derived from the single
- * declaration in `src/config.ts` so `HARD_LIMITS.maxConcurrency` /
- * `HARD_LIMITS.maxRetries` and the numbers `buildCheckpoint` refuses are the same
- * pair by construction. A value outside this envelope is refused by the writer
- * (`buildCheckpoint`) and reported by `limitContractViolations`; the reader still
- * accepts it, so a checkpoint written by an older, wider build stays readable.
- */
 export const ENGINE_HOOK_LIMITS = {
   maxConcurrency: { default: DEFAULT_MAX_CONCURRENCY, max: HARD_LIMITS.maxConcurrency },
   maxRetries: { default: FIXED_MAX_RETRIES, max: HARD_LIMITS.maxRetries },
 } as const
 
-/** Run/stage status. `cancelled` covers caller cancel and plugin unload (t14). */
 export type CheckpointStatus = 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
 
-/** Task status. The first two are in-flight states, the rest are terminal. */
 export type CheckpointTaskStatus = 'pending' | 'running' | 'verified' | 'failed' | 'cancelled'
 
-/** Where a plan came from (mirrors `PlanReport.source` in src/types.ts). */
 export type CheckpointPlanSource = 'caller' | 'planner' | 'fallback' | 'unavailable'
 
 const RUN_STATUSES: readonly CheckpointStatus[] = ['running', 'completed', 'partial', 'failed', 'cancelled']
@@ -146,28 +52,18 @@ export type CheckpointPhase = (typeof PHASE_NAMES)[number]
 const AGENT_OUTCOMES: readonly ('ok' | 'failed')[] = ['ok', 'failed']
 const MIN_CONTEXT_SOURCES: readonly ('auto' | 'caller')[] = ['auto', 'caller']
 
-/** One run identity. Mirrors `ActiveRunInfo` in src/run.ts. */
 export interface CheckpointRun {
   runId: string
   sessionId?: string
-  /**
-   * The run's durable task identity — the engine run's `meta.name`, which is what
-   * `src/run.ts` also hands the memory archiver (`adopt(id, name)`), redacted and
-   * bounded here. `runId` is engine-generated and means nothing outside the
-   * process that produced it; this label is what lets a later reader tie the file
-   * back to the task that was asked for.
-   */
   name?: string
   objective: string
   status: CheckpointStatus
   cause?: string
 }
 
-/** One planned task, echoed for audit (mirrors `TaskReport.writesPaths`). */
 export interface CheckpointPlanTask {
   id: string
   title: string
-  /** Normalized declared write paths; `null` = the plan did not say (U-4). */
   writesPaths: string[] | null
 }
 
@@ -181,12 +77,10 @@ export interface CheckpointTask {
   id: string
   title: string
   status: CheckpointTaskStatus
-  /** Attempt count so far (1 = initial attempt only). */
   attempts: number
   error?: string
 }
 
-/** One recorded child call (mirrors `RouteTrailEntry` in src/types.ts). */
 export interface CheckpointAgent {
   role: RoleName
   outcome: 'ok' | 'failed'
@@ -199,23 +93,10 @@ export interface CheckpointAgent {
   durationMs?: number
 }
 
-/**
- * One child call that was still running when the checkpoint was written.
- *
- * Round 70: an unload used to leave nothing behind about the children it cut —
- * `agents` only ever held settled calls, so "what was in flight and where had it
- * got to" lived in the process that was being torn down. A resume needs exactly
- * that: the engine child id (so a later reader can look the child up in the
- * session store) and the last step the host observed for it.
- */
 export interface CheckpointInFlight {
-  /** Engine `agent()` sequence number within the run. */
   seq: number
-  /** Engine child session id, when the `agent-start` payload carried one. */
   childId?: string
-  /** Last host-observed step: the child's phase header, or its label. */
   lastStep: string
-  /** Plan task the call belonged to, when the phase names one. */
   taskId?: string
   startedAtMs?: number
 }
@@ -228,7 +109,6 @@ export interface CheckpointStage {
   error?: string
 }
 
-/** One evidence row (mirrors `ConfirmedEvidence`, plus a locator). */
 export interface CheckpointEvidence {
   taskId: string
   criterion: string
@@ -238,7 +118,6 @@ export interface CheckpointEvidence {
 
 export interface CheckpointGit {
   branch?: string
-  /** Commit sha, 7–64 hex characters. */
   head?: string
   dirty: boolean
   ahead?: number
@@ -252,11 +131,6 @@ export interface CheckpointTime {
   deadlineAtMs?: number
 }
 
-/**
- * Minimal context to resume the run. `auto` digests are compiled by
- * {@link buildMinContextDigest}; `caller` digests are supplied by the caller
- * and only redacted and bounded here.
- */
 export interface CheckpointMinContext {
   objective: string
   digest: string
@@ -270,7 +144,6 @@ export interface CheckpointLimits {
   timeoutMs?: number
 }
 
-/** Watchdog state from the run lifecycle (deadline timer, cancellation). */
 export interface CheckpointWatchdog {
   deadlineHit: boolean
   cancelled: boolean
@@ -281,11 +154,9 @@ export interface CheckpointWatchdog {
 export interface CheckpointIntegrity {
   algorithm: 'sha256'
   checksum: string
-  /** Byte length of the canonical payload the checksum covers. */
   bytes: number
 }
 
-/** A complete checkpoint. `integrity` is added by {@link sealCheckpoint}. */
 export interface WorkflowCheckpoint {
   version: typeof CHECKPOINT_VERSION
   run: CheckpointRun
@@ -293,11 +164,6 @@ export interface WorkflowCheckpoint {
   tasks: CheckpointTask[]
   agents: CheckpointAgent[]
   stages: CheckpointStage[]
-  /**
-   * Child calls still running at write time. Optional: a checkpoint written by an
-   * older build has no such section, and an ordinary run with everything settled
-   * leaves it out rather than writing an empty array.
-   */
   inFlight?: CheckpointInFlight[]
   evidence: CheckpointEvidence[]
   git: CheckpointGit
@@ -308,14 +174,12 @@ export interface WorkflowCheckpoint {
   integrity?: CheckpointIntegrity
 }
 
-/** Build-time input. Absent sections get safe defaults; text is redacted and bounded. */
 export interface CheckpointInput {
   run: {
     runId: string
     objective: string
     status: CheckpointStatus
     sessionId?: string
-    /** Durable task identity (`run.meta.name`), redacted and bounded at build time. */
     name?: string
     cause?: string
   }
@@ -336,22 +200,15 @@ export interface CheckpointInput {
     durationMs?: number
   }[]
   stages?: { phase: CheckpointPhase; status: CheckpointStatus; startedAtMs?: number; endedAtMs?: number; error?: string }[]
-  /** Calls still running at write time (unload/cancel checkpoints). */
   inFlight?: { seq: number; childId?: string; lastStep: string; taskId?: string; startedAtMs?: number }[]
   evidence?: { taskId: string; criterion: string; claim: string; locator?: string }[]
   git?: { branch?: string; head?: string; dirty: boolean; ahead?: number; behind?: number }
   time?: { startedAtMs?: number; updatedAtMs?: number; durationMs?: number; deadlineAtMs?: number }
   minContext?: { objective?: string; digest: string }
-  /**
-   * Limits the run used. Every field is optional: an omitted one is recorded as
-   * the documented contract default ({@link ENGINE_HOOK_LIMITS} / `maxTasks` 10)
-   * rather than as a zero the writer would then have to refuse.
-   */
   limits?: Partial<CheckpointLimits>
   watchdog?: { deadlineHit?: boolean; cancelled?: boolean; deadlineMs?: number; cancelReason?: string }
 }
 
-/** Why a checkpoint operation failed. `reason` drives test and caller branching. */
 export class CheckpointError extends Error {
   readonly reason: 'invalid' | 'too-large' | 'integrity' | 'io'
   constructor(reason: CheckpointError['reason'], message: string) {
@@ -361,9 +218,6 @@ export class CheckpointError extends Error {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * Validation helpers (same style as the private helpers in src/report.ts)
- * ------------------------------------------------------------------ */
 
 function record(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -409,15 +263,7 @@ function inRange(value: number, min: number, max: number, path: string): number 
   return value
 }
 
-/* ------------------------------------------------------------------ *
- * Redaction and bounding (build side)
- * ------------------------------------------------------------------ */
 
-/**
- * Redact, then bound one free-text field. The cut is surrogate-safe (never
- * leaves half of a code point at the boundary) and appends an explicit `…`
- * instead of a silent cut.
- */
 function text(value: unknown, max: number, path: string): string {
   const redacted = redactSecrets(string(value, path))
   if (redacted.length <= max) return redacted
@@ -427,15 +273,6 @@ function text(value: unknown, max: number, path: string): string {
   return `${redacted.slice(0, cut)}…`
 }
 
-/* ------------------------------------------------------------------ *
- * Canonical JSON, checksum, sealing
- * ------------------------------------------------------------------ */
-/**
- * Deterministic JSON: object keys sorted, `undefined` fields dropped, arrays
- * in order. The checksum is computed over this form, so two structurally
- * equal checkpoints always produce the same bytes regardless of key insertion
- * order or property presence of `undefined` placeholders.
- */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(canonical(value, 0))
 }
@@ -470,17 +307,12 @@ function sha256Hex(payload: string): string {
   return createHash('sha256').update(payload, 'utf8').digest('hex')
 }
 
-/** Copy of the checkpoint without the `integrity` field. */
 export function stripIntegrity(checkpoint: WorkflowCheckpoint): WorkflowCheckpoint {
   const { integrity: _omitted, ...rest } = checkpoint
   void _omitted
   return rest
 }
 
-/**
- * Compute and attach the integrity record. Throws `too-large` when the
- * canonical payload alone already exceeds {@link CHECKPOINT_LIMITS.maxBytes}.
- */
 export function sealCheckpoint(checkpoint: WorkflowCheckpoint): WorkflowCheckpoint {
   const payload = canonicalJson(stripIntegrity(checkpoint))
   const bytes = Buffer.byteLength(payload, 'utf8')
@@ -490,10 +322,6 @@ export function sealCheckpoint(checkpoint: WorkflowCheckpoint): WorkflowCheckpoi
   return { ...checkpoint, integrity: { algorithm: 'sha256', checksum: sha256Hex(payload), bytes } }
 }
 
-/**
- * Recompute the checksum over the canonical payload and compare it with the
- * stored integrity record. Pure; the file reader wraps this with IO errors.
- */
 export function verifyCheckpointIntegrity(checkpoint: WorkflowCheckpoint): { ok: boolean; detail?: string } {
   if (checkpoint.integrity === undefined) return { ok: false, detail: 'checkpoint carries no integrity record' }
   const payload = canonicalJson(stripIntegrity(checkpoint))
@@ -511,16 +339,7 @@ export function verifyCheckpointIntegrity(checkpoint: WorkflowCheckpoint): { ok:
   return { ok: true }
 }
 
-/* ------------------------------------------------------------------ *
- * Min-context digest
- * ------------------------------------------------------------------ */
 
-/**
- * Compile the smallest context a fresh agent needs to resume the run:
- * objective, plan state, confirmed evidence, and open/uncertain rows. Pure and
- * deterministic — no clock, no randomness — and bounded by
- * {@link CHECKPOINT_LIMITS.digestChars} with an explicit truncation marker.
- */
 export function buildMinContextDigest(input: {
   objective: string
   tasks: readonly { id: string; title: string; status: CheckpointTaskStatus }[]
@@ -558,11 +377,7 @@ export function buildMinContextDigest(input: {
   return digest
 }
 
-/* ------------------------------------------------------------------ *
- * Build
- * ------------------------------------------------------------------ */
 
-/** Build a validated, redacted, bounded checkpoint (without integrity). */
 export function buildCheckpoint(input: CheckpointInput, now: number = Date.now()): WorkflowCheckpoint {
   if (!Number.isSafeInteger(now)) throw new CheckpointError('invalid', 'checkpoint clock value must be a safe integer')
   const runId = text(input.run.runId, CHECKPOINT_LIMITS.idChars, 'run.runId')
@@ -575,10 +390,6 @@ export function buildCheckpoint(input: CheckpointInput, now: number = Date.now()
     status: enumeration(input.run.status, RUN_STATUSES, 'run.status'),
     objective: text(input.run.objective, CHECKPOINT_LIMITS.objectiveChars, 'run.objective'),
     ...(input.run.sessionId === undefined ? {} : { sessionId: text(input.run.sessionId, CHECKPOINT_LIMITS.idChars, 'run.sessionId') }),
-    // The durable task identity is free text like any other, so it is redacted and
-    // bounded here rather than trusted from the caller — and it is the one field
-    // that is also trimmed: it is a label, not content, so padding is never
-    // meaningful and `"   "` must mean "no name" rather than an empty label.
     ...runName === undefined ? {} : { name: runName },
     ...(input.run.cause === undefined ? {} : { cause: text(input.run.cause, CHECKPOINT_LIMITS.causeChars, 'run.cause') }),
   }
@@ -634,8 +445,6 @@ export function buildCheckpoint(input: CheckpointInput, now: number = Date.now()
     }
   })
 
-  // In-flight rows are dropped from the payload when there are none: an ordinary
-  // checkpoint keeps the shape it had before this section existed.
   const inFlight: CheckpointInFlight[] = (input.inFlight ?? []).slice(0, CHECKPOINT_LIMITS.maxAgents).map((row, index) => {
     const path = `inFlight[${index}]`
     return {
@@ -687,10 +496,6 @@ export function buildCheckpoint(input: CheckpointInput, now: number = Date.now()
         source: 'caller',
       }
 
-  // Limits: a field the caller left out is *omitted*, so the schema defaults
-  // ({@link ENGINE_HOOK_LIMITS}) apply. Coercing an absent value to 0 here would
-  // produce a row the contract refuses, which is how a recorder created without
-  // limits used to fail every single write.
   const rawLimits = {
     maxConcurrency: inRange(integer(input.limits?.maxConcurrency ?? ENGINE_HOOK_LIMITS.maxConcurrency.default, 'limits.maxConcurrency'), 1, CHECKPOINT_LIMITS.countCeiling, 'limits.maxConcurrency'),
     maxRetries: inRange(integer(input.limits?.maxRetries ?? ENGINE_HOOK_LIMITS.maxRetries.default, 'limits.maxRetries'), 0, CHECKPOINT_LIMITS.countCeiling, 'limits.maxRetries'),
@@ -738,15 +543,7 @@ function validateHead(value: string): string {
   return head
 }
 
-/* ------------------------------------------------------------------ *
- * Assert (read side): strict validation, no mutation, no re-bounding
- * ------------------------------------------------------------------ */
 
-/**
- * Validate an unknown value as a checkpoint. Used by the file reader after
- * JSON.parse; it never repairs anything — a field over its bound means the
- * file was not written by this module, and the read fails.
- */
 export function assertCheckpoint(value: unknown): WorkflowCheckpoint {
   const root = record(value, '')
   const version = string(root['version'], 'version')
@@ -927,16 +724,6 @@ export function assertCheckpoint(value: unknown): WorkflowCheckpoint {
     integrity = {
       algorithm,
       checksum,
-      // `bytes` counts the payload the *writer* accepted, so the only bound it
-      // can honestly have is the writer's own: `maxBytes`. `countCeiling` bounds
-      // row counts, not payload size — checking it here refused every legal
-      // payload between 1,000,000 and the largest the writer can produce, which
-      // sealed and wrote fine and then read back as `invalid`. That largest
-      // payload is not `maxBytes`: `maxBytes` bounds the *file*, and a sealed file
-      // carries the integrity record — 122 bytes plus the decimal digits of the
-      // byte count — so the writer's ceiling for the payload itself is 1,048,447
-      // (a 7-digit count, i.e. a 129-byte record). Pinned by
-      // `test/checkpoint-schema.spec.ts`.
       bytes: inRange(integer(raw['bytes'], 'integrity.bytes'), 1, CHECKPOINT_LIMITS.maxBytes, 'integrity.bytes'),
     }
   }
@@ -959,16 +746,7 @@ export function assertCheckpoint(value: unknown): WorkflowCheckpoint {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * Documented limit contract
- * ------------------------------------------------------------------ */
 
-/**
- * Compare recorded limits against the documented engine-hook contract
- * ({@link ENGINE_HOOK_LIMITS}). Returns one human-readable violation per
- * out-of-envelope value; an empty list means the run matched the contract.
- * This never throws and never blocks a write — it is a reporting aid.
- */
 export function limitContractViolations(limits: Pick<CheckpointLimits, 'maxConcurrency' | 'maxRetries'>): string[] {
   const violations: string[] = []
   const { maxConcurrency, maxRetries } = ENGINE_HOOK_LIMITS

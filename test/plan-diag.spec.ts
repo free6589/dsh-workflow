@@ -5,23 +5,6 @@ import { buildWorkflowRequest, WORKFLOW_SCRIPT } from '../src/script.js'
 import { execution, verification } from './fixtures.js'
 import { roleOf, runWorkflowScript, taskFromPrompt, type ScriptAgent } from './helpers.js'
 
-/**
- * A rejected planned task says which field broke it.
- *
- * `normalizeTask` refuses a malformed task for a long list of reasons, and every
- * one of them used to be reported as the same sentence - "wave 1 task 1 is not a
- * valid task" - which told a planner (and a reader of the report) nothing it
- * could fix. Each refusal now carries a cause that names the field and the
- * reason, and the plan shape supplies the position: "wave 2 task 1: ..." for a
- * wave plan, "task 3: ..." for a flat one.
- *
- * These cases drive the *real* generated script through the VM harness
- * (`test/helpers.ts`), so what they assert is the message a run really puts in
- * `report.plan.error` and in the Plan entry of `report.errors` - not a
- * restatement of the source. One case per distinguishable refusal, and every
- * case also proves the run still degrades to a validated fallback report: the
- * message changed, the set of accepted and rejected plans did not.
- */
 
 const OBJECTIVE = 'Ship the two-wave plan'
 
@@ -34,7 +17,6 @@ function args(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   return { ...request.args, ...overrides }
 }
 
-/** One planner-shaped task, as the planner model writes it. */
 function planTask(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id,
@@ -48,12 +30,10 @@ function planTask(id: string, extra: Record<string, unknown> = {}): Record<strin
   }
 }
 
-/** A plan object in the shape the planner may return. */
 function plan(waves: unknown[][]): Record<string, unknown> {
   return { waves }
 }
 
-/** An agent that answers the planner with `planned`, then verifies every task. */
 function scripted(planned: unknown): ScriptAgent {
   return async (prompt, options) => {
     const role = roleOf(options.label)
@@ -65,11 +45,8 @@ function scripted(planned: unknown): ScriptAgent {
 }
 
 interface RejectionCase {
-  /** What the case breaks, for the test name. */
   label: string
-  /** The plan the planner answers with. */
   planned: unknown
-  /** The position and the field, as the report must spell them. */
   expected: RegExp
 }
 
@@ -245,12 +222,8 @@ describe('a rejected planned task names the position and the field', () => {
   for (const testCase of cases) {
     it(`rejects ${testCase.label}`, async () => {
       const run = await runWorkflowScript(WORKFLOW_SCRIPT, args(), scripted(testCase.planned))
-      // Fail-closed: the bad plan is refused whole and the run degrades to the
-      // fallback plan, which still produces a validated report.
       expect(run.report.plan.source).toBe('fallback')
       expect(run.report.plan.error).toMatch(testCase.expected)
-      // The rejection travels into the report's own error list verbatim, so a
-      // reader (and the gate's failure summary) sees which field broke the plan.
       const planError = run.report.errors.find(entry => entry.phase === 'Plan')
       expect(planError?.message).toBe(run.report.plan.error)
       expect(planError?.message).toMatch(testCase.expected)
@@ -278,7 +251,6 @@ describe('a rejected flat plan names the task and the field', () => {
       const run = await runWorkflowScript(WORKFLOW_SCRIPT, args(), scripted(testCase.planned))
       expect(run.report.plan.source).toBe('fallback')
       expect(run.report.plan.error).toMatch(testCase.expected)
-      // The flat shape has no waves: the position must not borrow a wave prefix.
       expect(run.report.plan.error).not.toContain('wave ')
       const planError = run.report.errors.find(entry => entry.phase === 'Plan')
       expect(planError?.message).toBe(run.report.plan.error)
@@ -294,8 +266,6 @@ describe('a resubmitted plan does not inherit the previous rejection', () => {
       const role = roleOf(options.label)
       if (role === 'planner') {
         plannerCalls += 1
-        // First answer is missing its criteria; the resubmit is valid. The cause
-        // of the first refusal must not survive into this run's report.
         return plannerCalls === 1
           ? plan([[planTask('a', { acceptanceCriteria: [] })]])
           : plan([[planTask('a')]])

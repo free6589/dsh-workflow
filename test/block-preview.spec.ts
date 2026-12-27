@@ -1,15 +1,3 @@
-/**
- * 预览面（`src/block/preview.ts` + `src/block/approval.ts`）的不变量：
- *
- * - `splitHash` 只由规范化后的切分决定：同一切分逐字节同 hash，任何字段改动都变 hash；
- * - `startBlock` 四道校验顺序固定（存在 → 未过期 → 切分未变 → 逐字点头 → approved）；
- * - 同一 split 重复 start 只落一行，返回同一个 `blockId`；
- * - `verify`（监工开关）随块行走但不进 `splitHash`：它落进块行、断点续跑读得回来，
- *   改它不算改单子，没给就不写这个键；
- * - `render` 是给人看的一单（含块标题，末行叫人回「确认」），`dispatchEnvelope` 是一行。
- *
- * 每个用例都在 `.tmp/` 下的临时目录里跑，绝不碰真实 `$DSH_HOME`。
- */
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -48,7 +36,6 @@ function freshDir(): string {
   return mkdtempSync(join(scratchRoot, `case-${caseNo}-`))
 }
 
-/** 2026-01-01T00:00:00.000Z — a fixed clock, so every timestamp assertion is exact. */
 const T0 = 1_767_225_600_000
 
 beforeEach(() => {
@@ -558,8 +545,6 @@ describe('startBlock 落块', () => {
       at: new Date(T0 + 1_000).toISOString(),
     })
 
-    // The kind a row was written with before this one existed still validates and reads:
-    // no migration, and the row's own bytes are not rewritten to mention the new kind.
     const olderDir = freshDir()
     await startBlock(startInput(previewBlocks(previewInput())), { dir: olderDir })
     const olderRows = await readBlockRows({ dir: olderDir })
@@ -637,7 +622,6 @@ describe('verify 随块行走（不进 splitHash）', () => {
     if (row === undefined) throw new Error('no row written')
     expect(row.id).toBe(result.blockId)
     expect(row.verify).toEqual({ blockSupervisor: false })
-    // rowHash 覆盖整行（含 verify），能读回来就说明行内 hash 也对得上。
     expect(rowHashOf(row)).toBe(row.rowHash)
   })
 
@@ -682,7 +666,6 @@ describe('verify 随块行走（不进 splitHash）', () => {
       startInput(previewBlocks(previewInput({ verify: { blockSupervisor: false } }))),
       { dir },
     )
-    // 第二次带着相反的开关、走的是同一 split（同 hash），只该拿到旧块。
     const second = await startBlock(
       startInput(previewBlocks(previewInput({ verify: { blockSupervisor: true } }))),
       { dir },

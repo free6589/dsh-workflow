@@ -1,49 +1,15 @@
 #!/usr/bin/env node
-// Clone a DSH profile directory into a throw-away $DSH_HOME, faithfully enough that the
-// clone boots, and refuse to hand out a clone that is silently broken or that carries
-// credentials.
-//
-// Why this exists: `cp -a` is not a profile clone. Two things break, both silently.
-//
-// 1. Link-relative dependencies. A pnpm-managed profile stores `link:` and `file:`
-//    dependencies as paths **relative to the profile directory**, so a byte-identical
-//    copy at a different depth leaves dangling symlinks. DSH does not degrade gracefully:
-//    `dsh plugin --profile <clone> list` aborts with "cannot resolve profile bundle ...",
-//    and `--dump-config` drops the bundle row with only a one-line warning. Observed on
-//    the `web` profile: `dsh-system-prompt-design` and `dsh-token-usage` point at
-//    `../../../../projects_mine/<repo>`, which resolves from `~/.dsh/profiles/web/` and
-//    nowhere else.
-//
-// 2. Secrets in profile config. A live profile's `cordis.patch.yml` can hold literal API
-//    keys (plugin channel secrets). Copying it verbatim mints a second copy of the
-//    credential in a directory nobody audits. So credential-shaped values in profile-owned
-//    files are redacted on the way in, and the redaction is proved: the clone must equal
-//    the source *after* the declared redactions, byte for byte.
-//
-// Usage:
-//   node scripts/clone-profile.mjs --src ~/.dsh/profiles/web --home .tmp/x/dsh-home \
-//     --name web-clone [--force] [--report <path>] [--skip-copy-logs] [--keep-secrets]
-//
-// Exit codes: 0 ok, 1 verification failed, 2 usage/refusal.
 
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
-/** Files whose byte content defines "the same profile" for parity purposes. */
 const PARITY_FILES = ['cordis.yml', 'cordis.patch.yml', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']
 
-/** Runtime-only subtree: logs are output, not profile content, and are not copied by default. */
 const RUNTIME_TREES = [join('.plugin-manager', 'logs')]
 
-/** Bundles shipped with the DSH installation itself; they never live in a profile's node_modules. */
 const INSTALLATION_SCOPE = '@deepseek-ai/'
 
-/**
- * Credential shapes that must not be copied into a clone. `redact` replaces the matched
- * run with a same-shaped placeholder; the report records the location and count only —
- * no matched text ever reaches a report, a log, or a commit.
- */
 const SECRET_PATTERNS = [
   { name: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{16,}/g, redact: (m) => `${m.slice(0, 3)}REDACTED-BY-CLONE-PROFILE` },
   { name: 'github-token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, redact: () => 'ghp_REDACTED-BY-CLONE-PROFILE' },
@@ -62,10 +28,6 @@ export function sha256Bytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-/**
- * Redact credential shapes in one file's text. Returns the rewritten text and a
- * location-only list: pattern name, 1-based line, and total line count.
- */
 export function redactSecrets(text) {
   const hits = []
   const lines = text.split('\n')
@@ -95,11 +57,6 @@ export function scanSecrets(text) {
   return hits
 }
 
-/**
- * The link a clone needs: the same absolute target, expressed relative to the clone.
- * Keeping it relative (rather than swapping in an absolute path) preserves the source
- * profile's shape, so a later `pnpm install` resolves the same way it did before.
- */
 export function relinkTarget(absoluteTarget, fromDirectory) {
   return relative(fromDirectory, absoluteTarget)
 }
@@ -121,11 +78,6 @@ function listTree(root, { skip = [] } = {}) {
   return { files, links }
 }
 
-/**
- * Where a copied symlink points and whether that resolves. `existsSync` follows links, so
- * a dangling link would read as "no file at all" — `lstatSync` is what distinguishes
- * "missing" from "present but dangling", which is the whole defect class here.
- */
 export function linkState(linkPath) {
   let stats
   try {
@@ -145,7 +97,6 @@ export function linkState(linkPath) {
   return { present: true, raw, resolves, absolute }
 }
 
-/** The absolute target a symlink has in the source profile, before any copying. */
 function sourceLinkTarget(sourceLink) {
   const raw = readlinkSync(sourceLink)
   const absolute = resolve(dirname(sourceLink), raw)
@@ -166,11 +117,6 @@ function declaredDependencies(profileDir) {
   return { dependencies, bundles }
 }
 
-/**
- * A profile-local dependency resolves when `<profile>/node_modules/<name>/package.json`
- * is readable. Bundles under the installation scope are resolved by DSH itself, not from
- * the profile, so they are reported separately instead of counted as failures.
- */
 export function unresolvedDependencies(profileDir, names) {
   const unresolved = []
   for (const name of names) {
@@ -258,8 +204,6 @@ export function cloneProfile({ src, home, name, force = false, copyLogs = true, 
     })
   }
 
-  // Redaction and parity are the same operation seen twice: the clone must equal the
-  // source after the declared redactions and nothing else.
   const redactions = []
   const vendoredHits = []
   for (const file of target.files) {
@@ -312,9 +256,6 @@ export function cloneProfile({ src, home, name, force = false, copyLogs = true, 
   const failures = []
   const mismatched = parity.filter((entry) => !entry.equal)
   if (mismatched.length > 0) failures.push(`parity mismatch after redaction: ${mismatched.map((entry) => entry.file).join(', ')}`)
-  // Only clone-introduced breakage is a clone defect. A link that was already dangling in
-  // the source profile is inherited, and failing on it would make the script unusable on
-  // the very profiles that need an audit.
   const stillDangling = links.filter((link) => link.sourceResolves && !link.resolvesAfterRepair)
   if (stillDangling.length > 0) failures.push(`dangling symlinks after repair: ${stillDangling.map((link) => link.path).join(', ')}`)
   if (unresolved.length > 0) failures.push(`unresolved profile dependencies: ${unresolved.join(', ')}`)

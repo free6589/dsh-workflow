@@ -1,20 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Bundle-name drift guard (text audit 2026-12-07).
- *
- * The bundle patch row's `name:` must be the resolvable package name, not the
- * display title: v1.0.1 fixed exactly this breakage (`name: DSH Workflow`
- * failed activation with `Cannot find package 'DSH Workflow'`). The migration
- * guide reintroduced the title in its copy-paste YAML block and nothing in CI
- * noticed, because no test ever compared the prose with `cordis.patch.yml`.
- *
- * These assertions make the documented row a checked contract:
- * - the canonical `name:` in `cordis.patch.yml` is a package-name shape
- *   (no spaces, no display titles);
- * - every `name:` row inside YAML fences in the migration guide equals it.
- */
 
 const repoFile = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
 

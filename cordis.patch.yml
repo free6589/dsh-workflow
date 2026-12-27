@@ -1,6 +1,3 @@
-# Bundle patch: one row over the profile's existing base composition.
-# The base/web/headless bundles already provide workflow-ptc, subagent,
-# and the spawn provider; this plugin only adds the dsh_workflow tool.
 - insert:
     - id: dsh-workflow
       name: dsh-workflow

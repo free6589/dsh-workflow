@@ -16,9 +16,6 @@ function args(tasks: unknown[] | null, overrides: Record<string, unknown> = {}):
     childTimeoutMs: 7_200_000,
     ...overrides,
   }
-  // Mirror the request builder: the child cap is derived from the task count
-  // (exact for a caller plan, the configured maximum otherwise), with the
-  // route budget the validator uses (T2: supervisor counts).
   const config = resolveConfig({ maxConcurrency: 2, maxTasks: 6, ...(overrides.roles ? { roles: overrides.roles } : {}) })
   const budget = routeBudgetFor(config)
   const taskCount = tasks === null ? (base.maxTasks as number) : tasks.length
@@ -242,8 +239,6 @@ describe('generated workflow script', () => {
     expect(validated.errors).toContainEqual({
       phase: 'Plan',
       message: expect.stringContaining('planner failed'),
-      // A host-side planner throw carries no engine code, so the class stays
-      // 'unknown'; the category is reported honestly rather than guessed.
       category: 'unknown',
     })
 
@@ -308,11 +303,6 @@ describe('generated workflow script', () => {
   })
 
   it('does not verify a task the executor reported as partial, even with a passing verifier', async () => {
-    // t59: a /proc write that failed was planned as "attempt and report honestly",
-    // verified against that rewritten criterion, and reported COMPLETED. A
-    // self-reported partial/failed status is an admission: it must cap the task
-    // at failed and the honest overall status at failed, no matter what the
-    // verifier says about the rewritten criteria.
     const plannerTasks = [task('a')]
     let workerCalls = 0
     const agent: ScriptAgent = async (_prompt, options) => {
@@ -329,16 +319,11 @@ describe('generated workflow script', () => {
     expect(report.status).toBe('failed')
     expect(report.tasks[0]!.status).toBe('failed')
     expect(report.tasks[0]!.error).toContain('executor reported partial')
-    // One initial attempt plus the configured retry, and the retry still fails.
     expect(workerCalls).toBe(2)
     expect(report.incomplete.length).toBeGreaterThan(0)
   })
 
   it('accepts a script-produced summary-only answer task through host validation', async () => {
-    // R-001/t52: a greeting or simple factual question is answered in
-    // execution.summary with no file/test artifact. The script and the host
-    // must both accept that shape, not turn a verified answer into a
-    // "Report validation" failure.
     const plannerTasks = [task('a')]
     const agent: ScriptAgent = async (_prompt, options) => {
       if (roleOf(options.label) === 'planner') return { tasks: plannerTasks }
@@ -504,12 +489,9 @@ describe('generated workflow script', () => {
       throw new Error(`unexpected label ${options.label}`)
     }
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args(callerTasks), agent)
-    // Formatting drift no longer burns a retry: one attempt, verified.
     expect(workerCalls).toBe(1)
     expect(report.status).toBe('completed')
     expect(report.tasks[0]!.attempts).toHaveLength(1)
-    // The report keeps the task's own criterion text, so host validation (which
-    // compares confirmed evidence against the task criteria) still matches.
     expect(report.confirmed).toEqual([{ taskId: 'a', criterion: 'alpha works', evidence: 'file:///tmp/proof' }])
     const config = resolveConfig({ maxConcurrency: 2, maxTasks: 6 })
     expect(assertWorkflowReport(report, 'Ship the verified result', config).status).toBe('completed')
@@ -604,8 +586,6 @@ describe('generated workflow script', () => {
     const planner = calls.find(call => roleOf(call.label) === 'planner')!
     expect(planner.prompt).not.toContain(secret)
     expect(planner.prompt).toContain('[REDACTED API KEY]')
-    // The script returns the objective verbatim; the host redacts it at the
-    // boundary before any of it reaches the model.
     expect(report.objective).toContain(secret)
     expect(redactDeep(report).objective).not.toContain(secret)
   })

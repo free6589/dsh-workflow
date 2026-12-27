@@ -1,10 +1,3 @@
-/**
- * Block intake, public surface.
- *
- * Everything the tool layer needs comes from this one file, so a caller never
- * reaches into a submodule and never has to guess which of the two ledgers a
- * function belongs to.
- */
 
 export {
   BLOCK_INTAKE_LIMITS,

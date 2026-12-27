@@ -1,8 +1,3 @@
-/**
- * Synchronize the active WebUI locale with the Host's workflow title-language reader.
- * Browser-derived locale is not necessarily stored in locale.preference, so the
- * authenticated route carries the active zh/en choice in memory without persisting it.
- */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolveConnection, trustFenceRejection } from './connection-trust.js'
 import type { ConnectionTrustFence } from './connection-trust.js'
@@ -42,9 +37,9 @@ export function installTitleLanguageRoute(ctx: HostContext): void {
       return typeof registration === 'function' ? registration as () => unknown : undefined
     })
   }
-  inject(['webServer', 'connection', 'connection.authentication'], mount)
+  inject(['webServer', 'connection', 'connection:authentication'], mount)
   inject(['webServer', 'connection'], child => {
-    if (child.get?.('connection.authentication') === undefined) mount(child)
+    if (child.get?.('connection:authentication') === undefined) mount(child)
   })
 }
 

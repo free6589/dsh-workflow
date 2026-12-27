@@ -34,29 +34,11 @@ import {
   verifyArm,
 } from './fixtures/rsi/tools/iterate-plan.mjs'
 
-/**
- * Bounded iteration harness (`.rsi/harness.json`, `.rsi/tools/iterate-plan.mjs`, `.rsi/HARNESS.md`).
- *
- * The harness's whole job is to keep a 1000-round budget inside the plugin's own bounds without
- * a loop that runs in one process: one scheduled delivery is one round, one heartbeat row carries
- * at most what the plugin itself may ask for, and a row that ends stops the loop until somebody
- * arms the next arm. Three properties are load-bearing and none of them is visible in the prose:
- *
- * 1. the numbers in `harness.json` *are* the plugin's numbers, not copies that can drift;
- * 2. the `rrule` the plan prints is byte-identical to the rule the plugin builds for its own
- *    heartbeat, so an arm cannot be rejected or silently reinterpreted by Schedule;
- * 3. the budget has a ceiling the guard actually enforces, and the plan refuses to arm past it.
- *
- * Every fixture below is a throwaway directory, so the contract is checked against the files the
- * tool reads rather than against this repository's live loop state.
- */
 
 const toolPath = fileURLToPath(new URL('./fixtures/rsi/tools/iterate-plan.mjs', import.meta.url))
-/** The repository's own arm prompt: the bytes an arm would store, not a fixture version of them. */
 const armPrompt = readFileSync(fileURLToPath(new URL('./fixtures/rsi/HEARTBEAT-PROMPT.md', import.meta.url)), 'utf8')
 const guardPath = fileURLToPath(new URL('./fixtures/rsi/tools/heartbeat-guard.sh', import.meta.url))
 
-/** One round's ledger row, in the shape `.rsi/ledger.jsonl` uses. */
 function ledgerLine(round: number): string {
   return JSON.stringify({
     round,
@@ -70,7 +52,6 @@ function ledgerLine(round: number): string {
   })
 }
 
-/** A throwaway repository whose `.rsi` records are the only input the tools get. */
 function fixtureRepo(options: {
   rounds?: number[]
   roundSections?: boolean
@@ -79,11 +60,6 @@ function fixtureRepo(options: {
   prompt?: string
 } = {}): string {
   const root = mkdtempSync(join(tmpdir(), 'iterate-plan-'))
-  // The guard asks `git -C "$root" status --porcelain`, and `git -C` walks up until it
-  // finds a repository. Under the documented per-run `TMPDIR=$PWD/.tmp` that repository is
-  // this checkout, so the guard reported *our* uncommitted files and skipped with exit 10
-  // whenever the developer had work in progress. Give the fixture its own repository so
-  // the checked tree is always the fixture's.
   const init = spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' })
   expect(init.status, init.stderr).toBe(0)
   const rsi = join(root, '.rsi')
@@ -104,7 +80,6 @@ function fixtureRepo(options: {
   return root
 }
 
-/** A schedule store in the shape the Host writes (`tables.tasks`), for `--verify-row`. */
 function scheduleStore(rows: Array<{ id?: string; title: string; rrule: string; deliveries?: number }>): string {
   const path = join(mkdtempSync(join(tmpdir(), 'schedule-store-')), 'schedule.json')
   const tasks: Record<string, unknown> = {}
@@ -121,7 +96,6 @@ function scheduleStore(rows: Array<{ id?: string; title: string; rrule: string; 
 
 describe('the harness configuration is the plugin\'s own bounds', () => {
   it('pins every documented number against the constant it comes from', () => {
-    // Not copies: the same numbers, checked against src/ so neither side can be edited alone.
     expect(DEFAULT_HARNESS.intervalMinutes).toBe(DEFAULT_LOOP_INTERVAL_MINUTES)
     expect(DEFAULT_HARNESS.armCapRounds).toBe(HARD_LIMITS.loopMaxRounds)
     expect(DEFAULT_HARNESS.envelope.maxConcurrency).toBe(DEFAULT_MAX_CONCURRENCY)
@@ -136,14 +110,10 @@ describe('the harness configuration is the plugin\'s own bounds', () => {
   })
 
   it('takes the row maximum from the policy clamp, not from the rrule formatter', () => {
-    // Measured, not assumed: `loopRrule` formats whatever count it is handed (COUNT=5000
-    // below), so the 1000 ceiling is the *policy* clamp, and that is what the harness pins.
     expect(loopRrule(DEFAULT_LOOP_INTERVAL_MINUTES, 5000, 0)).toMatch(/COUNT=5000$/)
     expect(loopPolicyFromConfig(0, DEFAULT_LOOP_INTERVAL_MINUTES, 5000, 3).rounds)
       .toBe(DEFAULT_HARNESS.rowMaxRounds)
     expect(DEFAULT_HARNESS.rowMaxRounds).toBe(1000)
-    // And the cap the plugin's own switch can ask for is narrower than the policy allows:
-    // `loopMaxRounds` is refused above 100 at load, which is why an arm defaults to 100.
     expect(HARD_LIMITS.loopMaxRounds).toBe(DEFAULT_HARNESS.armCapRounds)
     expect(HARD_LIMITS.loopMaxRounds).toBeLessThan(DEFAULT_HARNESS.rowMaxRounds)
   })
@@ -184,7 +154,6 @@ describe('the harness configuration is the plugin\'s own bounds', () => {
   it('refuses a harness file it cannot read instead of defaulting it silently', () => {
     expect(() => loadHarness(fixtureRepo({ harness: '{ not json' }))).toThrow(/harness\.json is not valid JSON/)
     expect(() => loadHarness(fixtureRepo({ harness: '[]' }))).toThrow(/harness\.json must hold one JSON object/)
-    // A repository with no harness file still plans, from the defaults.
     expect(loadHarness(fixtureRepo()).totalRounds).toBe(DEFAULT_HARNESS.totalRounds)
   })
 })
@@ -236,8 +205,6 @@ describe('the round budget is cut into bounded arms', () => {
     expect(chained.arms[0]!.lastRound).toBe(135)
     expect(chained.arms[9]!.rounds).toBe(65)
     expect(chained.arms[9]!.lastRound).toBe(1000)
-    // Only the arm being armed now can carry an anchor; the rest are armed when their
-    // predecessor ends, so a `DTSTART` for them would be a guess.
     expect(chained.arms[0]!.rrule).toBe(loopRrule(60, 100, 0))
     expect(chained.arms.slice(1).every(arm => arm.rrule === null)).toBe(true)
     expect(chained.arms[1]!.rruleNote).toMatch(/armed when arm 1 ends; COUNT=100, INTERVAL=60/)
@@ -245,7 +212,6 @@ describe('the round budget is cut into bounded arms', () => {
 
   it('takes the higher of the two loop records, exactly as the guard does', () => {
     const root = fixtureRepo({ rounds: [1, 2, 3] })
-    // A round written into ROUND.md but not yet into the ledger was still spent.
     writeFileSync(
       join(root, '.rsi/ROUND.md'),
       ['## Round 1 — a', '## Round 2 — b', '## Round 3 — c', '## Round 4 — d'].join('\n\n- **status:** OK\n\n') + '\n\n- **status:** OK\n',
@@ -278,7 +244,6 @@ describe('the guard enforces the same ceiling the plan respects', () => {
     expect(past.status, past.stderr).toBe(20)
     expect(past.stdout).toMatch(/^STOP code=round-cap /)
 
-    // Without the cap the guard would resume past 1000 — that is why the prompt carries it.
     const uncapped = spawnSync('bash', [guardPath, '--root', root, '--round', '1001'], { encoding: 'utf8' })
     expect(uncapped.stdout).toMatch(/^RESUME /)
   })
@@ -290,8 +255,6 @@ describe('the plan CLI is read-only and refuses what it cannot honour', () => {
     const before = readdirSync(join(root, '.rsi')).sort()
     const text = run([], { defaultRoot: root, now: () => 0 })
     expect(text.code).toBe(0)
-    // The default shape is `single`: one row carries the whole remaining budget, which is what
-    // makes reaching round 1000 cost exactly one arming action (D-093).
     expect(text.out).toMatch(/^plan shape=single total=1000 used=5 remaining=995/)
     expect(text.out).toMatch(/arms=1 interval=60 guard_args="--max-rounds 1000 --threshold 3" status=OPEN/)
     expect(text.out).toMatch(/arm 1\/1 rounds=995 rounds_window=6\.\.1000/)
@@ -312,7 +275,6 @@ describe('the plan CLI is read-only and refuses what it cannot honour', () => {
     expect(() => run(['--interval', 'soon'], { defaultRoot: spent })).toThrow(/--interval must be a whole number/)
     expect(() => run(['--nope'], { defaultRoot: spent })).toThrow(/unknown argument --nope/)
     expect(() => run([], { defaultRoot: mkdtempSync(join(tmpdir(), 'iterate-plan-empty-')) })).toThrow(/--root must name the repository/)
-    // A shape override reaches the plan; an unknown one is refused by the same validator.
     expect(run([], { defaultRoot: fixtureRepo({ rounds: [1, 2] }), now: () => 0 }).out)
       .toMatch(/shape=single[\s\S]*arms=1/)
     expect(run(['--shape', 'chain'], { defaultRoot: fixtureRepo({ rounds: [1, 2] }), now: () => 0 }).out)
@@ -344,8 +306,6 @@ describe('the plan CLI is read-only and refuses what it cannot honour', () => {
   })
 
   it('plans against the fixture repository without leaving the tree it planned on', () => {
-    // The fixture carries the repository's own harness and arm prompt; the live loop state
-    // moves while this runs, so only the invariants are asserted.
     const repoRoot = fileURLToPath(new URL('./fixtures/iterate-repo', import.meta.url))
     const { status, stdout, stderr } = spawnSync(process.execPath, [toolPath, '--root', repoRoot, '--json'], { cwd: repoRoot, encoding: 'utf8' })
     expect(stderr).toBe('')
@@ -358,8 +318,6 @@ describe('the plan CLI is read-only and refuses what it cannot honour', () => {
     expect(plan.remaining + plan.used).toBe(1000)
     expect(readFileSync(toolPath, 'utf8')).not.toMatch(/setInterval|setTimeout|while \(true\)|for \(;;\)/)
 
-    // The arm prompt this repository would store fits the bound the plugin itself enforces, so
-    // the same bytes can be armed by the operator's task or by the composer's switch.
     const spec = spawnSync(
       process.execPath,
       [toolPath, '--root', repoRoot, '--arm-spec', '--json', '--store', join(repoRoot, '.rsi/evidence/no-such-store.json')],
@@ -388,8 +346,6 @@ describe('one arming action spends the budget, and the harness says whether it i
     ]))
     const spec = buildArmSpec(root, config, plan, store)
 
-    // The title is the plugin's storage identity, not a label: a row named anything else stops
-    // being the slot `isLoopSlot` / `slotOf` recognise (`src/loop.ts:338`, `:457`).
     expect(spec.title).toBe(ITERATE_TASK_TITLE)
     expect(spec.mode).toBe('edit')
     expect(spec.id).toBe('schedule-live')
@@ -397,14 +353,11 @@ describe('one arming action spends the budget, and the harness says whether it i
     expect(spec.roundsWindow).toBe('6..1000')
     expect(spec.rrule).toBe(plan.arms[0]!.rrule)
     expect(spec.rrule).toBe(loopRrule(60, 995, now))
-    // The prompt bound the harness enforces IS the plugin's own, and the file fits it — which is
-    // what lets the composer's switch arm the same bytes the operator's task would store.
     expect(config.promptMaxChars).toBe(MAX_LOOP_PROMPT_CHARS)
     expect(spec.promptLimit).toBe(MAX_LOOP_PROMPT_CHARS)
     expect(spec.promptFits).toBe(true)
     expect(spec.promptChars).toBeGreaterThan(500)
     expect(spec.promptChars).toBeLessThanOrEqual(MAX_LOOP_PROMPT_CHARS)
-    // Round-agnostic on purpose: one arming action, then the guard derives each round itself.
     expect(spec.promptText).toContain('heartbeat-guard.sh --round auto --max-rounds 1000 --record')
     expect(spec.promptText).not.toMatch(/\{\{/)
     expect(spec.note).toMatch(/edit its rrule to the one above/)
@@ -412,7 +365,6 @@ describe('one arming action spends the budget, and the harness says whether it i
     const cli = run(['--arm-spec', '--store', store.path, '--json'], { defaultRoot: root, now: () => now })
     expect(cli.code).toBe(0)
     expect(JSON.parse(cli.out)).toMatchObject({ kind: 'rsi-arm-spec', mode: 'edit', rounds: 995, promptFits: true })
-    // With no row of that title the same plan asks for a create, not an edit.
     const fresh = buildArmSpec(root, config, plan, readScheduleStore(scheduleStore([])))
     expect(fresh.mode).toBe('create')
     expect(fresh.id).toBeNull()
@@ -443,7 +395,6 @@ describe('one arming action spends the budget, and the harness says whether it i
     expect(armedVerdict.checks.every(check => check.ok)).toBe(true)
     expect(run(['--verify-row', '--store', armed.path], { defaultRoot: root, now: () => now }).code).toBe(0)
 
-    // A row wider than the plan's row maximum would spend budget past the last planned round.
     const tooWide = readScheduleStore(scheduleStore([
       { id: 'schedule-live', title: 'RSI heartbeat', rrule: rruleFor(60, 1001, now) },
     ]))
@@ -488,8 +439,6 @@ describe('one arming action spends the budget, and the harness says whether it i
     expect(parseArmRule('DTSTART:20260101T000000Z\nRRULE:FREQ=MINUTELY;INTERVAL=60;COUNT=2'))
       .toMatchObject({ ok: true, count: 2, lastMs: Date.UTC(2026, 0, 1, 1, 0, 0) })
     expect(parseArmRule('')).toMatchObject({ ok: false })
-    // An endless rule, a non-minute frequency and a local-time anchor are all refused rather
-    // than read as "covers everything".
     expect(parseArmRule('DTSTART:20260101T000000Z\nRRULE:FREQ=MINUTELY;INTERVAL=60')).toMatchObject({ ok: false })
     expect(parseArmRule('DTSTART:20260101T000000Z\nRRULE:FREQ=DAILY;COUNT=3')).toMatchObject({ ok: false })
     expect(parseArmRule('DTSTART;TZID=Asia/Singapore:20260101T000000\nRRULE:FREQ=MINUTELY;INTERVAL=60;COUNT=3'))

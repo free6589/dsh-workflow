@@ -1,22 +1,3 @@
-/**
- * Report → task-board cards, pinned offline.
- *
- * What the projection promises:
- *
- * 1. Only unfinished work becomes a card — a verified task is not work, and a
- *    `completed` report with nothing incomplete exports nothing at all.
- * 2. A blocked task comes before a failed one, and both card ids are derived from
- *    (run, task), so exporting the same run twice lands on the board's own
- *    de-duplication instead of creating the work twice.
- * 3. The card says what the report said: the incomplete reason, every unmet
- *    criterion verbatim, and the evidence a verifier already confirmed.
- * 4. A profile without the board degrades to drafts: `boardOf` answers `undefined`
- *    rather than throwing, an already-existing card is not a failure, and one
- *    refused card does not stop the rest.
- *
- * Boundaries: every case here is a pure function or a fake board. No DSH context is
- * mounted, no engine runs, and no file is touched.
- */
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { boardOf, buildHandoffCards, createCards, CRITERIA_OMITTED_MARKER, DEFAULT_MAX_CARDS, FREEZE_MAX, HARD_MAX_CARDS } from '../src/card-export/index.js'
@@ -31,12 +12,10 @@ import type {
   WorkflowReport,
 } from '../src/types.js'
 
-/** One verifier row: one acceptance criterion, whether it was met, and its evidence. */
 function criterion(text: string, met: boolean, evidence = 'checked: ' + text): CriterionVerification {
   return { criterion: text, met, evidence }
 }
 
-/** The verifier's structured result for one attempt. */
 function verification(criteria: CriterionVerification[], passed: boolean): VerificationResult {
   return {
     verdict: passed ? 'pass' : 'fail',
@@ -48,12 +27,6 @@ function verification(criteria: CriterionVerification[], passed: boolean): Verif
   }
 }
 
-/**
- * One task as the report carries it.
- *
- * A blocked task never ran, so it has no attempt; every other task carries exactly one,
- * because the card reads its unmet criteria from the last attempt.
- */
 function taskReport(
   id: string,
   status: TaskReport['status'],
@@ -80,7 +53,6 @@ function taskReport(
   }
 }
 
-/** A minimal legal `WorkflowReport`; only the fields the projection reads are varied. */
 function report(parts: {
   status?: WorkflowReport['status']
   tasks?: TaskReport[]
@@ -104,12 +76,10 @@ function report(parts: {
   }
 }
 
-/** One failed task that is back for rework, with the reason the report recorded. */
 function failedTask(id: string, reason = id + ' did not pass'): TaskReport {
   return taskReport(id, 'failed', [criterion(id + ' works', false, reason)])
 }
 
-/** The report the board cases share: one failed task `a`. */
 function oneFailed(): WorkflowReport {
   return report({
     tasks: [failedTask('a')],
@@ -146,8 +116,6 @@ describe('buildHandoffCards: report → cards', () => {
     expect(plan.cards.map(card => card.requestId)).toEqual(['wf-export:r1:block-1', 'wf-export:r1:fail-1'])
     expect(plan.skipped).toEqual([])
 
-    // A blocked task never ran, so no verifier row exists for it; the card still has to
-    // carry the definition of done, or the next agent has to guess it.
     expect(plan.cards[0]!.input.prompt).toContain('- block-1 works')
     expect(plan.cards[0]!.input.freeze!.next).toContain('- block-1 works')
     expect(plan.cards[0]!.input.freeze!.progress).toBe('attempts=0 last=no attempt')
@@ -171,8 +139,6 @@ describe('buildHandoffCards: report → cards', () => {
 
   it('does not claim every criterion failed when only the review did', () => {
     const plan = buildHandoffCards(report({
-      // A supervisor's veto keeps the verifier's pass result and fails the attempt
-      // anyway; the card must not tell the next agent that nothing passed.
       tasks: [taskReport('v', 'failed', [criterion('v works', true, 'verified v in file:///tmp/v')], false)],
       incomplete: [{ taskId: 'v', reason: 'supervisor vetoed the attempt' }],
     }), { runId: 'r1' })
@@ -265,7 +231,6 @@ describe('createCards: the board face', () => {
     expect(applied).toEqual([])
     expect(delivery).toEqual({ created: [], already: ['wf-r1-a'], refused: [] })
 
-    // A snapshot shaped unlike a board is not trusted: the card is applied instead.
     const unreadable: TaskBoardFace = {
       snapshot: () => 'not a board',
       async apply(_requestId, action) {
@@ -310,7 +275,6 @@ describe('boardOf: resolve the host board, or nothing', () => {
         throw new Error('no such service')
       },
     } as unknown as Context)).toBeUndefined()
-    // A service that is there but is not the board this plugin knows how to use.
     expect(boardOf({ get: () => ({ read: async () => undefined }) } as unknown as Context)).toBeUndefined()
   })
 
@@ -322,7 +286,6 @@ describe('boardOf: resolve the host board, or nothing', () => {
 })
 
 describe('a summary too long for the board', () => {
-  /** One criterion long enough that twenty of them cannot fit in one freeze field. */
   const long = (n: number): string => 'criterion ' + String(n) + ': ' + 'check this and that '.repeat(60)
 
   it('cuts its own list instead of handing the board a card it will refuse', () => {
@@ -333,7 +296,6 @@ describe('a summary too long for the board', () => {
     }), { runId: 'wf-long' })
     const next = plan.cards[0]?.input.freeze?.next ?? ''
     expect(next.length).toBeLessThanOrEqual(FREEZE_MAX)
-    // Whole criteria only, so nothing reads as a criterion that was really half of one.
     expect(next).toContain(CRITERIA_OMITTED_MARKER)
     expect(next).toMatch(/\d+ more criteria were not listed here/)
     expect(next).toContain('- ' + long(1))

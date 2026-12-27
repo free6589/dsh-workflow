@@ -2,7 +2,8 @@ import { mkdtemp, rm, utimes } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Session, appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { createSession } from './session-fixture.js'
 import { PROGRESS_RUN_START } from '../src/records.js'
 import { workflowStatusText } from '../src/command.js'
 import { checkpointFile, readLatestCheckpointSync } from '../src/checkpoint/wiring.js'
@@ -30,7 +31,7 @@ describe('/workflow status and concurrent runs', () => {
   it('does not combine the latest journal run with another run\'s newer checkpoint write', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'workflow-status-concurrent-'))
     scratch.push(dir)
-    const session = Session.create('sess-status-concurrent' as never)
+    const session = createSession('sess-status-concurrent' as never)
 
     appendPluginRecord(session, PROGRESS_RUN_START, { runId: 'run-old', name: '旧 run' } as never)
     appendPluginRecord(session, PROGRESS_RUN_START, { runId: 'run-new', name: '新 run' } as never)
@@ -55,7 +56,7 @@ describe('/workflow status on a page with no session yet', () => {
   it('answers without borrowing another session\'s run or its path', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'workflow-status-nosession-'))
     scratch.push(dir)
-    const other = Session.create('sess-status-other' as never)
+    const other = createSession('sess-status-other' as never)
     await checkpoint(dir, 'run-other', 'other-task', other.id)
 
     const text = workflowStatusText(undefined, dir)
@@ -70,15 +71,13 @@ describe('/workflow status never prints this machine\'s layout', () => {
   it('names the checkpoint file without the absolute directory', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'workflow-status-redact-'))
     scratch.push(dir)
-    const session = Session.create('sess-status-redact' as never)
+    const session = createSession('sess-status-redact' as never)
     appendPluginRecord(session, PROGRESS_RUN_START, { runId: 'run-redact', name: 'redact run' } as never)
     const path = await checkpoint(dir, 'run-redact', 'task-a', session.id)
 
     const text = workflowStatusText(session, dir)
     expect(text).toContain('Checkpoint:')
     expect(text).toContain(basename(path))
-    // Under home the answer says `~/…`, elsewhere `…/name`; either way the
-    // directory the reader resolved is not in the text.
     expect(text).toMatch(/\((?:~|…)\//)
     expect(text).not.toContain(dir)
   })
@@ -88,19 +87,18 @@ describe('an unset toggle says what it means for runs', () => {
   it('names the deployment default, because that is what decides', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'workflow-status-toggle-'))
     scratch.push(dir)
-    const session = Session.create('sess-status-toggle' as never)
+    const session = createSession('sess-status-toggle' as never)
     const on = workflowStatusText(session, dir, () => 'on')
     expect(on).toContain("never set in this session, so runs follow this deployment's default (on)")
     const off = workflowStatusText(session, dir, () => 'off')
     expect(off).toContain("(off)")
-    // No reader means "unknown", never a guess.
     expect(workflowStatusText(session, dir)).toContain('(unknown)')
   })
 
   it('says an explicit off refuses runs, and an on does not need the reminder', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'workflow-status-toggle-'))
     scratch.push(dir)
-    const session = Session.create('sess-status-toggle-on' as never)
+    const session = createSession('sess-status-toggle-on' as never)
     const { setMode } = await import('../src/mode.js')
     setMode(session, { v: 1, enabled: false, turn: 1, setBy: 'command:/workflow off' } as never)
     const text = workflowStatusText(session, dir, () => 'on')
@@ -116,7 +114,7 @@ describe('the status line follows the same resume decision the next run makes', 
   ): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'workflow-status-resume-'))
     scratch.push(dir)
-    const session = Session.create('sess-status-resume' as never)
+    const session = createSession('sess-status-resume' as never)
     appendPluginRecord(session, PROGRESS_RUN_START, { runId: run.runId, name: run.runId } as never)
     await writeCheckpoint(checkpointFile(run.runId, { dir }), {
       run: run as never,

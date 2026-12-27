@@ -1,31 +1,11 @@
-/**
- * Real-engine contract harness.
- *
- * Boundary (read this before trusting a green run):
- * - The workflow engine, its script VM, its guest program, its progress
- *   plumbing, its child lifecycle and its result materialization are the REAL
- *   `@deepseek-ai/dsh-workflow-ptc` implementation, running the REAL generated
- *   script text inside a real `node:vm` context.
- * - The PTC *process confinement* layer is replaced by an in-process runtime
- *   that evaluates the same program string with `new Function`. So this harness
- *   proves the engine's JavaScript contract (globals, `agent()` options and
- *   results, `structured` vs text, fatal propagation, JSON materialization), and
- *   proves nothing about sandboxing, process isolation, memory limits or
- *   cancellation of a hostile program.
- * - The subagent provider is fake: no model is called, no DSH session is
- *   created, no filesystem effect happens. Capability gating
- *   (`agentOptions`/`outputSchema`) is therefore not exercised either.
- * - `ctx.sandboxPolicy` / `ctx.workingDirectory` are minimal fakes; file policy
- *   is out of scope here.
- */
-import * as vm from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
-import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
-import type { PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
-import PtcWorkflowEngine from '@deepseek-ai/dsh-workflow-ptc'
-import type { WorkflowRun, WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import { createWorkflowEngine } from '../src/workflow-engine.js'
+import type {
+  WorkflowActivationSpec,
+  WorkflowEngineHost,
+  WorkflowStartRequest,
+} from '../src/workflow-engine.js'
 
-/** One recorded `agent()` child activation. */
 export interface ChildCall {
   provider?: string
   model?: string
@@ -34,52 +14,23 @@ export interface ChildCall {
   outputSchema?: unknown
 }
 
-/** What the fake provider answers for one child. */
 export interface ChildAnswer {
   output?: { type: 'text'; text: string }[]
   stopReason?: string
   structured?: unknown
-  /**
-   * The provider's own failure detail for a non-`completed` run, as the real
-   * `SubagentResult.diagnostic` carries it. It is the only cause a killed child
-   * leaves behind — and it is present only on the *external* subagent path.
-   */
   diagnostic?: string
-  /**
-   * The failure the child's own session log records, as the real in-process path
-   * leaves it: a `turn/end` whose reason is `{kind: 'error', error: LlmFailure}`.
-   *
-   * This is the shape the published runtime actually produces for a spawn child,
-   * whose `SubagentResult` has no `diagnostic` field at all. When set, the child
-   * gets a live session (through a fake `sessions` store on the harness context)
-   * that carries the event, and no `diagnostic` is added to the result unless the
-   * case also sets one.
-   */
   sessionFailure?: {
     message: string
     code?: string
     status?: number
-    /** `turn/end` (default) commits a turn closer; `attempt-only` leaves it open. */
     shape?: 'turn/end' | 'attempt-only'
   }
-  /**
-   * Reject the child's result instead of answering it — the real engine's
-   * "child run failed" path, which it reports as `WorkflowError(AGENT_RESULT)`
-   * with `fatal: true`. Needed to test infrastructure-failure handling (G-4).
-   */
   reject?: Error
-  /**
-   * Hold the child's result open until this settles.
-   *
-   * The engine emits `workflow/agent-start` once the child *has started*, before it
-   * awaits the result, so a live panel snapshot ("this task is still executing") is
-   * only observable while a child's result is deliberately pending. Resolve the gate
-   * to let the child settle; nothing else about the harness changes.
-   */
   gate?: Promise<unknown>
 }
 
-/** The session events one fake child committed, in the runtime's own shapes. */
+const OUTPUT_FORMAT_PREFIX = '\n\nOUTPUT FORMAT: reply with ONLY a single JSON object (no prose, no markdown outside the JSON) that satisfies this JSON Schema:\n'
+
 function childSessionEvents(failure: NonNullable<ChildAnswer['sessionFailure']>): unknown[] {
   const fact = {
     message: failure.message,
@@ -121,6 +72,17 @@ function childSessionEvents(failure: NonNullable<ChildAnswer['sessionFailure']>)
   return events
 }
 
+function parseOutputSchema(prompt: string): { prompt: string, outputSchema?: unknown } {
+  const at = prompt.lastIndexOf(OUTPUT_FORMAT_PREFIX)
+  if (at === -1) return { prompt }
+  try {
+    const outputSchema: unknown = JSON.parse(prompt.slice(at + OUTPUT_FORMAT_PREFIX.length))
+    return { prompt, outputSchema }
+  } catch {
+    return { prompt }
+  }
+}
+
 export interface EngineHarness {
   run(script: string, options?: {
     args?: unknown
@@ -130,82 +92,13 @@ export interface EngineHarness {
   }): Promise<{ stopReason: string; value: unknown; error?: string; agentsStarted: number }>
   readonly children: ChildCall[]
   readonly events: string[]
-  /**
-   * The real cordis context the engine runs on. Exposed so a test can hand it to
-   * `runWorkflow` and observe what the *real* `workflow/*` events look like —
-   * the only honest way to test code that subscribes to them.
-   */
   readonly ctx: Context
   dispose(): Promise<void>
 }
 
-/** Evaluate the workflow program in-process (no process confinement). */
-class InProcessPtcRuntime extends PtcRuntime {
-  override readonly language = 'typescript'
-  override readonly isolation = 'in-process'
-
-  override get programFormat(): 'function-body' {
-    return 'function-body'
-  }
-
-  override get sandboxMode(): 'danger-full-access' {
-    return 'danger-full-access'
-  }
-
-  override get timeout(): { defaultMs: number; maxMs: number } {
-    return { defaultMs: 30_000, maxMs: 60_000 }
-  }
-
-  override get executionInstructions(): string {
-    return 'In-process contract harness; no process confinement.'
-  }
-
-  override async release(): Promise<void> {}
-
-  override resolve(request: PtcRunRequest): PtcRunSpec {
-    return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? null }
-  }
-
-  override async run(spec: PtcRunSpec): Promise<PtcRunResult> {
-    const globals: Record<string, unknown> = {}
-    for (const namespace of spec.bindings) {
-      const members: Record<string, unknown> = Object.create(null)
-      for (const [name, fn] of Object.entries(namespace.functions)) members[name] = fn
-      globals[namespace.global] = members
-    }
-    try {
-      // `vm.Script` (not `new Function`) so the program keeps a working dynamic
-      // `import()`: the engine's program imports its guest module from a
-      // `data:` URL, exactly as the released runtime does.
-      const script = new vm.Script(`(async () => {\n${spec.program}\n})()`, {
-        filename: 'ptc-in-process-program',
-        // Node's own loader, so the engine's `data:` guest module resolves the
-        // way it does in production. The API is marked experimental upstream and
-        // prints one warning per process; a hand-written callback does not work
-        // under the test runner's module transform.
-        importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
-      })
-      const context = vm.createContext(globals, { name: 'ptc-in-process' })
-      const value = await script.runInContext(context)
-      if (value === undefined) return { logs: [] }
-      const serialized: unknown = JSON.parse(JSON.stringify(value))
-      return { logs: [], value: serialized as NonNullable<PtcRunResult['value']> }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return { logs: [], error: { kind: 'exception', message } }
-    }
-  }
-}
-
-/**
- * Start the real engine over an in-process runtime and a scripted subagent
- * provider. `answer` decides what each child returns, so a test can drive
- * structured output, text output, a missing `structured`, or a child failure.
- */
 export function createEngineHarness(answer: (call: ChildCall) => ChildAnswer | Promise<ChildAnswer>): EngineHarness {
   const children: ChildCall[] = []
   const events: string[] = []
-  /** The fake child sessions, keyed the way the host session store keys them. */
   const sessions = new Map<string, { seq: number, snapshotEvents: (from?: number) => unknown[], ownEvents: () => unknown[] }>()
 
   const provider = {
@@ -218,28 +111,18 @@ export function createEngineHarness(answer: (call: ChildCall) => ChildAnswer | P
     getProvider(name: string) {
       return name === provider.name ? provider : undefined
     },
-    async startActivation(request: {
-      label?: string
-      // The published engine builds the spec flat (`prompt`, `agentOptions` at the
-      // top level); the nested `request` shape below is the older host mirror. Both
-      // are accepted so a test can drive either, and flat is what the harness sends.
-      prompt?: { type?: string, text?: string }[]
-      outputSchema?: unknown
-      agentOptions?: { provider?: string, model?: string }
-      request?: { prompt?: { type?: string, text?: string }[], outputSchema?: unknown, agentOptions?: { provider?: string, model?: string } }
-    }) {
-      const blocks = request.prompt ?? request.request?.prompt ?? []
-      const outputSchema = request.outputSchema ?? request.request?.outputSchema
-      const agentOptions = request.agentOptions ?? request.request?.agentOptions
+    capacityOf() {
+      return { running: 0, limit: 8 }
+    },
+    maxActiveSubagents: 8,
+    async startActivation(spec: WorkflowActivationSpec) {
+      const parsed = parseOutputSchema(spec.prompt.map(block => block.text).join(''))
       const call: ChildCall = {
-        prompt: blocks.map(block => block.text ?? '').join(''),
-        // The durable descriptor label the engine's startChild chose — what the
-        // Web GUI team panel shows (`entry.label ?? entry.id`). A raw (untwinned)
-        // engine records `<run name> child N` here.
-        ...request.label === undefined ? {} : { label: request.label },
-        ...outputSchema === undefined ? {} : { outputSchema },
-        ...agentOptions?.provider === undefined ? {} : { provider: agentOptions.provider },
-        ...agentOptions?.model === undefined ? {} : { model: agentOptions.model },
+        prompt: parsed.prompt,
+        label: spec.label,
+        ...parsed.outputSchema === undefined ? {} : { outputSchema: parsed.outputSchema },
+        ...spec.agentOptions?.provider === undefined ? {} : { provider: spec.agentOptions.provider },
+        ...spec.agentOptions?.model === undefined ? {} : { model: spec.agentOptions.model },
       }
       children.push(call)
       const childId = `child-${children.length}`
@@ -252,10 +135,12 @@ export function createEngineHarness(answer: (call: ChildCall) => ChildAnswer | P
           ownEvents: () => recorded,
         })
       }
+      const output = settled.structured !== undefined
+        ? [{ type: 'text' as const, text: JSON.stringify(settled.structured) }]
+        : settled.output ?? [{ type: 'text' as const, text: '' }]
       const payload = {
-        output: settled.output ?? [{ type: 'text' as const, text: '' }],
+        output,
         stopReason: settled.stopReason ?? 'completed',
-        ...settled.structured === undefined ? {} : { structured: settled.structured },
         ...settled.diagnostic === undefined ? {} : { diagnostic: settled.diagnostic },
       }
       const result = settled.reject !== undefined
@@ -270,17 +155,17 @@ export function createEngineHarness(answer: (call: ChildCall) => ChildAnswer | P
 
   const ctx = new Context()
   ctx.provide('subagents', subagents)
-  // The host's session store, reduced to the one read this plugin performs. The
-  // real engine disposes a child before its settlement reaches the host, which is
-  // why the seam captures the session at start — this fake keeps it resident so a
-  // case can prove the read happens at all.
   ctx.provide('sessions', { get: (id: string) => sessions.get(id) })
-  new InProcessPtcRuntime(ctx)
-  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
-  ctx.provide('workingDirectory', { ensure: () => process.cwd() })
   ctx.provide('logger', () => ({ warn() {}, info() {}, error() {}, debug() {} }))
 
-  for (const name of ['workflow/phase', 'workflow/log', 'workflow/agent-start', 'workflow/agent-end']) {
+  for (const name of [
+    'workflow/start',
+    'workflow/phase',
+    'workflow/log',
+    'workflow/agent-start',
+    'workflow/agent-end',
+    'workflow/end',
+  ]) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- cordis event payloads are structural
     ;(ctx as unknown as { on(event: string, listener: (...args: any[]) => void): void })
       .on(name, (...args: unknown[]) => {
@@ -289,7 +174,21 @@ export function createEngineHarness(answer: (call: ChildCall) => ChildAnswer | P
       })
   }
 
-  const engine = new PtcWorkflowEngine(ctx as never, {
+  const host: WorkflowEngineHost = {
+    startActivation: spec => subagents.startActivation(spec),
+    emit(eventName, ...args) {
+      const emitter = ctx as unknown as { emit?: (name: string, ...emitArgs: unknown[]) => unknown }
+      if (typeof emitter.emit === 'function') {
+        emitter.emit.call(ctx, eventName, ...args)
+        return
+      }
+      const detail = args[1]
+      events.push(`${eventName}:${typeof detail === 'string' ? detail : 'event'}`)
+    },
+    logger: { warn() {} },
+  }
+
+  const engine = createWorkflowEngine(host, {
     provider: provider.name,
     maxConcurrentAgents: 0,
     maxTotalAgents: 1000,
@@ -307,12 +206,12 @@ export function createEngineHarness(answer: (call: ChildCall) => ChildAnswer | P
       const request: WorkflowStartRequest = {
         script,
         meta: options.meta ?? { name: 'contract', description: 'contract harness run' },
-        ...options.args === undefined ? {} : { args: options.args },
+        ...options.args === undefined ? {} : { args: options.args as Record<string, unknown> },
         parent: parent as never,
         ...options.maxTotalAgents === undefined ? {} : { maxTotalAgents: options.maxTotalAgents },
         ...options.subagentProvider === undefined ? {} : { subagentProvider: options.subagentProvider },
       }
-      const run: WorkflowRun = engine.start(request)
+      const run = engine.start(request)
       const result = await run.result
       await run.dispose()
       return result

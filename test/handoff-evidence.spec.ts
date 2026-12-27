@@ -15,7 +15,6 @@ import { maxTotalAgentsFor } from '../src/script.js'
 const config = resolveConfig({ maxConcurrency: 2, maxTasks: 6 })
 const OBJECTIVE = 'Ship the verified result'
 
-/** A contract whose evidence is a plain pointer, so one field can be varied per test. */
 function contractWith(evidence: unknown[]): Record<string, unknown> {
   return {
     conclusion: 'The handoff names something the next agent can open.',
@@ -157,10 +156,6 @@ describe('handoff evidence: prose is marked, not counted', () => {
   })
 
   it('reads an ASCII two-word phrase as a command: the structural boundary, stated', () => {
-    // `tests passed` and `npm test` have the same shape: a program name and one word
-    // after it. Structure cannot separate a claim from a command here, and this
-    // judgement refuses to read the filesystem or carry a word list. The cost is
-    // stated rather than hidden: a declarer who means the claim points at its source.
     expect(degrade(['tests passed'])).toBeUndefined()
     expect(degrade(['npm test'])).toBeUndefined()
   })

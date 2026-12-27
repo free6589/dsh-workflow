@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { Session, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { FIXED_ANSWER_STRATEGY, FIXED_MAX_RETRIES, HARD_LIMITS, removedKeyWarning, resolveConfig, takeRemovedKeys } from '../src/config.js'
 import { ROUTING_RECORD, recordRouting } from '../src/records.js'
 import { redactDeep } from '../src/redact.js'
@@ -23,7 +25,6 @@ function args(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   }
 }
 
-/** Build a roles object, omitting empty chains (config rejects an explicit empty chain). */
 const roles = (worker: unknown[], verifier: unknown[] = [], planner: unknown[] = [], synthesizer: unknown[] = []) => {
   const out: Record<string, unknown[]> = {}
   if (worker.length > 0) out.worker = worker
@@ -50,8 +51,6 @@ describe('per-role routing configuration', () => {
   })
 
   it('treats an empty chain as "inherit" and reports it as empty', () => {
-    // The schema default fills every role with [], so an empty chain cannot be
-    // distinguished from "not configured"; the effective chain is reported instead.
     expect(resolveConfig({ roles: { worker: [] } }).roles.worker).toEqual([])
   })
 
@@ -70,37 +69,22 @@ describe('per-role routing configuration', () => {
   })
 
   it('keeps an extreme call backstop above the worst legal combination', () => {
-    // Worst legal case: 50 worker + 50 verifier + 50 supervisor routes with
-    // FIXED_MAX_RETRIES=1. A worker walk is at most 2 calls (first call + form
-    // resubmit) and a judge walk at most 3 (first call + transport re-fire +
-    // form resubmit), so one attempt costs 2 * 50 + 3 * (50 + 50) = 400 calls
-    // and two attempts cost 800 per task. The backstop (T6-owned) sits at
-    // 1000, so every legal combination loads with headroom; the backstop only
-    // fires if a future limit widens without revisiting it.
     const long = Array.from({ length: 50 }, (_unused, index) => ({ model: `m${index}` }))
     expect(resolveConfig({ roles: { worker: long, verifier: long, supervisor: long } }).maxRetries).toBe(FIXED_MAX_RETRIES)
     expect(HARD_LIMITS.maxAttemptsPerTask).toBe(1000)
-    // Ordinary combinations always pass: 3+3 chains with the fixed 1 retry.
     const chain = [{ model: 'a' }, { model: 'b' }, { model: 'c' }]
     expect(resolveConfig({ roles: { worker: chain, verifier: chain } }).maxRetries).toBe(FIXED_MAX_RETRIES)
   })
 
   it('requires a synthesizer chain for model synthesis (T4: deterministic removed)', () => {
     expect(() => resolveConfig({ synthesis: 'model' })).toThrow(/requires a non-empty roles.synthesizer/)
-    // T4: `deterministic` is no longer a valid value — an unset synthesis with a
-    // chain defaults to `layered`, never `deterministic`.
     const config = resolveConfig({ roles: roles([], [], [], [{ model: 'writer' }]), synthesis: 'model' })
     expect(config.synthesis).toBe('model')
     expect(() => resolveConfig({ synthesis: 'deterministic' } as never)).toThrow(/synthesis must be "model" or "layered"/)
   })
 
   it('fixes the answer strategy at in-turn (T4: relay/append removed)', () => {
-    // t24 measured that a one-shot headless app tears the tree down when the turn
-    // closes, which loses a relayed/apped answer (G-18/F9). `in-turn` is the only
-    // behaviour now; the removed values are removed keys (R-06).
     expect(FIXED_ANSWER_STRATEGY).toBe('in-turn')
-    // D-155: `answerStrategy` is a removed key, so a patch that still writes one of the
-    // deleted values loads with the fixed strategy and gets told which key was ignored.
     takeRemovedKeys()
     expect(resolveConfig({ answerStrategy: 'relay' } as never)).toBeDefined()
     expect(resolveConfig({ answerStrategy: 'append' } as never)).toBeDefined()
@@ -111,18 +95,7 @@ describe('per-role routing configuration', () => {
   it('derives the child cap from the effective chains, not from attempts alone', () => {
     const plain = resolveConfig({})
     const routed = resolveConfig({ roles: roles([{ model: 'a' }, { model: 'b' }], [{ model: 'c' }]) })
-    // The per-attempt block counts the honest walks rather than assuming one
-    // call per route: a worker is walked at most twice (first call + form
-    // resubmit) and a judge leg at most three times (first call + transport
-    // re-fire + form resubmit), so block = 2 * worker + 3 * (verifier +
-    // supervisor) — 5 for plain (2 * 1 + 3 * (1 + 0)), 7 for routed
-    // (2 * 2 + 3 * (1 + 0)).
-    // The planning leg is counted at its own worst case — three walks (the first
-    // ask, one same-call form resubmit, one route re-fire) per planner route — so
-    // 3 here for the single default planner route.
-    // planner leg (3) + 1 task * 2 attempts * 5-call block + 2
     expect(maxTotalAgentsFor(1, 1, routeBudgetFor(plain))).toBe(3 + 2 * (2 * 1 + 3 * 1) + 2)
-    // planner leg (3) + synth 0 + 1 task * 2 attempts * 7-call block + 2
     expect(maxTotalAgentsFor(1, 1, routeBudgetFor(routed))).toBe(3 + 0 + 2 * (2 * 2 + 3 * 1) + 2)
   })
 
@@ -186,7 +159,6 @@ describe('generated script routing', () => {
       ['verifier', 0, 'ok'],
     ])
 
-    // A planner run uses the planner route too.
     const plannerModels: string[] = []
     const planning: ScriptAgent = async (_prompt, options) => {
       plannerModels.push(`${options.label}:${options.provider ?? '-'}/${options.model ?? '-'}`)
@@ -264,8 +236,6 @@ describe('generated script routing', () => {
   })
 
   it('treats a null structured result as a format error and advances the chain', async () => {
-    // The guest collapses "child failed" and "no structured value" into `null`, so
-    // a null result must be classified, never read as success (R-14 fail-closed).
     const calls: string[] = []
     const agent: ScriptAgent = async (_prompt, options) => {
       calls.push(options.model ?? 'inherit')
@@ -316,9 +286,6 @@ describe('generated script routing', () => {
     }
     const routed = args({ roles: roles([{ model: 'w1' }, { model: 'w2' }]) })
     const run = await runWorkflowScript(WORKFLOW_SCRIPT, routed, agent)
-    // A content failure must not burn a fallback route: the same model is retried.
-    // The retry is the *only* visual difference between the two attempts: no
-    // `-a1`/`-a2`, no `-r1` fallback suffix (Issue #22 P1-1 / P1-3).
     expect(calls.filter(call => call.startsWith('执行'))).toEqual([
       '执行:w1',
       '执行（尝试 2）:w1',
@@ -344,7 +311,6 @@ describe('generated script routing', () => {
     expect(taskReport.attempts[0]!.error).toContain('worker failed on every route')
     expect(run.report.incomplete[0]!.reason).toContain('every route')
     const workerTrail = run.report.routes.filter(entry => entry.role === 'worker')
-    // Each of the two attempts walks the whole chain, so the trail shows both.
     expect(workerTrail.map(entry => [entry.attempt, entry.route, entry.outcome])).toEqual([
       [1, 'w1', 'failed'],
       [1, 'w2', 'failed'],
@@ -372,12 +338,7 @@ describe('generated script routing', () => {
       const error = Object.assign(new Error('agent cap reached'), { code: 'AGENT_CAP', fatal: true })
       throw error
     }
-    // Before G-4 this rejected: the fatal error escaped the task and killed the
-    // whole run, so every per-task result disappeared. A setup fault still must
-    // not be retried on another route, which is what the call count asserts.
     const { report } = await runWorkflowScript(WORKFLOW_SCRIPT, args({ roles: roles([{ model: 'w1' }, { model: 'w2' }]) }), agent)
-    // The chain stops on the first route (no route is tried again) and the task
-    // stops after one attempt (a setup fault cannot heal), so one call total.
     expect(seen).toEqual(['w1'])
     expect(report.tasks[0]?.attempts).toHaveLength(1)
     expect(report.tasks[0]?.attempts[0]?.failure).toEqual({
@@ -415,9 +376,6 @@ describe('generated script routing', () => {
     const routed = args({ roles: roles([], [], [], [{ model: 'writer' }]), synthesis: 'model' })
     const run = await runWorkflowScript(WORKFLOW_SCRIPT, routed, agent)
     expect(synthesizerCalls).toBe(1)
-    // The plain policy records the same gate verdict the layered one does: the gate
-    // really ran both steps, and the host reads this string to mark the draft the
-    // run shipped (`src/run.ts` shippedSummaryDraft).
     expect(run.report.synthesis).toEqual({ mode: 'model', summary, review: 'check=pass verify=pass drafts=1' })
     expect(run.report.status).toBe('completed')
     expect(run.report.confirmed).toHaveLength(1)
@@ -445,14 +403,9 @@ describe('generated script routing', () => {
     const cap = maxTotalAgentsFor(1, 1, routeBudgetFor(config))
     const run = await runWorkflowScript(WORKFLOW_SCRIPT, args({ maxTotalAgents: cap, roles: roles([{ model: 'w1' }, { model: 'w2' }]) }), agent)
     expect(run.report.limits.maxTotalAgents).toBe(cap)
-    // Production order is: the engine materializes the realm value into plain
-    // JSON, then the host redacts. Doing it in that order here matters — the raw
-    // realm report shares task objects between `plan.tasks` and `tasks`, which a
-    // redactor walking with a cycle set would treat as a repeat.
     const plain = redactDeep(JSON.parse(JSON.stringify(run.report))) as unknown
     const report = assertWorkflowReport(plain, 'Ship the verified result', config)
     expect(report.routing.worker).toEqual(['w1', 'w2'])
-    // Round-trip: the script realm's objects are not the test realm's arrays.
     const tampered = JSON.parse(JSON.stringify(run.report)) as { routes: { chainIndex: number }[] }
     tampered.routes[0]!.chainIndex = 9
     expect(() => assertWorkflowReport(tampered, 'Ship the verified result', config)).toThrow(/out-of-range chainIndex/)
@@ -474,7 +427,7 @@ describe('route ledger record', () => {
   }
 
   it('writes one redacted ledger record per run', () => {
-    const session = Session.create('sess-ledger' as never)
+    const session = createSession('sess-ledger' as never)
     recordRouting(session, { objective: 'ship it', routing: { planner: [], worker: ['p/first', 'p/second'], verifier: [], supervisor: [], synthesizer: [] }, synthesis: 'deterministic', routes })
     const ledger = readLedger(session)
     expect(ledger?.switches.map(switchEntry => switchEntry.route)).toEqual(['p/first', 'p/second'])
@@ -482,7 +435,7 @@ describe('route ledger record', () => {
   })
 
   it('writes nothing when no route switched or failed', () => {
-    const session = Session.create('sess-quiet' as never)
+    const session = createSession('sess-quiet' as never)
     recordRouting(session, {
       objective: 'ship it',
       routing: { planner: [], worker: ['p/first'], verifier: [], supervisor: [], synthesizer: [] },

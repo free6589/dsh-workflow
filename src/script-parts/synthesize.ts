@@ -22,14 +22,13 @@ export function guestSynthesize(): string {
     }
   }
   const parts = [
-    // The row's name is the draft's number: the gate may write more than one.
     synthesisDraftLabel(draft),
     'You write the final answer narrative for a completed workflow run.',
     'Use ONLY the data below. Do not add facts, files, or results that are not listed.',
     'If something is incomplete or uncertain, say so plainly; never claim it succeeded.',
     'Write plain prose in at most three sections — 结果 / 怎么用 / 注意 (Result / How to use / Caveats) — and put every open item from DATA in your own words in the caveat section.',
     'When prior rounds are listed, the answer may say what this run adds to them; never present an earlier round\'s result as this run\'s work.',
-    'Report your narrative by calling the structured result tool exactly once with {"summary": "<your narrative>"} — a plain text reply without the tool call is not recorded.'
+    'Report your narrative as a single JSON object {"summary": "<your narrative>"} in your final reply, exactly once — a plain text reply without the JSON object is not recorded.'
   ].concat(carryoverSection());
   if (review) {
     parts.push('');
@@ -177,10 +176,6 @@ function polishStyleVerdict(text, facts) {
   if (/^\s*#{1,6}\s/m.test(value)) return { ok: false, reason: 'the polish uses a markdown heading instead of plain prose' };
   if (/^\s*[-*]\s+\S/m.test(value)) return { ok: false, reason: 'the polish uses a list instead of plain prose' };
   if (/^\s*\d+[.)]\s+\S/m.test(value)) return { ok: false, reason: 'the polish uses a list instead of plain prose' };
-  // The bound is the answer's, not a telegraph's (round-075): 200 characters was
-  // the reason the summary read as a status line — 结果/怎么用/注意 do not fit in it,
-  // and the delivery lead is sized to the same window. The ceiling still exists so
-  // one narrative cannot take the whole delivery.
   if (hasCjk) {
     if (value.replace(/\s+/g, '').length > SYNTHESIS_NARRATIVE_CHARS) return { ok: false, reason: 'the polish is over ' + SYNTHESIS_NARRATIVE_CHARS + ' characters' };
   } else {
@@ -189,25 +184,7 @@ function polishStyleVerdict(text, facts) {
   return { ok: true, reason: '' };
 }
 
-// ------------------------------------------------------------ layered mode --
-// Section IV: the synthesizer may produce natural language, but the default is
-// deterministic and there is no guaranteed model answer. The layered policy is
-// the shape that makes that honest end to end:
-//
-//   layer 1  verified report — the aggregation above is the only source of fact;
-//   layer 2  constrained polish — one synthesizer call rewrites the narrative,
-//            but its text is checked against the report before use and it can
-//            never touch anything except the synthesis.summary field;
-//   layer 3  deterministic fallback — the narrative built here from the same
-//            data is the answer whenever the model path is unavailable, fails
-//            the guardrail, or is not configured at all.
-//
-// Truthfulness invariants: executor claims, verifier judgments and confirmed
-// evidence are labeled apart in both the digest and the fallback text, so the
-// final answer never reads a self-report as a verified fact, and an unrun test
-// is rendered as unrun — never as passed.
 
-/** Bound a string to a maximum length without cutting a surrogate pair in half. */
 function clip(value, max) {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (raw.length <= max) return raw;
@@ -217,14 +194,6 @@ function clip(value, max) {
   return raw.slice(0, cut) + '…';
 }
 
-/**
- * The gate's last reason, flattened into the one line the review marker can carry.
- *
- * A control character would split (or corrupt) a field the host parses back off the
- * marker, and an unbounded reason would let a provider's own diagnostic rewrite the
- * whole ledger line, so the text is folded to a single bounded line here — once, where
- * the marker is written, instead of in every reader.
- */
 function summaryReviewReason(value) {
   const raw = typeof value === 'string' ? value : '';
   const flat = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -238,12 +207,6 @@ function synthesisStatusWord(status) {
   return status === 'completed' ? '已完成' : status === 'partial' ? '部分完成' : '未通过';
 }
 
-/**
- * Per-task material for the layered digest, walkable once.
- *
- * The last attempt is the one the report itself would publish, so the digest
- * cannot disagree with the report about what the last attempt produced.
- */
 function layeredDigestData(results) {
   const judgments = [];
   const claims = [];
@@ -283,14 +246,6 @@ function pushBounded(list, target, maxItems) {
   for (let i = 0; i < list.length && target.length < maxItems; i++) target.push(list[i]);
 }
 
-/**
- * Build the polish digest from the verified aggregation only.
- *
- * Section labels are stable English tokens (the polish prompt decides the answer
- * language), and every section says what its entries are worth: confirmed
- * evidence was checked by verifiers, verifier judgments are this run's checks,
- * executor claims are self-reports. Nothing else exists as fact.
- */
 function layeredDigest(status, verifiedCount, total, confirmed, incomplete, uncertainties, results, planErrorText) {
   const data = layeredDigestData(results);
   const lines = [];
@@ -330,12 +285,6 @@ function layeredDigest(status, verifiedCount, total, confirmed, incomplete, unce
   return clip(lines.join('\n'), SYNTHESIS_DIGEST_CHARS);
 }
 
-/**
- * Citable-fact corpus for the guardrail: the digest plus every locator-shaped
- * string the report itself carries, lowercased. A polished text may cite any of
- * these verbatim and nothing else, so an invented path or command cannot slip
- * through as prose.
- */
 function layeredCitationCorpus(digest, results) {
   const parts = [digest];
   for (let i = 0; i < results.length; i++) {
@@ -352,7 +301,6 @@ function layeredCitationCorpus(digest, results) {
   return parts.join('\n').toLowerCase();
 }
 
-/** Command/test counts split by who ran them, so status words stay verbatim. */
 function layeredTestCounts(results) {
   const counts = { checked: { passed: 0, failed: 0, not_run: 0 }, claimed: { passed: 0, failed: 0, not_run: 0 } };
   for (let i = 0; i < results.length; i++) {
@@ -384,13 +332,6 @@ function layeredTestsLine(counts) {
     '、失败 ' + counts.claimed.failed + '、未运行 ' + counts.claimed.not_run + '。';
 }
 
-/**
- * The deterministic natural-language summary (layer 3).
- *
- * Pure function of the verified aggregation: the same report always yields the
- * same text, a failed run says it is not passed, and a test that did not run is
- * counted as not run — never as passed.
- */
 function layeredFallbackSummary(data) {
   const en = NAMING_LANGUAGE === 'en';
   const lines = [];
@@ -434,20 +375,6 @@ function layeredFallbackSummary(data) {
   return clip(lines.join('\n'), SYNTHESIS_SUMMARY_CHARS);
 }
 
-/**
- * The report-notes appendix that rides on a polished answer (layer 2 guard).
- *
- * A polish that stays inside the guardrails can still be quiet about what the
- * report treats as open; these lines are appended from the report data, so the
- * final answer cannot hide an incomplete item or a test count.
- *
- * The *uncertainties* are deliberately not in this block any more (round-075): an
- * appendix that re-prints them verbatim made the synthesizer's own 注意 section
- * redundant — the reader got the report's sentences pasted under the narrative,
- * twice, in the machine's words. They are rewritten by the synthesizer instead,
- * and the gate enforces the section that carries them ({@link hasCaveatSection}),
- * so the caveat survives as prose rather than as a copy.
- */
 function layeredNotesBlock(data) {
   const en = NAMING_LANGUAGE === 'en';
   const lines = [];
@@ -467,7 +394,6 @@ function layeredNotesBlock(data) {
   return (en ? 'Report notes (facts from the report, not rewritten):' : '报告附注（以下为报告事实，摘要不改写）：') + '\n' + lines.join('\n');
 }
 
-/** Compose a polished narrative with the non-negotiable notes, within the bound. */
 function withReportNotes(polish, data) {
   const notes = layeredNotesBlock(data);
   if (notes === '') return clip(polish, SYNTHESIS_SUMMARY_CHARS);
@@ -475,26 +401,11 @@ function withReportNotes(polish, data) {
   return clip(clip(polish, budget) + '\n\n' + notes, SYNTHESIS_SUMMARY_CHARS);
 }
 
-/**
- * Append one provenance line to a finished narrative (opt-in diagnostics).
- *
- * showDiagnostics true is the caller asking for the machine view, and the one
- * machine fact the prose cannot carry is where the prose came from: the
- * synthesizer's polish or the deterministic fallback, and why a polish was
- * dropped. The line is paid for out of the narrative's own budget, so turning
- * diagnostics on can never push the answer past the clamp every other path obeys.
- */
 function withProvenance(summary, note) {
   const budget = Math.max(0, SYNTHESIS_SUMMARY_CHARS - note.length - 1);
   return clip(clip(summary, budget) + '\n' + note, SYNTHESIS_SUMMARY_CHARS);
 }
 
-/**
- * The provenance line for one finished narrative (zh/en follow the run's naming).
- *
- * @param source - "polish" when the synthesizer's text passed the summary gate.
- * @param error - the recorded reason the polish was not used, when there is one.
- */
 function provenanceLine(source, error) {
   const en = NAMING_LANGUAGE === 'en';
   if (source === 'polish') {
@@ -515,32 +426,11 @@ function provenanceLine(source, error) {
     : '诊断：本段结语来自确定性回退（' + why + '），同样通过了汇总审查';
 }
 
-// ------------------------------------------------------------ summary gate --
-// The summarizer is a three-step pipeline, never a single writing pass:
-//
-//   1. draft   — the model writes v1 when a synthesizer chain is configured;
-//                otherwise the deterministic builder writes it from the report;
-//   2. check   — a deterministic checker validates the composed candidate
-//                against the report: verdict, claims, citations, and the open
-//                items the report itself lists (an omission is a failure);
-//   3. verify  — an independent pass re-walks the raw task results with its own
-//                walker, recomputes the settled facts and re-runs the checks. It
-//                never reuses the checker's verdict, so a checker bug cannot
-//                become a shipped claim.
-//
-// A failed check or verify sends the draft back to the writer with the finding;
-// rewrites are bounded by SUMMARY_MAX_ATTEMPTS. Only a draft that passes both
-// steps is delivered. When no draft passes, the deterministic narrative — which
-// is itself gated — is the answer, and synthesis.error says why. Both review
-// steps are deterministic by design: they cannot be argued into a pass, they add
-// no child-call budget, and a run with no model still ships a checked summary.
 
-/** Collapse whitespace and case so presence checks work in both shipped languages. */
 function summaryProbe(value) {
   return String(value === undefined || value === null ? '' : value).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-/** Does the candidate name this task id at all ("task a" / "任务 a")? */
 function summaryNamesTask(text, id) {
   const probe = summaryProbe(text);
   const key = summaryProbe(id);
@@ -548,31 +438,12 @@ function summaryNamesTask(text, id) {
   return probe.indexOf('task ' + key) !== -1 || probe.indexOf('任务 ' + key) !== -1;
 }
 
-/**
- * Section labels a narrative may use for its caveats, per shipped language.
- *
- * The synthesizer rewrites the report's uncertainties now, so the gate cannot look
- * for the report's own sentences. What it can require is the *section* that carries
- * them: a narrative with open items and no caveat section has dropped them, and
- * that is the failure worth catching. The deterministic fallback's own heading
- * (待确认 / Open questions) is accepted too, so the same gate still covers it.
- */
 const CAVEAT_SECTION = /(?:^|\n)[ \t]*(?:[【\[(]?[ \t]*(?:注意(?:事项)?|需要你知道的?|待确认|caveats?|things to know|open questions|worth knowing)[ \t]*[】\])]?[ \t]*[:：]?)/i;
 
-/** True when the narrative has a caveat section a reader can find. */
 function hasCaveatSection(text) {
   return CAVEAT_SECTION.test(String(text === undefined || text === null ? '' : text));
 }
 
-/**
- * What the answer must not omit, derived from the report aggregation.
- *
- * The layered policy appends the report-notes block (open items, the checked test
- * ledger) after the prose, so its coverage is that block: the answer must carry it
- * verbatim. The plain "model" policy has no appendix, so its prose itself has to
- * name the open tasks. Either way the caveats are the synthesizer's to rewrite, so
- * the requirement on them is structural (needsCaveats), not verbatim.
- */
 function summaryCoverage(data, counts, useNotes, noLedger) {
   const needsCaveats = data.uncertainties.length > 0;
   if (useNotes) {
@@ -602,14 +473,6 @@ function summaryCoverage(data, counts, useNotes, noLedger) {
   };
 }
 
-/**
- * The run verdict has to be stated, and stated as the report has it.
- *
- * A completed run needs a completion word; a partial or failed run needs a word
- * that says something did not pass. The guardrail already rejects the opposite
- * claim ("all passed" on a partial run); this catches the quieter failure of a
- * narrative that never says what happened at all.
- */
 function summaryStatesStatus(text, status) {
   const value = summaryProbe(text);
   if (status === 'completed') {
@@ -619,7 +482,6 @@ function summaryStatesStatus(text, status) {
   return /未通过|未完成|尚未|失败|不通过|not passed|not pass|failed|did not|could not|incomplete|partial|部分/.test(value);
 }
 
-/** Step 2: deterministic correctness and omission check of the composed candidate. */
 function checkSummaryDraft(composed, prose, facts, corpus, coverage) {
   if (prose !== '') {
     const guard = polishGuardrail(prose, facts, corpus);
@@ -634,10 +496,6 @@ function checkSummaryDraft(composed, prose, facts, corpus, coverage) {
       return { ok: false, reason: 'the answer omits incomplete task ' + coverage.incompleteIds[i] };
     }
   }
-  // The caveats are the synthesizer's to rewrite, so the requirement is the
-  // section that carries them, not the report's sentences (round-075): a narrative
-  // that quietly drops them has to be caught, and one that says them in its own
-  // words must not be rejected for not quoting the report.
   if (coverage.needsCaveats && !hasCaveatSection(composed)) {
     return { ok: false, reason: 'the answer drops the caveat section the report needs' };
   }
@@ -647,14 +505,6 @@ function checkSummaryDraft(composed, prose, facts, corpus, coverage) {
   return { ok: true, reason: '' };
 }
 
-/**
- * Step 3's evidence: walk the raw task results again.
- *
- * Deliberately a second implementation of the settled-fact walk, not a call into
- * the aggregation the draft was built from. If the two disagree — the reported
- * status, the set of open tasks, the command counts — the verification fails
- * instead of blessing the disagreement.
- */
 function recomputedOutcomes(results) {
   const verifiedIds = [];
   const openIds = [];
@@ -696,7 +546,6 @@ function recomputedOutcomes(results) {
   return { verifiedIds: verifiedIds, openIds: openIds, uncertainties: uncertainties, checked: checked, claimed: claimed };
 }
 
-/** Step 3: independent verification of the composed candidate. */
 function verifySummaryDraft(composed, facts, coverage, results, planFallback) {
   const recomputed = recomputedOutcomes(results);
   const expected = results.length > 0 && !planFallback && recomputed.verifiedIds.length === results.length
@@ -721,9 +570,6 @@ function verifySummaryDraft(composed, facts, coverage, results, planFallback) {
     }
   }
   const text = summaryProbe(composed);
-  // Re-derived from the raw task results, and checked before the notes block's
-  // early return so both coverage modes are covered: the caveats must live in a
-  // section of their own, and the report's own wording is not what is required.
   if (recomputed.uncertainties.length > 0 && !hasCaveatSection(composed)) {
     return { ok: false, reason: 'the answer drops the caveat section the task results need' };
   }
@@ -747,7 +593,6 @@ function verifySummaryDraft(composed, facts, coverage, results, planFallback) {
   return { ok: true, reason: '' };
 }
 
-/** One review pass: check, then independent verify. The stage names a failure. */
 function reviewSummaryDraft(composed, prose, facts, corpus, coverage, results, planFallback) {
   const check = checkSummaryDraft(composed, prose, facts, corpus, coverage);
   if (!check.ok) return { ok: false, stage: 'check', reason: check.reason };
@@ -756,27 +601,16 @@ function reviewSummaryDraft(composed, prose, facts, corpus, coverage, results, p
   return { ok: true, stage: 'verify', reason: '' };
 }
 
-/** The finding a rewrite receives. */
 function summaryReviewFinding(review) {
   return review.stage + ' failed: ' + clip(review.reason, 300);
 }
 
-/**
- * The factual guardrail for the polished text (layer 2 gate).
- *
- * Deterministic and bounded: every check is a regex or a substring lookup over
- * data derived from the verified report. A failure never falls back to the model
- * text — it falls back to the deterministic narrative, so the worst outcome of a
- * false rejection is a plainer answer, never a less truthful one.
- */
 function polishGuardrail(text, facts, corpus) {
   const value = typeof text === 'string' ? text.trim() : '';
   if (value === '') return { ok: false, reason: 'the polish is empty' };
   if (value.length > SYNTHESIS_SUMMARY_CHARS * 2) {
     return { ok: false, reason: 'the polish is over ' + (SYNTHESIS_SUMMARY_CHARS * 2) + ' characters' };
   }
-  // 1. The verdict is the report's, not the polish's: a run that is not completed
-  //    must never be narrated as all-passed.
   if (facts.status !== 'completed') {
     const claimsAll =
       /\b(all|every)\b[^.\n]{0,40}\b(passed|verified|completed|succeeded|done|met|satisfied)\b/i.test(value) ||
@@ -785,8 +619,6 @@ function polishGuardrail(text, facts, corpus) {
       /所有(任务|项目|检查)(都|均)?(已)?(通过|完成|满足|达成)/.test(value);
     if (claimsAll) return { ok: false, reason: 'claims full success while the run status is ' + facts.status };
   }
-  // 2. Passing tests exist only if a checker ran one: without a verified pass,
-  //    any pass claim is invention, whatever the executor reported.
   if (facts.verifiedPasses === 0) {
     const claimsPass =
       /\b(tests?|checks?|suites?|builds?)\s+(all\s+)?(pass|passed|passing|green)\b/i.test(value) ||
@@ -794,8 +626,6 @@ function polishGuardrail(text, facts, corpus) {
       /全绿/.test(value);
     if (claimsPass) return { ok: false, reason: 'claims passing tests while no checker-verified passing test exists' };
   }
-  // 3. Open items cannot be narrated away; the notes appendix re-prints them, and
-  //    an explicit denial marks the text as unfaithful.
   if (facts.openItems > 0) {
     const denies =
       /no\s+(open\s+|unresolved\s+|outstanding\s+|remaining\s+)?(uncertainties?|open\s+questions?|risks?|issues?|caveats?)/i.test(value) ||
@@ -803,8 +633,6 @@ function polishGuardrail(text, facts, corpus) {
       /无(未决|遗留)问题/.test(value);
     if (denies) return { ok: false, reason: 'denies open items the report lists' };
   }
-  // 4. Cited paths and commands must come from the report: a backtick span that
-  //    carries a path or command shape and is absent from the corpus is invention.
   const tick = String.fromCharCode(96);
   const spans = value.split(tick);
   for (let i = 1; i + 1 < spans.length; i += 2) {
@@ -815,13 +643,9 @@ function polishGuardrail(text, facts, corpus) {
       return { ok: false, reason: 'cites "' + inner + '", which the verified report does not contain' };
     }
   }
-  // 5. Style: plain human prose only. Machine tokens, verbatim quotes, code and
-  //    bilingual repeats belong in the report ledger, never in the narrative —
-  //    the prompt already asks for a paraphrase, and this check enforces it.
   return polishStyleVerdict(value, facts);
 }
 
-/** The constrained polish prompt (layer 2): language follows the run's naming. */
 function layeredPolishPrompt(digest, review, draft) {
   const zh = NAMING_LANGUAGE !== 'en';
   const parts = [
@@ -843,8 +667,8 @@ function layeredPolishPrompt(digest, review, draft) {
       : 'Evidence only paraphrases each agreed result (one sentence each, in your own words); never quote DATA verbatim and never paste code or shell output.',
     'When prior rounds are listed, the answer may say what this run adds to them; never present an earlier round\'s result as this run\'s work.',
     zh
-      ? '完成后必须调用结构化结果工具提交 {"summary": "<你的润色稿>"}，只调用一次——只回正文、不调工具等于没交。'
-      : 'Report your narrative by calling the structured result tool exactly once with {"summary": "<your narrative>"} — a plain text reply without the tool call is not recorded.'
+      ? '完成后把 {"summary": "<你的润色稿>"} 作为单个 JSON 对象写在最终回复里，只写一次——只回正文、不给 JSON 对象等于没交。'
+      : 'Report your narrative as a single JSON object {"summary": "<your narrative>"} in your final reply, exactly once — a plain text reply without the JSON object is not recorded.'
   ].concat(carryoverSection());
   if (review) {
     parts.push('');
@@ -858,30 +682,7 @@ function layeredPolishPrompt(digest, review, draft) {
   return parts.join('\n');
 }
 
-/**
- * One summary draft or rewrite through the synthesizer chain.
- *
- * A call failure is returned, never thrown: the report and the deterministic
- * narrative are already complete, so a dead synthesizer route must not abort the
- * run (G-4). The caller decides what the failure means for the gate.
- *
- * A format gap gets one same-attempt resubmit (the worker's resubmit pattern):
- * a child that prose-answered already holds the narrative, so it only pays one
- * short submit call instead of losing the whole polish to a format error.
- */
 async function requestSummaryDraft(prompt, attempt) {
-  // The draft number is the row's identity: the attempt index is 0-based, so the
-  // first draft reads 汇总·第1稿 and a rewrite reads the next number. The same
-  // string is the prompt's first line, so the panel's label and the child's own
-  // title cannot disagree.
-  //
-  // B-gap (gap-13): failed 汇总同腿补派 1 次。per-unit 计数:attempt 索引本身就是
-  // 单元计数器(0=首发,>=1=已补派过),不引入全局计数。配置类失败
-  // (setup/routeHealth 死亡位、budget-exhausted、agent-start-failed、category
-  // configuration)标为人工(manual),不自动补派:这类失败重发只会烧预算。
-  // 只有可重试失败(infrastructure/quality 的 format-error/transport/route 死亡)
-  // 且 attempt === 0 时,才用同一条腿(synthesizer)补发一次;补派仍失败则如实
-  // 返回空文本,由交付层兜底,不再循环(有界,不成环)。
   const label = synthesisDraftLabel(attempt + 1);
   let firstError = '';
   try {
@@ -907,10 +708,6 @@ async function requestSummaryDraft(prompt, attempt) {
           }
         }
       }
-      // B-gap (gap-13) redispatch: same-leg one-shot. attempt is the per-unit
-      // counter (0 = first issue, >= 1 = already redispatched), so attempt > 0
-      // means the budget is spent and this failure is terminal. Configuration
-      // failures repeat by definition and are marked manual instead.
       if (attempt === 0 && isSynthRedispatchable(call.failure)) {
         log('synthesizer redispatching same leg once after [' + call.failure.class + ']');
         return requestSummaryDraft(prompt, 1);
@@ -933,8 +730,6 @@ async function requestSummaryDraft(prompt, attempt) {
           return { text: resubmitted.summary, error: '' };
         }
       }
-      // B-gap (gap-13): a prose answer that never submits is a retryable quality
-      // gap on the same leg — one redispatch, same per-unit counter rule.
       if (attempt === 0) {
         log('synthesizer redispatching same leg once after unparsable summary');
         return requestSummaryDraft(prompt, 1);
@@ -947,25 +742,11 @@ async function requestSummaryDraft(prompt, attempt) {
   }
 }
 
-/**
- * B-gap (gap-13): whether a dead synthesizer call may be redispatched on the
- * same leg. Configuration failures repeat by definition (budget-exhausted,
- * agent-start-failed, category configuration, or the setup bit the budget guard
- * sets) and are marked manual instead of re-sent. Everything else — a route
- * transport death or a retryable format/infrastructure/quality gap — may go
- * once more on the same leg. The per-unit bound lives in the caller: only
- * attempt 0 redispatches, so the redispatch itself (attempt 1) is
- * terminal whatever it returns.
- */
 function isSynthRedispatchable(failure) {
   if (!failure) return false;
   return !isSynthManualOnly(failure);
 }
 
-/**
- * B-gap (gap-13): configuration-class failures are manual-only — no automatic
- * redispatch, the error string carries the mark instead.
- */
 function isSynthManualOnly(failure) {
   if (!failure) return false;
   if (failure.setup === true) return true;
@@ -974,21 +755,13 @@ function isSynthManualOnly(failure) {
   return false;
 }
 
-/**
- * Resubmit prompt: the previous synthesizer call produced no structured result
- * (the child prose-answered or returned the wrong shape), so nothing was
- * recorded. Same attempt, spending no retry budget: the narrative is already
- * written, only the tool call is missing — submit it now, do not rewrite.
- */
 function summaryResubmitPrompt(prompt, draft) {
   const zh = NAMING_LANGUAGE !== 'en';
   const lines = [
-    // Same draft, same number: a resubmit is the form the first call failed to
-    // submit, never a new draft.
     synthesisDraftLabel(draft),
     zh
-      ? '你上一条回复没有提交结构化结果，所以没有记录。不用重写润色稿，直接用结构化结果工具提交同一份稿子即可，只调用一次。'
-      : 'Your previous response produced no structured result, so nothing was recorded. Do not rewrite the narrative: submit the same draft through the structured result tool now, exactly once.'
+      ? '你上一条回复没有提交结构化结果，所以没有记录。不用重写润色稿，直接在最终回复里把同一份稿子写成单个 JSON 对象即可，只写一次。'
+      : 'Your previous response produced no structured result, so nothing was recorded. Do not rewrite the narrative: reply now with the same draft as a single JSON object, exactly once.'
   ];
   if (prompt) {
     lines.push('', 'ORIGINAL PROMPT (same rules apply):');

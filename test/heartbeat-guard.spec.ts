@@ -5,17 +5,6 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Heartbeat guard contract (`.rsi/tools/heartbeat-guard.sh`).
- *
- * The heartbeat prompt tells a scheduled turn to obey the guard's first word before it opens a
- * round. That makes three properties load-bearing, and none of them is visible in the prompt
- * itself: the guard must say RESUME only when the previous round is really closed, it must say
- * SKIP without opening anything, and it must stop at the BLOCKED threshold instead of letting a
- * blocked loop spend one full round per hour. Each test builds a throwaway repository whose
- * `.rsi/` records are the only input, so the contract is checked against the files the guard
- * actually reads rather than against the live loop's current state.
- */
 
 const guardPath = fileURLToPath(new URL('./fixtures/rsi/tools/heartbeat-guard.sh', import.meta.url))
 const templatePath = fileURLToPath(new URL('./fixtures/rsi/HEARTBEAT.md', import.meta.url))
@@ -64,7 +53,6 @@ interface RepoOptions {
   untracked?: string
 }
 
-/** A minimal repository whose only meaningful content is the four records the guard reads. */
 function createRepo(options: RepoOptions): string {
   const root = mkdtempSync(join(tmpdir(), 'heartbeat-guard-'))
   mkdirSync(join(root, '.rsi'), { recursive: true })
@@ -242,16 +230,11 @@ describe('stop conditions end the loop without opening a round', () => {
   })
 
   it('derives the round itself with --round auto, so one constant prompt can open every round', () => {
-    // One arming action has to cover 1000 rounds (`.rsi/HEARTBEAT-PROMPT.md`, `D-093`), so the
-    // prompt cannot carry a round number that goes stale: `--round auto` computes it the way the
-    // plan does — the higher of the two records, plus one.
     const root = createRepo(closedPair())
     const auto = runGuard(root, '--round', 'auto')
     expect(auto.status).toBe(0)
     expect(auto.out).toContain('next_round=14')
 
-    // A round written into the ledger but not into ROUND.md still counts as spent, exactly as
-    // `.rsi/tools/iterate-plan.mjs` counts it; the verdict is a skip, the number is still 15.
     const ledgerAhead = createRepo({
       rounds: [{ round: 13, status: 'OK', theme: 'gate landing' }],
       ledger: [ledgerLine(13, 'OK', 'gate landing'), ledgerLine(14, 'OK', 'redaction call-site hardening')],
@@ -261,7 +244,6 @@ describe('stop conditions end the loop without opening a round', () => {
     expect(ahead.out).toContain('next_round=15')
     expect(ahead.out).toContain('code=ledger-without-round')
 
-    // An explicit number still wins, and a non-numeric round is still refused.
     expect(runGuard(root, '--round', '40').out).toContain('next_round=40')
     expect(runGuard(root, '--round', 'soon').status).toBe(64)
   })
@@ -278,9 +260,6 @@ describe('the prompt carries the records the next turn has to reconcile', () => 
     const result = runGuard(root, '--prompt')
     expect(result.status).toBe(0)
     expect(result.out).toContain('RSI heartbeat — round 14')
-    // The harness's ceiling travels in the prompt: a prompt that named the guard without
-    // `--max-rounds 1000` would resume past the budget, because the guard's own default is no
-    // cap (`.rsi/HARNESS.md`, `A40`).
     expect(result.out).toContain('.rsi/tools/heartbeat-guard.sh --round 14 --max-rounds 1000 --record')
     expect(result.out).toContain('code=round-cap')
     expect(result.out).toContain('gate landing: counts, NR reconciliation, baselines')

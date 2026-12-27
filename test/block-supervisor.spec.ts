@@ -1,31 +1,8 @@
-/**
- * The block supervisor: six deterministic checks, then one judge, then one row.
- *
- * Two properties are the whole point of this file, and both are asserted as facts
- * rather than described:
- *
- * 1. **A deterministic failure costs nothing.** Every one of the six checks has a case
- *    that fails on it alone, and each asserts `startCalls.length === 0` — a veto on
- *    bookkeeping must never spend a child call.
- * 2. **A veto changes nothing but the verdict file.** The block row is the same object
- *    before and after, and the verdict file grew by exactly one line.
- *
- * A third property is pinned in its own describe: **a declared path is read in the
- * directory the block was approved in**, and two spellings of one file (a symlinked
- * one included) compare equal. Those cases use no seam at all — a real `mkdtempSync`
- * root, a real directory, a real symlink and the real filesystem, because a set of
- * injected strings cannot answer a question about where a path points.
- *
- * Boundary: the ledger is real (files under `.tmp/`), the supervisor script is the real
- * generated guest script executed in a VM, and the engine is a fake that records every
- * `start` — no model is called. The artifact seam is injected everywhere except the
- * path-resolution cases, which are deliberately on the real disk.
- */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowMeta, WorkflowStartRequest } from '../src/workflow-engine.js'
 import { BLOCK_LEDGER_VERSION, readVerdictRows } from '../src/block/index.js'
 import type { BlockEntry, BlockRow, BlockTaskRow } from '../src/block/index.js'
 import { resolveConfig } from '../src/config.js'
@@ -34,11 +11,9 @@ import { SCOPE_CRITERION } from '../src/supervisor/checks.js'
 import { SKIPPED_JUDGE_NOTE, SUPERVISOR_FAILED, evidenceHashOf } from '../src/supervisor/verdict.js'
 import { runWorkflowScript } from './helpers.js'
 
-/* ------------------------------------------------------------------ ledger -- */
 
 let ledgerDir = ''
 const previousLedgerDir = process.env['DSH_WORKFLOW_BLOCK_LEDGER_DIR']
-/** Real approval roots this file made, removed in one pass at the end. */
 const scratchRoots: string[] = []
 
 beforeAll(() => {
@@ -51,16 +26,15 @@ afterAll(() => {
   if (previousLedgerDir === undefined) delete process.env['DSH_WORKFLOW_BLOCK_LEDGER_DIR']
   else process.env['DSH_WORKFLOW_BLOCK_LEDGER_DIR'] = previousLedgerDir
   for (const dir of scratchRoots) {
-    try { rmSync(dir, { recursive: true, force: true }) } catch { /* already gone */ }
+    try { rmSync(dir, { recursive: true, force: true }) } catch {  }
   }
-  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch { /* already gone */ }
+  try { rmSync(ledgerDir, { recursive: true, force: true }) } catch {  }
 })
 
 beforeEach(() => {
-  try { rmSync(join(ledgerDir, 'verdicts.jsonl'), { force: true }) } catch { /* nothing */ }
+  try { rmSync(join(ledgerDir, 'verdicts.jsonl'), { force: true }) } catch {  }
 })
 
-/* ------------------------------------------------------------------ engine -- */
 
 interface EngineResult { value: unknown; stopReason: string; agentsStarted: number }
 
@@ -82,15 +56,13 @@ class FakeRun {
   }
 }
 
-/** The engine the supervisor talks to: records every start, answers from a script. */
 class FakeEngine {
-  readonly startCalls: WorkflowStartRequest[] = []
-  /** What the judge child returns; `throwOnStart` makes the whole leg die instead. */
+  readonly startCalls: (WorkflowStartRequest & { meta: WorkflowMeta })[] = []
   answer: unknown = { criteria: [] }
   throwOnStart = false
 
   async start(request: WorkflowStartRequest): Promise<FakeRun> {
-    this.startCalls.push(request)
+    this.startCalls.push(request as WorkflowStartRequest & { meta: WorkflowMeta })
     if (this.throwOnStart) throw new Error('engine refused to start')
     const run = new FakeRun(request)
     const scripted = await runWorkflowScript(request.script, {}, async () => this.answer)
@@ -99,14 +71,12 @@ class FakeEngine {
   }
 }
 
-/** The ctx surface `teamWorkflowEngine` reads. */
 function ctxWith(engine: FakeEngine): never {
   return { workflowEngine: engine } as never
 }
 
 const logger = { warn: () => {}, info: () => {} }
 
-/* ------------------------------------------------------------------- rows -- */
 
 const CRITERIA = ['账本里有一行', '结论写出来了'] as const
 
@@ -143,7 +113,6 @@ function rowOf(block: BlockEntry, siblings: BlockEntry[] = []): BlockRow {
   }
 }
 
-/** A split that answers both criteria inside the approved scope. */
 function goodTasks(): BlockTaskRow[] {
   return [{
     id: 'blk-1-t1',
@@ -161,29 +130,23 @@ const GOOD_HANDOFF = [
   '下一步：等调度验收',
 ].join('\n')
 
-/** Every path this suite declares exists, so the artifact check is a stated fact. */
 const exists = (): boolean => true
 
-/** A real approval root under `.tmp/`, deleted with the rest of the scratch. */
 function scratchRoot(): string {
   const dir = mkdtempSync(join(process.cwd(), '.tmp', 'block-root-'))
   scratchRoots.push(dir)
   return dir
 }
 
-/** Run one verdict against a fresh engine. */
 async function judge(options: {
   block?: Partial<BlockEntry>
   siblings?: BlockEntry[]
-  /** `null` omits the split entirely, so the block's own `tasks` decide. */
   tasks?: BlockTaskRow[] | null
   handoff?: string
   engine?: FakeEngine
   override?: { who: string, why: string }
   judge?: boolean
-  /** `null` means the real filesystem, for the cases about real files. */
   exists?: ((path: string) => boolean) | null
-  /** The directory the block was approved in; absent keeps the process cwd. */
   root?: string
 } = {}): Promise<{ outcome: Awaited<ReturnType<typeof runBlockSupervisor>>, engine: FakeEngine }> {
   const engine = options.engine ?? new FakeEngine()
@@ -217,7 +180,6 @@ function verdictLines(): string[] {
   }
 }
 
-/* -------------------------------------------------------------------- tests -- */
 
 describe('the six deterministic checks veto without spending a model call', () => {
   it('1 · plan coverage: a criterion no task claims', async () => {
@@ -311,7 +273,6 @@ describe('the six deterministic checks veto without spending a model call', () =
 })
 
 describe('declared paths are read in the directory the block was approved in', () => {
-  /** A split whose one task writes exactly these paths. */
   function writing(writesPaths: string[]): BlockTaskRow[] {
     return [{ id: 't1', title: '写笔记', objective: '写一段笔记', acceptanceCriteria: [...CRITERIA], writesPaths }]
   }
@@ -331,8 +292,6 @@ describe('declared paths are read in the directory the block was approved in', (
     expect(outcome.failures).toEqual([])
     expect(outcome.outcome).toBe('skipped')
 
-    // The same root, a file it does not hold: the check still answers, so the skip above
-    // is a real answer about the root and not a check that stopped looking.
     const absent = await judge({
       root,
       exists: null,
@@ -396,8 +355,6 @@ describe('declared paths are read in the directory the block was approved in', (
     expect(outcome.outcome).toBe('veto')
     const scope = outcome.failures.find(failure => failure.criterion === SCOPE_CRITERION)!
     expect(scope.evidence, 'the quote stays the caller\'s own spelling').toBe('elsewhere/a.md')
-    // "Not in scope" on its own cannot be checked by whoever reads it: the reason has to
-    // say which directory the check stood in, and spell both sides absolutely.
     expect(scope.why).toContain(realpathSync.native(root))
     expect(scope.why).toContain(realpathSync.native(join(root, 'elsewhere', 'a.md')))
     expect(scope.why).toContain(realpathSync.native(join(root, 'approved')))
@@ -411,7 +368,6 @@ describe('declared paths are read in the directory the block was approved in', (
     })
     expect(outcome.outcome).toBe('veto')
     const scope = outcome.failures.find(failure => failure.criterion === SCOPE_CRITERION)!
-    // Not a guessed directory: the reason states what the check actually used.
     expect(scope.why).toContain('没有批准目录')
     expect(scope.why).toContain(realpathSync.native(process.cwd()))
   })
@@ -570,15 +526,10 @@ describe('skipping the judge is a third outcome, never a pass', () => {
     expect(outcome.verdict.route).toBe('deterministic')
     expect(outcome.verdict.reasons).toEqual([])
     expect(engine.startCalls).toHaveLength(0)
-    // A criterion has only met true/false, so a skipped row keeps `met: true` with the
-    // skip note as its evidence. That pair is the absence of a judgement, not a pass —
-    // the outcome is what says so.
     expect(outcome.verdict.criteria.map(criterion => criterion.met)).toEqual([true, true])
     expect(outcome.verdict.criteria.flatMap(criterion => criterion.evidence)).toEqual([SKIPPED_JUDGE_NOTE, SKIPPED_JUDGE_NOTE])
     expect(SKIPPED_JUDGE_NOTE).toContain('未过监工')
 
-    // And the ledger reads back exactly what was written: no pass is manufactured on the
-    // way out, and no row rewrites the criteria into something they are not.
     const rows = await readVerdictRows({ dir: ledgerDir })
     expect(rows).toHaveLength(1)
     expect(rows[0]!.outcome).toBe('skipped')
@@ -594,7 +545,6 @@ describe('skipping the judge is a third outcome, never a pass', () => {
     expect(second.outcome.outcome, 'the same evidence never earns a second verdict line').toBe('skipped')
     expect(second.outcome.evidenceUnchanged).toBe(true)
     expect(second.outcome.judged).toBe(false)
-    // The warning must not claim this evidence was judged: it was skipped.
     expect(second.outcome.warnings.join(' ')).toContain('跳过监工')
     expect(second.outcome.warnings.join(' ')).not.toContain('已经判过')
     expect(engine.startCalls, 'an existing verdict is not re-judged').toHaveLength(0)
@@ -621,8 +571,6 @@ describe('the ledger stays append-only', () => {
 })
 
 describe('a replayed verdict has to still be true', () => {
-  // Inside the approved scope (src/block) and closed without the judge, so the row that
-  // gets replayed is a `skipped` one and the artifact check is the only thing that moves.
   const writes = (): BlockTaskRow[] => [{
     id: 't1', title: '写笔记', objective: '写一段笔记', acceptanceCriteria: [...CRITERIA], writesPaths: ['src/block/notes.md'],
   }]

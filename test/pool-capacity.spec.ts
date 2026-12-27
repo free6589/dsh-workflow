@@ -18,7 +18,6 @@ function args(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   }
 }
 
-/** Count worker calls only: verifiers run at their own pace and are not the pool. */
 const peakWorkers = () => {
   const state = { inFlight: 0, peak: 0 }
   const agent: ScriptAgent = async (prompt, options) => {
@@ -44,8 +43,6 @@ describe('the shared subagent pool ceiling', () => {
     )
     expect(run.report.status).toBe('completed')
     expect(state.peak).toBe(3)
-    // A host that publishes no ceiling must not even see a new key in the payload,
-    // so the request stays byte-identical to the one this plugin always sent.
     expect('poolCapacity' in run.report.limits).toBe(false)
     expect('effectiveConcurrency' in run.report.limits).toBe(false)
   })

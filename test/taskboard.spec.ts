@@ -36,7 +36,6 @@ function isTaskboardError(error: unknown, code: string): error is TaskboardError
   return error instanceof TaskboardError && error.code === code
 }
 
-/** Poll `check` until it returns a value; a bounded wait, never a bare sleep. */
 async function waitFor<T>(check: () => Promise<T | undefined> | T | undefined, what: string, timeoutMs = 10_000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -47,13 +46,6 @@ async function waitFor<T>(check: () => Promise<T | undefined> | T | undefined, w
   }
 }
 
-/**
- * Mirror of the store's canonical JSON (sorted keys, `undefined` dropped) and
- * its sha-256, so a test can hand-write a store line the store itself accepts.
- * Needed only for the "written before arrival numbers existed" case: such a
- * line's checksum is over exactly what was stored, and that store is by
- * definition not producible through the current writer.
- */
 function canonical(value: unknown): string {
   if (value === null || value === undefined) return 'null'
   if (typeof value !== 'object') return JSON.stringify(value) ?? 'null'
@@ -75,7 +67,6 @@ interface WriterHandle {
   done: Promise<NodeJS.Signals | null>
 }
 
-/** Start a real node process against a real board directory. */
 function spawnWriter(dir: string, mode: 'loop' | 'hold-lock', progress: string): WriterHandle {
   const child = spawn(process.execPath, [WRITER], {
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -111,7 +102,6 @@ async function lockPresent(dir: string): Promise<boolean> {
   }
 }
 
-/* ---------------------------------------------------------- CRUD + schema -- */
 
 describe('taskboard CRUD and schema v1', () => {
   it('creates a pending unowned row at version 1 and persists status/owner/deps/version', async () => {
@@ -125,7 +115,6 @@ describe('taskboard CRUD and schema v1', () => {
     const done = await board.complete('task-1', claimed.version)
     expect(done).toMatchObject({ status: 'completed', version: 3 })
 
-    // Every row is a defensive copy: mutating a return value changes nothing.
     const listed = board.list()
     expect(listed).toHaveLength(1)
     listed[0]!.id = 'hacked'
@@ -143,7 +132,6 @@ describe('taskboard CRUD and schema v1', () => {
   it('walks the full state machine, including blocked requeue to pending', async () => {
     const board = await freshBoard('machine')
     await board.create({ id: 'task-1', title: 'Journey' })
-    // pending cannot complete/fail/block directly.
     for (const run of [
       () => board.complete('task-1'),
       () => board.fail('task-1'),
@@ -155,7 +143,6 @@ describe('taskboard CRUD and schema v1', () => {
     await board.claim('task-1', 'agent-a')
     const blocked = await board.blockTask('task-1', { detail: 'waiting on infra' })
     expect(blocked).toMatchObject({ status: 'blocked', detail: 'waiting on infra' })
-    // A blocked row cannot be claimed until it returns to pending.
     const early = await board.claim('task-1', 'agent-b').catch((cause: unknown) => cause)
     expect(isTaskboardError(early, 'invalid-transition')).toBe(true)
     const requeued = await board.requeue('task-1')
@@ -189,7 +176,6 @@ describe('taskboard CRUD and schema v1', () => {
       expect(error instanceof TaskboardError).toBe(true)
       expect((error as TaskboardError).code === 'immutable' || (error as TaskboardError).code === 'invalid-transition').toBe(true)
     }
-    // No failed mutation moved the version.
     expect(board.get('task-1').version).toBe(version)
   })
 
@@ -221,7 +207,6 @@ describe('taskboard CRUD and schema v1', () => {
   })
 })
 
-/* ------------------------------------------------------------------ CAS -- */
 
 describe('taskboard compare-and-swap', () => {
   it('applies only on a matching expectedVersion and reports both versions on conflict', async () => {
@@ -233,9 +218,7 @@ describe('taskboard compare-and-swap', () => {
     expect(isTaskboardError(stale, 'version-conflict')).toBe(true)
     expect((stale as TaskboardError).expectedVersion).toBe(created.version)
     expect((stale as TaskboardError).actualVersion).toBe(claimed.version)
-    // The failed mutation left the row untouched.
     expect(board.get('task-1')).toMatchObject({ status: 'in_progress', version: claimed.version })
-    // Omitting the guard always applies (single-writer path).
     const done = await board.complete('task-1')
     expect(done.version).toBe(claimed.version + 1)
   })
@@ -248,9 +231,6 @@ describe('taskboard compare-and-swap', () => {
     await right.reload()
     expect(left.get('task-1').version).toBe(right.get('task-1').version)
 
-    // Both read version 1 and both claim it. A whole-file rewrite without the
-    // claim lock would let both "succeed" and silently keep one owner; the
-    // disk-checked CAS under the lock must pick exactly one winner.
     const results = await Promise.allSettled([
       left.claim('task-1', 'agent-left', 1),
       right.claim('task-1', 'agent-right', 1),
@@ -263,7 +243,6 @@ describe('taskboard compare-and-swap', () => {
     const winner = (winners[0] as PromiseFulfilledResult<{ owner: string | null }>).value
     expect(['agent-left', 'agent-right']).toContain(winner.owner)
 
-    // The file agrees with the winner: one owner, version 2, no double claim.
     const reopened = await openTaskboard(dir)
     expect(reopened.get('task-1')).toMatchObject({
       status: 'in_progress',
@@ -286,14 +265,12 @@ describe('taskboard compare-and-swap', () => {
     expect(first.owner).toBe('agent-left')
     expect(second.owner).toBe('agent-right')
 
-    // The second writer re-read the store, so the first claim is not erased.
     const reopened = await openTaskboard(dir)
     expect(reopened.get('a')).toMatchObject({ owner: 'agent-left', status: 'in_progress' })
     expect(reopened.get('b')).toMatchObject({ owner: 'agent-right', status: 'in_progress' })
   })
 })
 
-/* -------------------------------------------------------------- restart -- */
 
 describe('taskboard restart recovery', () => {
   it('reopening the same directory recovers status/owner/dependencies/version', async () => {
@@ -315,7 +292,6 @@ describe('taskboard restart recovery', () => {
       blocked_by: ['base'],
       version: 2,
     })
-    // The recovered board keeps enforcing CAS from the restored versions.
     const stale = await second.complete('next', 1).catch((cause: unknown) => cause)
     expect(isTaskboardError(stale, 'version-conflict')).toBe(true)
     await second.complete('next', 2)
@@ -332,8 +308,6 @@ describe('taskboard restart recovery', () => {
     await writer.create({ id: 'task-1', title: 'Sealed' })
     const storePath = join(dir, 'store.jsonl')
     const raw = await readFile(storePath, 'utf8')
-    // Tamper with the payload while keeping the envelope checksum: the
-    // reader must refuse the line instead of loading a forged row.
     const forged = raw.replace('"status":"pending"', '"status":"completed"')
     expect(forged).not.toBe(raw)
     const { writeFile } = await import('node:fs/promises')
@@ -343,7 +317,6 @@ describe('taskboard restart recovery', () => {
   })
 })
 
-/* ---------------------------------------------------------- dependencies -- */
 
 describe('taskboard dependencies', () => {
   it('blocks claim while a predecessor is unfinished and releases it when done', async () => {
@@ -385,7 +358,6 @@ describe('taskboard dependencies', () => {
     expect(assigned.owner).toBe('agent-b')
     expect(assigned.status).toBe('pending')
 
-    // Rewiring in a new unfinished predecessor blocks the next claim again.
     await board.create({ id: 'c', title: 'C' })
     await board.setDependencies('b', ['c'], assigned.version)
     expect(board.get('b').blocked_by).toEqual(['c'])
@@ -408,26 +380,19 @@ describe('taskboard dependencies', () => {
   })
 })
 
-/* ------------------------------------------------------------ arrival -- */
 
 describe('taskboard arrival order', () => {
   it('keeps arrival order across a restart, which id order does not', async () => {
     const dir = join(scratch, 'arrival')
     const board = await openTaskboard(dir)
-    // Ids chosen so id order and arrival order disagree: 'task-10' sorts before
-    // 'task-9' as text, and 'b' before 'a'. A queue must not follow id order.
     for (const id of ['task-9', 'task-10', 'b', 'a']) await board.create({ id, title: id })
     expect(board.list().map((row) => row.id)).toEqual(['a', 'b', 'task-10', 'task-9'])
     expect(board.arrival().map((row) => row.id)).toEqual(['task-9', 'task-10', 'b', 'a'])
     expect(board.arrival().map((row) => row.seq)).toEqual([1, 2, 3, 4])
 
-    // The store file is written sorted by id, so arrival order can only come
-    // from the row itself — that is what makes it survive the reopen.
     const reopened = await openTaskboard(dir)
     expect(reopened.arrival().map((row) => row.id)).toEqual(['task-9', 'task-10', 'b', 'a'])
 
-    // A later row takes the next arrival number, after everything already there,
-    // even though its id sorts first.
     await reopened.create({ id: '0-late', title: 'late' })
     const third = await openTaskboard(dir)
     expect(third.arrival().map((row) => row.id)).toEqual(['task-9', 'task-10', 'b', 'a', '0-late'])
@@ -458,7 +423,6 @@ describe('taskboard arrival order', () => {
     await writeFile(join(dir, 'store.jsonl'), `${text}\n`, 'utf8')
 
     const board = await openTaskboard(dir)
-    // The upgrade keeps the only order such a store ever had: its file order.
     expect(board.arrival().map((row) => row.id)).toEqual(['beta', 'alpha'])
 
     await board.create({ id: 'gamma', title: 'C' })
@@ -469,7 +433,6 @@ describe('taskboard arrival order', () => {
   })
 })
 
-/* ------------------------------------------------------- crash recovery -- */
 
 describe('taskboard crash recovery', () => {
   it('an interrupted write leaves the last committed store authoritative and its temp file inert', async () => {
@@ -478,8 +441,6 @@ describe('taskboard crash recovery', () => {
     await board.create({ id: 'kept', title: 'Kept' })
     await board.claim('kept', 'agent-a')
 
-    // The crash window: the write landed in a hidden *.tmp and never reached the
-    // rename, and a second temp file was torn mid-line. Neither may be read.
     await writeFile(join(dir, '.store.jsonl.999.deadbeef.tmp'), '{"schema":"dsh-workflow.taskb', 'utf8')
     await writeFile(join(dir, '.store.jsonl.998.cafe.tmp'), '', 'utf8')
 
@@ -487,7 +448,6 @@ describe('taskboard crash recovery', () => {
     expect(reopened.list().map((row) => row.id)).toEqual(['kept'])
     expect(reopened.get('kept')).toMatchObject({ status: 'in_progress', owner: 'agent-a', version: 2 })
 
-    // The board is still writable, and the orphans stay inert across a third open.
     await reopened.complete('kept', 2)
     const third = await openTaskboard(dir)
     expect(third.get('kept').status).toBe('completed')
@@ -500,7 +460,6 @@ describe('taskboard crash recovery', () => {
     await board.create({ id: 'second', title: 'Second' })
     const storePath = join(dir, 'store.jsonl')
     const raw = await readFile(storePath, 'utf8')
-    // A non-atomic writer cut the file mid-line: the trailing row is incomplete.
     await writeFile(storePath, raw.slice(0, raw.length - 40), 'utf8')
     const error = await openTaskboard(dir).catch((cause: unknown) => cause)
     expect(isTaskboardError(error, 'integrity')).toBe(true)
@@ -519,16 +478,10 @@ describe('taskboard crash recovery', () => {
     expect(signal).toBe('SIGKILL')
     const persisted = await progressLines(progress)
 
-    // A killed writer may have left the claim lock behind. A lock older than the
-    // configured stale window is abandoned, not ownership: the board must open
-    // and stay writable without manual cleanup.
     const board = await openTaskboard(dir, { lockStaleMs: 200, lockTimeoutMs: 5_000 })
     await new Promise((resolve) => setTimeout(resolve, 250))
     expect(board.size).toBeGreaterThanOrEqual(persisted)
 
-    // Every recovered row is a complete, checksummed row (open validates each
-    // one) and its status, owner and version still agree: the kill can land
-    // between mutations, never inside one.
     for (const row of board.list()) {
       if (row.status === 'pending') {
         expect({ version: row.version, owner: row.owner }).toEqual({ version: 1, owner: null })
@@ -542,7 +495,6 @@ describe('taskboard crash recovery', () => {
       }
     }
 
-    // The board accepts new work and the abandoned lock is gone.
     await board.create({ id: 'after-crash', title: 'After crash' })
     await board.claim('after-crash', 'agent-a')
     expect(await lockPresent(dir)).toBe(false)
@@ -561,7 +513,6 @@ describe('taskboard crash recovery', () => {
       writer.child.kill('SIGKILL')
     }
     expect(await writer.done).toBe('SIGKILL')
-    // The lock survives the kill — that is exactly the abandoned state.
     expect(await lockPresent(dir)).toBe(true)
 
     const board = await openTaskboard(dir, { lockStaleMs: 150, lockTimeoutMs: 5_000 })
@@ -578,13 +529,6 @@ describe('taskboard crash recovery', () => {
     try {
       await waitFor(async () => ((await progressLines(progress)) >= 1 ? true : undefined), 'the held legacy lock')
 
-      // The fixture stamps a bare PID — the shape an older build wrote. A live
-      // number behind such a lock proves nothing: it may be the crashed writer
-      // or an unrelated process that inherited the number, and the two cannot
-      // be told apart, so age is the only release rule. Holding out for a live
-      // PID is what used to freeze the board forever. A lock that does carry an
-      // identity record is never taken from a live owner; see
-      // `taskboard-owner.spec.ts`.
       const board = await openTaskboard(dir, { lockStaleMs: 20, lockTimeoutMs: 1_000 })
       await new Promise((resolve) => setTimeout(resolve, 40))
       const created = await board.create({ id: 'after-legacy-lock', title: 'After legacy lock' })
@@ -634,7 +578,6 @@ describe('taskboard crash recovery', () => {
     await first.blockTask('task-1')
 
     const second = await openTaskboard(dir)
-    // A caller that remembered version 1 (the create) must not win.
     const stale = await second.requeue('task-1', 1).catch((cause: unknown) => cause)
     expect(isTaskboardError(stale, 'version-conflict')).toBe(true)
     expect((stale as TaskboardError).expectedVersion).toBe(1)
@@ -644,7 +587,6 @@ describe('taskboard crash recovery', () => {
   })
 })
 
-/* ------------------------------------------------------------- location -- */
 
 describe('taskboard location', () => {
   it('resolves explicit dir, then the env override, then $DSH_HOME/taskboards', () => {

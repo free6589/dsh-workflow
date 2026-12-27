@@ -8,6 +8,13 @@ The panel is not drawn by this plugin. It is the stock `workflow-run` chat node 
 `@deepseek-ai/dsh-client-ui-workflow-run`, folding the four `tool-workflow/*` session events
 this plugin already wrote before Phase 2. Everything below follows from that one fact.
 
+> Status note (2026-12-27): this analysis was written against the stock
+> `@deepseek-ai/dsh-client-ui-workflow-run` panel, which DSH 0.4 removed. The
+> plugin now renders its own progress tab (`src/progress-tab.ts`,
+> `src/client/progress-tab.js`; design in
+> [DESIGN-progress-tab.md](DESIGN-progress-tab.md)). The findings below are kept
+> as the record of that analysis.
+
 ## P1-1: one task is one group
 
 A run used to be grouped by *role* — one group called `Execute`, one called `Verify` — so five

@@ -1,19 +1,5 @@
-/**
- * C-P2-1 (Issue #86 phase 1): the delivery wiring gap. `runWorkflow` already
- * read the copy language once per run (`progressNamingLanguage(ctx)`) for the
- * panel naming, but its `deliver()` composed the human block without a `lang`,
- * so `deliverReport` fell back to its shipped default `zh` — an en-locale host
- * got a Chinese answer block under an English panel.
- *
- * The fix hands the already-read language to `deliverReport`. Defaults are
- * unchanged: no locale preference still composes `zh`.
- *
- * Boundary: the workflow engine is the real PTC engine over the in-process
- * contract harness (`test/engine-harness.ts`); the subagent provider is a
- * scripted fake, so no model is called. One worker + one verifier, verified.
- */
 import { Context } from '@deepseek-ai/cordis'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveConfig } from '../src/config.js'
 import { createActiveState, runWorkflow } from '../src/run.js'
@@ -78,7 +64,7 @@ async function runOn(ctx: Context) {
     config: resolveConfig({ maxConcurrency: 1, maxTasks: 6 } as never),
     state: createActiveState(),
     logger: logger(),
-    agent: { session: Session.create('sess-delivery-lang' as never) } as never,
+    agent: { session: createSession('sess-delivery-lang' as never) } as never,
     objective: 'delivery language wiring: the block follows the host locale',
     callerTasks: [task],
     failureMode: 'report',
@@ -88,8 +74,6 @@ async function runOn(ctx: Context) {
 describe('runWorkflow delivery follows the host copy language (C-P2-1)', () => {
   it('composes the human block in English when the host locale is en', async () => {
     const engine = verifiedEngine()
-    // The locale plugin owns the `locale` namespace; its `preference` field is
-    // what `progressNamingLanguage` reads through `ctx.get('settings')`.
     engine.ctx.provide('settings', {
       describe: () => [{ ns: 'locale', value: { preference: 'en' } }],
     })
@@ -97,7 +81,6 @@ describe('runWorkflow delivery follows the host copy language (C-P2-1)', () => {
     const outcome = await runOn(engine.ctx)
     expect(outcome.ok).toBe(true)
     expect(outcome.report.status).toBe('completed')
-    // English markers, and no shipped-Chinese copy anywhere in the block.
     expect(outcome.delivery?.human).toContain('Answer: ')
     expect(outcome.delivery?.human).toContain('Next: ')
     expect(outcome.delivery?.human).toContain('Achieved: ')

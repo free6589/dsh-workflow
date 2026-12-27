@@ -5,29 +5,9 @@ import { buildWorkflowRequest, maxTotalAgentsFor, routeBudgetFor, SUMMARY_MAX_AT
 import { runWorkflowScript, type ScriptAgent, roleOf, idOfPhase } from './helpers.js'
 import { execution, task, verification } from './fixtures.js'
 
-/**
- * Layered synthesis with factual guardrails (Section IV).
- *
- * The layered policy runs the verified aggregation first, optionally lets one
- * synthesizer call polish the narrative under deterministic guardrails, and
- * answers with a deterministic natural-language summary whenever the model path
- * is unavailable. These tests pin the five invariants that make that honest:
- *
- * 1. the final content is built from the verified report with executor claims,
- *    verifier judgments and confirmed evidence kept apart;
- * 2. the polish cannot alter the verdict, invent passing tests, promote
- *    speculation or hide uncertainties — a bad polish is replaced, not shown;
- * 3. the deterministic fallback exists and is used when the model path is down;
- * 4. zh and en output stay natural in their own language;
- * 5. a failed run stays failed and an unrun test never renders as passed.
- *
- * Only the model/network boundary is mocked (the scripted `agent`); the script,
- * its aggregation and the guardrail are real.
- */
 
 const OBJECTIVE = 'Ship the verified result'
 
-/** Role of a member label in either shipped language (en-language runs use en labels). */
 const roleIn = (label: string | undefined) => roleOf(label, 'zh') ?? roleOf(label, 'en')
 
 function args(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -60,7 +40,6 @@ describe('layered synthesis: deterministic base narrative', () => {
     const summary = run.report.synthesis.summary ?? ''
     expect(summary).toContain('总体状态：已完成')
     expect(summary).toContain('1/1 项任务已由独立检查核验')
-    // A4: the fallback paraphrases instead of quoting criterion/evidence verbatim.
     expect(summary).toContain('有一项计划结果已由独立检查确认。')
     expect(summary).not.toContain('任务 a：a works')
     expect(summary).not.toContain('verified a works in file:///tmp/report')
@@ -151,7 +130,6 @@ describe('layered synthesis: constrained polish and factual guardrails', () => {
     expect(polishPrompt).toContain('executor says done')
     expect(polishPrompt).toContain('verified a works in file:///tmp/report')
     expect(polishPrompt).toContain('verifier verdict pass')
-    // The polish was clean, so it ships — with the report-derived notes appended.
     expect(run.report.synthesis.mode).toBe('model')
     expect(run.report.synthesis.error).toBeUndefined()
     const summary = run.report.synthesis.summary ?? ''
@@ -244,16 +222,11 @@ describe('layered synthesis: constrained polish and factual guardrails', () => {
     expect(run.report.synthesis.error).toContain('open items')
     const summary = run.report.synthesis.summary ?? ''
     expect(summary).not.toContain('没有未决问题')
-    // The fallback re-prints the open item the polish tried to deny.
     expect(summary).toContain('待确认')
     expect(summary).toContain('the third-party API rate is unverified')
   })
 
   it('keeps the open items visible — as the synthesizer rewrote them, not as the report pasted them', async () => {
-    // Round-075: the appendix no longer re-prints the report's uncertainties. The
-    // synthesizer carries them in its own 注意 section, and the gate requires that
-    // section instead of the report's wording, so a passing polish still cannot
-    // hide an open item.
     const plan = [task('a')]
     const agent: ScriptAgent = async (_prompt, options) => {
       if (roleOf(options.label) === 'synthesizer') {
@@ -274,8 +247,6 @@ describe('layered synthesis: constrained polish and factual guardrails', () => {
     const summary = run.report.synthesis.summary ?? ''
     expect(summary).toContain('任务 a 已完成')
     expect(summary).toContain('注意：第三方接口的费率还没有核实')
-    // Rewritten, not pasted: the report's own sentence is not carried over, and the
-    // appendix writes facts (open tasks, the test ledger) rather than the caveat.
     expect(summary).not.toContain('the third-party API rate is unverified')
     expect(summary).not.toContain('待确认（来自报告）')
   })
@@ -303,9 +274,6 @@ describe('layered synthesis: constrained polish and factual guardrails', () => {
   })
 
   it('resubmits once when the synthesizer prose-answers without the tool call (session-290e7334)', async () => {
-    // session-290e7334: the synthesizer child answered prose, the engine
-    // recorded no structured value, and the run reported format-error with no
-    // retry. The prompt must demand the tool call and the script must resubmit once.
     const plan = [task('a')]
     let calls = 0
     const agent: ScriptAgent = async (_prompt, options) => {
@@ -328,7 +296,7 @@ describe('layered synthesis: constrained polish and factual guardrails', () => {
     expect(run.report.synthesis.summary).toContain('Task a is done')
     const synthCalls = run.calls.filter(c => roleOf(c.label) === 'synthesizer')
     expect(synthCalls).toHaveLength(2)
-    expect(synthCalls[0]!.prompt).toMatch(/结构化结果工具|structured result tool/)
+    expect(synthCalls[0]!.prompt).toMatch(/作为单个 JSON 对象写在最终回复里|as a single JSON object in your final reply/)
   })
 
   it('writes the polish prompt in the run language and keeps en free of forced Chinese', async () => {
@@ -375,14 +343,11 @@ describe('layered synthesis: configuration surface', () => {
   it('budgets every gated draft for layered runs only when a chain exists', () => {
     const withChain = resolveConfig({ synthesis: 'layered', roles: { synthesizer: [{ model: 'w' }] } } as never)
     const withoutChain = resolveConfig({ synthesis: 'layered' } as never)
-    // The three-step gate may spend the first draft plus two rewrites, and each
-    // draft call may fall through every configured route.
     expect(SUMMARY_MAX_ATTEMPTS).toBe(3)
     expect(routeBudgetFor(withChain).synthesizer).toBe(SUMMARY_MAX_ATTEMPTS)
     expect(routeBudgetFor(withoutChain).synthesizer).toBe(0)
     expect(maxTotalAgentsFor(2, 1, routeBudgetFor(withChain)))
       .toBe(maxTotalAgentsFor(2, 1, routeBudgetFor(withoutChain)) + SUMMARY_MAX_ATTEMPTS)
-    // The older policy is gated too; a run without a synthesizer chain spends nothing.
     expect(routeBudgetFor(resolveConfig({} as never)).synthesizer).toBe(0)
     expect(
       routeBudgetFor(resolveConfig({ synthesis: 'model', roles: { synthesizer: [{ model: 'w' }] } } as never)).synthesizer,
@@ -403,8 +368,6 @@ describe('layered synthesis: configuration surface', () => {
       if (roleIn(options.label) === 'verifier') return verification(plan[0]!)
       throw new Error(`unexpected label ${options.label}`)
     }
-    // Ship the payload the request builder would actually produce, so the echoed
-    // limits are exactly what the host sends and validates.
     const config = resolveConfig({
       maxConcurrency: 2,
       maxTasks: 6,

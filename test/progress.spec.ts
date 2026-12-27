@@ -1,24 +1,5 @@
-/**
- * Progress records: the four session events the stock Web GUI folds into a
- * workflow-run node (t44, plan A+D from t43).
- *
- * Two layers, deliberately:
- *
- * - The recorder is tested against a fake session, so every rule from t43 can be
- *   forced: own-run-id only, containment of a refusing session, pre-adoption
- *   buffering, per-run isolation, the `showProgress` switch.
- * - The wiring is tested against the **real** `@deepseek-ai/dsh-workflow-ptc`
- *   engine (see test/engine-harness.ts for that boundary), because the payload
- *   shapes come from *its* `workflow/agent-start|end` events. A fake engine would
- *   prove only that our own fiction is self-consistent.
- *
- * The payload fields are not ours: they are `@deepseek-ai/dsh-tool-workflow`'s
- * (`lib/index.js:98-133`) and the fold that consumes them is
- * `@deepseek-ai/dsh-client-ui-workflow-run`'s (`lib/client.js:591-640`). The
- * shape assertions below are the tripwire for a DSH upgrade that renames one.
- */
 import { afterEach, describe, expect, it } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import type { Session as SessionType } from '@deepseek-ai/dsh-session'
 import { resolveConfig } from '../src/config.js'
 import {
@@ -36,7 +17,6 @@ import { createEngineHarness, type EngineHarness } from './engine-harness.js'
 import { foldLikeTheGui } from './gui-fold.js'
 
 
-/** Read back what the recorder wrote, through the real session journal. */
 function writesOf(session: SessionType): { type: string, data: Record<string, unknown> }[] {
   return session.ownEvents()
     .map(event => ({ type: event.type, data: event.data as Record<string, unknown> }))
@@ -49,7 +29,7 @@ const loggerWith = (warnings: string[]): { warn: (message: string) => void } => 
 
 describe('progress recorder: payload contract', () => {
   it('writes exactly the fields the in-tree recorder writes', () => {
-    const target = Session.create(`sess-progress-rec-1` as never)
+    const target = createSession(`sess-progress-rec-1` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     recorder.runStart({ id: 'run-1', meta: { name: '任务团队 · 2 个任务' } })
     recorder.agentStart('run-1', { seq: 1, label: '规划助手', childId: 'child-1' })
@@ -59,9 +39,6 @@ describe('progress recorder: payload contract', () => {
 
     expect(writesOf(target)).toEqual([
       { type: PROGRESS_RUN_START, data: { runId: 'run-1', name: '任务团队 · 2 个任务' } },
-      // No `phase` key at all when the call declares none: the fold tests
-      // `data.phase === undefined`, and an explicit `undefined` would be dropped
-      // by the session's JSON snapshot anyway (so the two must not diverge).
       { type: PROGRESS_AGENT_START, data: { runId: 'run-1', seq: 1, label: '规划助手', childId: 'child-1' } },
       {
         type: PROGRESS_AGENT_START,
@@ -73,10 +50,7 @@ describe('progress recorder: payload contract', () => {
   })
 
   it('writes the shipped summary draft as its own event, and only for an announced run', () => {
-    // A chat row's label is fixed at `agent-start`, so "this draft is the final one"
-    // has to arrive as its own fact. The payload carries the run and the draft and
-    // nothing else; the existing four shapes stay byte-identical.
-    const target = Session.create(`sess-progress-rec-2` as never)
+    const target = createSession(`sess-progress-rec-2` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     recorder.runStart({ id: 'run-1', meta: { name: '任务团队' } })
     recorder.summaryFinal('run-1', 2)
@@ -91,9 +65,6 @@ describe('progress recorder: payload contract', () => {
   })
 
   it('names the run with the task count only when the count is known', () => {
-    // The title of the GUI node is this name (`workflowRun.dict: "run.title": "{name}"`).
-    // P1-4: the count is a fact the Host holds, never an estimate — and P1-3
-    // renders it in the user's language without any per-run configuration.
     expect(runTitle('zh', undefined)).toBe('任务团队')
     expect(runTitle('zh', 1)).toBe('任务团队 · 1 个任务')
     expect(runTitle('zh', 3)).toBe('任务团队 · 3 个任务')
@@ -106,7 +77,7 @@ describe('progress recorder: payload contract', () => {
 
 describe('progress recorder: the three rules from t43', () => {
   it('records one run in order: run-start, members, run-end', () => {
-    const target = Session.create(`sess-progress-rec-3` as never)
+    const target = createSession(`sess-progress-rec-3` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     recorder.runStart({ id: 'r', meta: { name: 'n' } })
     recorder.agentStart('r', { seq: 1, label: 'a', childId: 'c1' })
@@ -123,10 +94,9 @@ describe('progress recorder: the three rules from t43', () => {
   })
 
   it('never writes another run’s events into this session', () => {
-    const target = Session.create(`sess-progress-rec-4` as never)
+    const target = createSession(`sess-progress-rec-4` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     recorder.runStart({ id: 'mine', meta: { name: 'n' } })
-    // A concurrent run (another session, another recorder) shares the engine bus.
     recorder.agentStart('theirs', { seq: 1, label: 'x', childId: 'ctx1' })
     recorder.agentEnd('theirs', { seq: 1, outcome: 'completed' })
     recorder.runEnd('theirs', 'completed')
@@ -135,9 +105,7 @@ describe('progress recorder: the three rules from t43', () => {
   })
 
   it('replays a member event that arrived before its run was adopted', () => {
-    // `engine.start()` is synchronous, but the caller awaits it, so the script's
-    // first `agent()` can win the microtask race. Order must survive that.
-    const target = Session.create(`sess-progress-rec-5` as never)
+    const target = createSession(`sess-progress-rec-5` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     recorder.agentStart('r', { seq: 1, label: 'early', childId: 'c1' })
     recorder.runStart({ id: 'r', meta: { name: 'n' } })
@@ -147,33 +115,24 @@ describe('progress recorder: the three rules from t43', () => {
   })
 
   it('keeps the pre-adoption buffer bounded by run and by event', () => {
-    const target = Session.create(`sess-progress-rec-6` as never)
+    const target = createSession(`sess-progress-rec-6` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     for (let index = 0; index < 40; index += 1) {
       recorder.agentStart(`foreign-${index}`, { seq: index, label: `l${index}`, childId: `c${index}` })
     }
-    // Nothing was written: none of those runs was ever adopted.
     expect(writesOf(target)).toHaveLength(0)
-    // The most recent run is still buffered, so adopting it replays its events.
     recorder.runStart({ id: 'foreign-39', meta: { name: 'n' } })
     expect(writesOf(target).map(write => write.type)).toEqual([PROGRESS_RUN_START, PROGRESS_AGENT_START])
   })
 
   it('contains a refusing session: the panel entry is lost, the run is not', () => {
     const warnings: string[] = []
-    // A plugin record goes through the session's private record channel, not the
-    // public `append`, so a fake `failAfter` cannot refuse it. The first record is
-    // let through and every later one is refused (by counting `publicationEntry`
-    // calls, which the record path reads before committing): run-start lands, the
-    // next write warns once and drops the run — the old `failAfter = 1` semantics.
-    // A Proxy cannot do this: `#appendRecord` is a private method and rejects a
-    // proxy receiver, so the counting override is installed on the session itself.
-    const target = Session.create(`sess-progress-rec-7` as never)
+    const target = createSession(`sess-progress-rec-7` as never)
     let records = 0
     const entryOf = (target as unknown as { publicationEntry(): unknown }).publicationEntry.bind(target)
     ;(target as unknown as { publicationEntry(): unknown }).publicationEntry = (() => {
       records += 1
-      if (records > 1) throw new Error('session is closed')
+      if (records > 2) throw new Error('session is closed')
       return entryOf()
     })
     const recorder = createWorkflowProgressRecorder(target, loggerWith(warnings))
@@ -182,13 +141,11 @@ describe('progress recorder: the three rules from t43', () => {
     expect(() => { recorder.runEnd('r', 'completed') }).not.toThrow()
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('progress record dropped')
-    // One refusal stops this run's recording (the in-tree recorder does the same:
-    // retrying a permanently failing append would only spam the log).
     expect(writesOf(target)).toHaveLength(1)
   })
 
   it('writes nothing after dispose, and nothing without a session', () => {
-    const target = Session.create(`sess-progress-rec-8` as never)
+    const target = createSession(`sess-progress-rec-8` as never)
     const recorder = createWorkflowProgressRecorder(target, loggerWith([]))
     recorder.runStart({ id: 'r', meta: { name: 'n' } })
     recorder.dispose()
@@ -205,9 +162,6 @@ describe('progress recorder: the three rules from t43', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The wiring, against the real engine.
-// ---------------------------------------------------------------------------
 
 const harnesses: EngineHarness[] = []
 
@@ -274,7 +228,7 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
     const engine = harness(call => (call.prompt.includes('You are the execution agent')
       ? { structured: executionResult }
       : { structured: verificationResult(taskFromPrompt(call.prompt)) }))
-    const session = Session.create('sess-progress' as never)
+    const session = createSession('sess-progress' as never)
     const outcome = await runWorkflow({
       ctx: engine.ctx as never,
       config: config(),
@@ -294,10 +248,7 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
       PROGRESS_AGENT_START, PROGRESS_AGENT_END,
       PROGRESS_RUN_END,
     ])
-    // A plan was supplied, so the title carries the count (D of the t43 plan).
     expect(events[0]!.data).toEqual({ runId: expect.any(String), name: '任务团队 · 1 个任务' })
-    // The fold under test is the stock component's (see test/gui-fold.ts): one node,
-    // two rows, both settled by their own call outcome.
     const node = foldLikeTheGui(events)
     expect(node?.name).toBe('任务团队 · 1 个任务')
     expect(node?.status).toBe('completed')
@@ -316,7 +267,7 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
       }
       return { structured: verificationResult(taskFromPrompt(call.prompt)) }
     })
-    const session = Session.create('sess-progress-cancel' as never)
+    const session = createSession('sess-progress-cancel' as never)
     const controller = new AbortController()
     const pending = runWorkflow({
       ctx: engine.ctx as never,
@@ -329,9 +280,6 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
       failureMode: 'report',
       signals: [controller.signal],
     })
-    // Cancel only after the worker is actually running: a fixed sleep races the
-    // run's startup IO (checkpoint resume scan), and an abort that lands before
-    // the engine starts takes a different path with no progress events at all.
     const deadline = Date.now() + 10_000
     while (engine.children.length === 0 && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 5))
@@ -346,15 +294,12 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
   })
 
   it('records which summary draft the run shipped, and nothing when no draft passed', async () => {
-    // The host half of the 「（定稿）」 mark: the script logs the passing draft, the
-    // report carries the same verdict, and this is the event the panel folds. A run
-    // with no synthesizer route passes no draft and writes no such event.
     const writing = harness(call => {
       if (call.prompt.includes('You are the execution agent')) return { structured: executionResult }
       if (call.prompt.includes('DATA:')) return { structured: { summary: '任务 a 已完成，证据已核验。' } }
       return { structured: verificationResult(taskFromPrompt(call.prompt)) }
     })
-    const session = Session.create('sess-progress-final' as never)
+    const session = createSession('sess-progress-final' as never)
     const outcome = await runWorkflow({
       ctx: writing.ctx as never,
       config: resolveConfig({ maxConcurrency: 1, maxTasks: 6, roles: { synthesizer: [{ model: 'writer' }] } }),
@@ -367,8 +312,6 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
     })
     expect(outcome.ok).toBe(true)
     expect(outcome.report.synthesis.review).toBe('check=pass verify=pass drafts=1')
-    // The session's event union is DSH's own; this plugin's optional event is read
-    // the same way `progressEvents` reads the four, through a string comparison.
     const records = session.ownEvents() as unknown as { type: string, data: unknown }[]
     const finals = records
       .filter(event => event.type === PROGRESS_SUMMARY_FINAL)
@@ -378,7 +321,7 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
     const silent = harness(call => (call.prompt.includes('You are the execution agent')
       ? { structured: executionResult }
       : { structured: verificationResult(taskFromPrompt(call.prompt)) }))
-    const quiet = Session.create('sess-progress-final-none' as never)
+    const quiet = createSession('sess-progress-final-none' as never)
     const none = await runWorkflow({
       ctx: silent.ctx as never,
       config: config(),
@@ -395,15 +338,10 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
   })
 
   it('leaves the workflow intact when the session refuses every progress append', async () => {
-    // The strongest form of rule 2: a real run through the real engine, with a session
-    // that rejects exactly the events this recorder writes.
     const engine = harness(call => (call.prompt.includes('You are the execution agent')
       ? { structured: executionResult }
       : { structured: verificationResult(taskFromPrompt(call.prompt)) }))
-    const real = Session.create('sess-progress-refusing' as never)
-    // The records travel through the session's private record channel
-    // (`publicationEntry`, shared with `append`), not the public `append`:
-    // refusing there rejects exactly the events this recorder writes.
+    const real = createSession('sess-progress-refusing' as never)
     const refusing = new Proxy(real, {
       get(target, property) {
         if (property === 'publicationEntry') {
@@ -434,7 +372,7 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
     const engine = harness(call => (call.prompt.includes('You are the execution agent')
       ? { structured: executionResult }
       : { structured: verificationResult(taskFromPrompt(call.prompt)) }))
-    const session = Session.create('sess-progress-off' as never)
+    const session = createSession('sess-progress-off' as never)
     const outcome = await runWorkflow({
       ctx: engine.ctx as never,
       config: resolveConfig({ maxConcurrency: 1, maxTasks: 6}),
@@ -446,9 +384,7 @@ describe('progress wiring: the real engine writes what the panel folds', () => {
       failureMode: 'report',
     })
     expect(outcome.ok).toBe(true)
-    // T4: showProgress is fixed on — the run always records progress events.
     expect(progressEvents(session).length).toBeGreaterThan(0)
-    // The engine still did the work.
     expect(engine.children.length).toBeGreaterThan(0)
   })
 })

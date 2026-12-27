@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { childFailureClass, classifyChildFailureText } from '../src/child-outcomes.js'
 
-/**
- * D/F 入库钉子 (fix/df-taxonomy-14, CONFIRMED 建议入库):
- * - (D) 含 "sensitive" 的文本当前落到 unknown，保持 unknown 入库。
- * - (F) 503 无账号类文本归 server-error 入库。
- * 只锁定映射，不改 src 行为。
- */
 describe('D/F taxonomy pins (df-taxonomy-14)', () => {
   it('(D) sensitive 文本落到 unknown', () => {
     expect(classifyChildFailureText('content filtered: sensitive content was blocked')).toBe('unknown')

@@ -5,17 +5,6 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openTaskboard, TaskboardError, TASKBOARD_LOCK_FILE } from '../src/taskboard/index.js'
 
-/**
- * Lock ownership, which is what decides whether a board opens or waits forever.
- *
- * The lock file is a claim, and the process id inside it is not a durable
- * identity: a crashed writer's number can belong to an unrelated process by the
- * time the next writer looks. These tests pin the two halves of that:
- *
- * - a lock whose recorded owner is provably gone is reclaimed (including a
- *   legacy bare-PID lock whose number is alive but is somebody else);
- * - a lock whose recorded owner is still running is never taken.
- */
 
 let scratch: string
 
@@ -31,7 +20,6 @@ function isTaskboardError(error: unknown, code: string): error is TaskboardError
   return error instanceof TaskboardError && error.code === code
 }
 
-/** Collect the warnings the store raises, so a test can assert them without stderr. */
 function captureWarnings(): { codes: string[], stop: () => void } {
   const codes: string[] = []
   const listener = (warning: Error): void => {
@@ -41,12 +29,10 @@ function captureWarnings(): { codes: string[], stop: () => void } {
   return { codes, stop: () => process.off('warning', listener) }
 }
 
-/** Warnings are delivered on the next tick; let a queued one arrive before asserting. */
 async function flushWarnings(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve))
 }
 
-/** Poll `check` until it returns a value; a bounded wait, never a bare sleep. */
 async function waitFor<T>(check: () => Promise<T | undefined> | T | undefined, what: string, timeoutMs = 10_000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -71,7 +57,6 @@ async function lockExists(path: string): Promise<boolean> {
   }
 }
 
-/** What this process would write as its own start time; the store uses the same estimate. */
 function selfStartedAt(): number {
   return Date.now() - Math.round(process.uptime() * 1000)
 }
@@ -81,9 +66,6 @@ describe('taskboard lock ownership', () => {
     const dir = join(scratch, 'legacy-live-pid')
     await mkdir(dir, { recursive: true })
     const lockPath = join(dir, TASKBOARD_LOCK_FILE)
-    // A lock from a build that stored only a PID. That number is alive right now
-    // (it is this process), and it does not own the lock — the exact shape that
-    // used to keep the board blocked for as long as that number stayed in use.
     await writeFile(lockPath, `${process.pid}\n`, 'utf8')
     await ageLock(lockPath)
 
@@ -105,8 +87,6 @@ describe('taskboard lock ownership', () => {
     const dir = join(scratch, 'reused-pid-record')
     await mkdir(dir, { recursive: true })
     const lockPath = join(dir, TASKBOARD_LOCK_FILE)
-    // Same number as this live process, but written by a process that started a
-    // minute earlier and is long gone. The nonce and start time are the tell.
     const stale = {
       pid: process.pid,
       nonce: 'faded0ldwriternonce',
@@ -115,8 +95,6 @@ describe('taskboard lock ownership', () => {
     }
     await writeFile(lockPath, `${JSON.stringify(stale)}\n`, 'utf8')
 
-    // Deliberately fresh and with a stale window that never expires: nothing
-    // about the file's age may justify this reclaim, only its identity.
     const board = await openTaskboard(dir, { lockStaleMs: 60_000, lockTimeoutMs: 200 })
     const created = await board.create({ id: 'after-reuse', title: 'After pid reuse' })
     expect(created.status).toBe('pending')
@@ -129,9 +107,6 @@ describe('taskboard lock ownership', () => {
     await mkdir(dir, { recursive: true })
     const lockPath = join(dir, TASKBOARD_LOCK_FILE)
     const ready = join(scratch, 'live-record.ready')
-    // A real second writer: it stamps its own identity exactly as the store
-    // does (PID, nonce, start time, host, and the Linux process birth marks)
-    // and then blocks, so its lock is old-looking but genuinely held.
     const holder = [
       "const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')",
       "const { join } = require('node:path')",
@@ -187,22 +162,16 @@ describe('taskboard lock ownership', () => {
 
     const warnings = captureWarnings()
     try {
-      // White box, deliberately: release is private because only `withLock`
-      // calls it, and no public path can slip a foreign lock between a
-      // mutation's acquire and its release.
       const release = (board as unknown as { releaseLock(record: unknown): Promise<void> }).releaseLock.bind(board)
       await release(mine)
       expect(await lockExists(lockPath)).toBe(true)
       await flushWarnings()
       expect(warnings.codes).toContain('release-skipped')
 
-      // A file that is not a readable record is not provably ours either: it is
-      // left for the age rule rather than deleted blind.
       await writeFile(lockPath, 'halfwritten', 'utf8')
       await release(mine)
       expect(await lockExists(lockPath)).toBe(true)
 
-      // Our own record is removed, and a release with nothing left is a no-op.
       await writeFile(lockPath, `${JSON.stringify(theirs)}\n`, 'utf8')
       await release(theirs)
       expect(await lockExists(lockPath)).toBe(false)
@@ -220,9 +189,6 @@ describe('taskboard lock ownership', () => {
     const lockPath = join(dir, TASKBOARD_LOCK_FILE)
     const abandoned = { pid: process.pid, nonce: 'abandonedwrite', startedAt: selfStartedAt() - 60_000, host: hostname() }
     const fresh = { pid: process.pid, nonce: 'freshwriter0000', startedAt: selfStartedAt(), host: hostname() }
-    // White box again: no public call can interleave a writer between the
-    // "this lock is abandoned" read and the unlink, which is exactly the window
-    // the nonce check exists for.
     const api = board as unknown as {
       snapshotLock(): Promise<{ text: string, ino: number, dev: number, mtimeMs: number }>
       reapLock(record: unknown, seen: unknown): Promise<boolean>
@@ -233,15 +199,12 @@ describe('taskboard lock ownership', () => {
     expect(await api.reapLock(abandoned, seen)).toBe(true)
     expect(await lockExists(lockPath)).toBe(false)
 
-    // The same path, truncated in place and restamped by another writer: the
-    // inode is unchanged, so only the record (the nonce) can tell them apart.
     await writeFile(lockPath, `${JSON.stringify(abandoned)}\n`, 'utf8')
     const stale = await api.snapshotLock()
     await writeFile(lockPath, `${JSON.stringify(fresh)}\n`, 'utf8')
     expect(await api.reapLock(abandoned, stale)).toBe(false)
     expect(await lockExists(lockPath)).toBe(true)
 
-    // A legacy lock has no nonce, so its raw bytes are the identity.
     await writeFile(lockPath, '1234\n', 'utf8')
     const legacySeen = await api.snapshotLock()
     await writeFile(lockPath, '5678\n', 'utf8')
@@ -257,19 +220,14 @@ describe('taskboard lock ownership', () => {
     const observer = await openTaskboard(dir)
 
     await first.claim('task-1', 'agent-a')
-    // A handle serves its last snapshot until it reloads; that is the observer
-    // contract, and it is why a stale read is the caller's own state.
     expect(observer.get('task-1').version).toBe(1)
     await observer.reload()
     expect(observer.get('task-1').version).toBe(2)
 
-    // Unguarded: the mutation re-reads under the lock and is applied to the
-    // stored row (version 3 after the block below) instead of failing.
     await first.blockTask('task-1', { detail: 'waiting' })
     const applied = await observer.requeue('task-1')
     expect(applied).toMatchObject({ status: 'pending', owner: null, version: 4 })
 
-    // Guarded: the same stale read is refused and names both versions.
     await first.create({ id: 'task-2', title: 'Guarded' })
     await observer.reload()
     await first.claim('task-2', 'agent-a')

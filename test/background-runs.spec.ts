@@ -1,22 +1,6 @@
-/**
- * Background-only tool contract (requirement §8).
- *
- * `dsh_workflow` used to own the whole run: `execute()` awaited `runWorkflow`, so
- * the conversation was busy for the entire run. These tests pin the replacement
- * contract at the plugin boundary:
- *
- * 1. the call returns a run id before the engine settles;
- * 2. the caller's turn signal does not cancel the run (only the plugin lifetime does);
- * 3. the settled report is readable through the query tool;
- * 4. an unload cancels the live run and drops the record, leaving no ownerless work.
- *
- * The engine is a fake (a run that never settles unless the test releases it), but
- * `apply()`, the tool registry, the real `runWorkflow`, the registry and the
- * disposer are the shipped ones.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { apply } from '../src/index.js'
-import type { WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
+import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { callerTask, execution, task, verification } from './fixtures.js'
 import { runWorkflowScript, roleOf } from './helpers.js'
 
@@ -34,7 +18,6 @@ interface RunView {
   objective: string
   report?: { status: string; tasks: { status: string }[] }
   error?: string
-  /** Cross-run write-overlap warning (P1-8); absent unless the switch found one. */
   warnings?: string[]
 }
 
@@ -130,7 +113,6 @@ function exec(signal = new AbortController().signal, delegationDepth = 0): Recor
   }
 }
 
-/** Read one run through the query tool, waiting up to a second for it to settle. */
 async function readRun(ctx: FakeContext, runId: string): Promise<RunView> {
   return await ctx.status!.execute({ run_id: runId, wait_ms: 1_000 }, exec()) as unknown as RunView
 }
@@ -144,7 +126,6 @@ describe('background-only workflow tool', () => {
     const started = await ctx.tool!.execute({ objective: 'long background objective' }, exec()) as unknown as { runId: string; status: string }
     expect(started.status).toBe('running')
     expect(started.runId).toMatch(/^wfg-/)
-    // The engine was asked to start and has not settled: the call still returned.
     expect(ctx.engine.startCalls).toHaveLength(1)
     expect(ctx.engine.runs).toHaveLength(0)
     const live = await ctx.status!.execute({ run_id: started.runId }, exec()) as unknown as RunView
@@ -162,8 +143,6 @@ describe('background-only workflow tool', () => {
     const started = await ctx.tool!.execute({ objective: 'survives the turn' }, exec(controller.signal)) as unknown as { runId: string }
     await vi.waitFor(() => { if (ctx.engine.runs.length === 0) throw new Error('run did not start') })
     controller.abort()
-    // The run belongs to the plugin, not to the turn: an aborted turn signal is
-    // not one of its cancellation sources any more.
     expect(ctx.engine.runs[0]!.cancel).not.toHaveBeenCalled()
     const live = await ctx.status!.execute({ run_id: started.runId }, exec()) as unknown as RunView
     expect(live.status).toBe('running')
@@ -180,9 +159,6 @@ describe('background-only workflow tool', () => {
     expect(view.report?.status).toBe('completed')
     expect(view.report?.tasks[0]?.status).toBe('verified')
     const rendered = ctx.status!.output.render({}, view)
-    // The receipt follows the interface language, and this context exposes no
-    // settings service, so it falls back to the shipped Chinese: the receipt
-    // heading is Chinese, the run id is verbatim.
     expect(rendered[0]!.text).toContain(started.runId)
     expect(rendered[0]!.text).toContain('已完成')
     await ctx.dispose()
@@ -197,7 +173,6 @@ describe('background-only workflow tool', () => {
     await ctx.dispose()
     expect(run.cancel).toHaveBeenCalled()
     expect(run.dispose).toHaveBeenCalled()
-    // No ownerless record survives the unload: the old run number is unknown now.
     await expect(ctx.status!.execute({ run_id: started.runId }, exec())).rejects.toThrow(/no workflow run/)
   })
 
@@ -220,19 +195,7 @@ describe('background-only workflow tool', () => {
   })
 })
 
-/**
- * Cross-run write isolation (P1-8), at the tool boundary.
- *
- * `mapLimitIsolated` serializes tasks whose declared write paths overlap **inside**
- * one run. Two runs admitted at the same time shared nothing but the working
- * directory, so this is the half the registry can see: with the switch on, a new
- * run whose caller plan declares an overlapping path names the live run it
- * overlaps, in its own view and in the plugin log. Nothing is blocked, queued or
- * delayed — and with the switch off (the default) not even the comparison happens,
- * which is why the first test pins the silence rather than the warning.
- */
 describe('cross-run write overlap (P1-8)', () => {
-  /** The caller plan's declaration; `callerTask` leaves `writesPaths` out entirely otherwise. */
   const writes = ['src/feature']
 
   it('says nothing when the switch is off, even for two overlapping runs', async () => {
@@ -242,7 +205,6 @@ describe('cross-run write overlap (P1-8)', () => {
     const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('a', undefined, writes)] }, exec()) as unknown as RunView
     expect(first.warnings).toBeUndefined()
     expect(second.warnings).toBeUndefined()
-    // No field, and no log line either: off is exact, not a quiet warning.
     expect(ctx.warnings.filter(line => line.includes('overlapping run'))).toEqual([])
     await ctx.dispose()
   })
@@ -252,15 +214,12 @@ describe('cross-run write overlap (P1-8)', () => {
     apply(ctx as never, { warnOnCrossRunWriteOverlap: true })
     const first = await ctx.tool!.execute({ objective: 'one', tasks: [callerTask('a', undefined, writes)] }, exec()) as unknown as RunView
     const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('b', undefined, writes)] }, exec()) as unknown as RunView
-    // The first admission had nothing to overlap with.
     expect(first.warnings).toBeUndefined()
     expect(second.warnings).toHaveLength(1)
     const line = second.warnings![0]!
     expect(line).toContain(second.runId)
     expect(line).toContain(first.runId)
     expect(line).toContain('src/feature')
-    // The view is what the model reads; the log is what the operator reads. One line,
-    // both places, so they cannot disagree about whether a collision happened.
     expect(ctx.warnings).toContain(line)
     await ctx.dispose()
   })
@@ -278,8 +237,6 @@ describe('cross-run write overlap (P1-8)', () => {
   it('never compares a run whose plan declared no write paths', async () => {
     const ctx = new FakeContext()
     apply(ctx as never, { warnOnCrossRunWriteOverlap: true })
-    // `callerTask('a')` carries no `writesPaths` key at all: silence is not "writes
-    // everything", so this admission neither warns nor becomes a comparison source.
     await ctx.tool!.execute({ objective: 'one', tasks: [callerTask('a')] }, exec())
     const second = await ctx.tool!.execute({ objective: 'two', tasks: [callerTask('b', undefined, writes)] }, exec()) as unknown as RunView
     expect(second.warnings).toBeUndefined()
@@ -319,11 +276,11 @@ describe('an answer about a run that is still going', () => {
 
 describe('the workflow switch means what its label says', () => {
   it('refuses to start a run in a session that switched the workflow off', async () => {
-    const { Session } = await import('@deepseek-ai/dsh-session')
+    const { createSession } = await import('./session-fixture.js')
     const { setMode } = await import('../src/mode.js')
     const ctx = new FakeContext()
     apply(ctx as never, {})
-    const session = Session.create('sess-mode-off' as never)
+    const session = createSession('sess-mode-off' as never)
     expect(setMode(session, { v: 1, enabled: false, turn: 1, setBy: 'command:/workflow off' } as never).ok).toBe(true)
     const off = () => ({
       agent: { session, status: 'idle' },
@@ -339,10 +296,10 @@ describe('the workflow switch means what its label says', () => {
   })
 
   it('still runs in a session that never touched the switch', async () => {
-    const { Session } = await import('@deepseek-ai/dsh-session')
+    const { createSession } = await import('./session-fixture.js')
     const ctx = new FakeContext()
     apply(ctx as never, {})
-    const session = Session.create('sess-mode-unset' as never)
+    const session = createSession('sess-mode-unset' as never)
     let release!: () => void
     ctx.engine.startGate = new Promise(resolve => { release = resolve })
     const started = await (ctx.tool!.execute({ objective: 'run without touching the switch' }, {

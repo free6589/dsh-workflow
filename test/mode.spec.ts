@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Session, appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createSession } from './session-fixture.js'
 import { MODE_RECORD, isModeRecord, readModeRecord, setMode } from '../src/mode.js'
 import type { ModeRecord, SetModeResult } from '../src/mode.js'
 
@@ -7,7 +9,6 @@ function modeRecord(enabled: boolean, turn = 1, setBy = 'command:/workflow'): Mo
   return { v: 1, enabled, turn, setBy }
 }
 
-/** Collecting logger stub, shaped like the `warn` surface `setMode` accepts. */
 function warningLogger(): { messages: string[], logger: { warn: (message: string) => void } } {
   const messages: string[] = []
   return { messages, logger: { warn: (message: string) => { messages.push(message) } } }
@@ -16,13 +17,13 @@ function warningLogger(): { messages: string[], logger: { warn: (message: string
 describe('readModeRecord', () => {
   it('returns undefined when nothing is recorded or no session exists', () => {
     expect(readModeRecord(undefined)).toBeUndefined()
-    expect(readModeRecord(Session.create('sess-mode-empty' as never))).toBeUndefined()
+    expect(readModeRecord(createSession('sess-mode-empty' as never))).toBeUndefined()
     const bare = { ownEvents: () => [] } as unknown as Session
     expect(readModeRecord(bare)).toBeUndefined()
   })
 
   it('whole-value-replace: the last write wins (on then off)', () => {
-    const session = Session.create('sess-mode-on-off' as never)
+    const session = createSession('sess-mode-on-off' as never)
     setMode(session, modeRecord(true, 1, 'command:/workflow'))
     setMode(session, modeRecord(false, 2, 'command:/workflow off'))
     const current = readModeRecord(session)
@@ -30,17 +31,15 @@ describe('readModeRecord', () => {
   })
 
   it('whole-value-replace: the last write wins (off then on)', () => {
-    const session = Session.create('sess-mode-off-on' as never)
+    const session = createSession('sess-mode-off-on' as never)
     setMode(session, modeRecord(false, 1, 'config:default'))
     setMode(session, modeRecord(true, 2, 'command:/workflow'))
     expect(readModeRecord(session)).toEqual(modeRecord(true, 2, 'command:/workflow'))
   })
 
   it('ignores records a revalidation rejects and keeps the last valid one', () => {
-    const session = Session.create('sess-mode-malformed' as never)
+    const session = createSession('sess-mode-malformed' as never)
     setMode(session, modeRecord(false, 3, 'command:/workflow off'))
-    // What an older or broken build might have left in the log: each shape must
-    // be skipped instead of clobbering the last valid record.
     const malformed: unknown[] = [
       { v: 2, enabled: true, turn: 4, setBy: 'command:/workflow' },
       { v: 0, enabled: true, turn: 4, setBy: 'command:/workflow' },
@@ -59,7 +58,7 @@ describe('readModeRecord', () => {
   })
 
   it('returns undefined when only malformed records exist', () => {
-    const session = Session.create('sess-mode-only-bad' as never)
+    const session = createSession('sess-mode-only-bad' as never)
     appendPluginRecordUnchecked(session, { v: 2, enabled: true, turn: 1, setBy: 'command:/workflow' })
     expect(readModeRecord(session)).toBeUndefined()
   })
@@ -100,7 +99,7 @@ describe('workflowMode', () => {
   })
 
   it('reads back the shape a command wrote', () => {
-    const session = Session.create('sess-mode-shape' as never)
+    const session = createSession('sess-mode-shape' as never)
     setMode(session, { v: 1, enabled: true, turn: 1, setBy: 'command:/workflow', workflowMode: 'full' })
     expect(readModeRecord(session)?.workflowMode).toBe('full')
   })
@@ -108,7 +107,7 @@ describe('workflowMode', () => {
 
 describe('setMode', () => {
   it('commits one durable plugin record the readers can revalidate', () => {
-    const session = Session.create('sess-mode-commit' as never)
+    const session = createSession('sess-mode-commit' as never)
     setMode(session, modeRecord(true, 1, 'command:/workflow'))
     const committed = session.ownEvents()
       .map(event => pluginRecordOf(event))
@@ -119,15 +118,13 @@ describe('setMode', () => {
   })
 
   it('reports ok only for a write the readers can see', () => {
-    const session = Session.create('sess-mode-ok' as never)
+    const session = createSession('sess-mode-ok' as never)
     const result = setMode(session, { v: 1, enabled: true, turn: 1, setBy: 'command:/workflow', workflowMode: 'full' })
     expect(result).toEqual({ ok: true })
     expect(readModeRecord(session)?.enabled).toBe(true)
   })
 
   it('warns and continues when the session refuses the record', () => {
-    // A log that cannot take the record at all: the append throws instead of
-    // committing, so the caller must be told rather than handed a silent no-op.
     const broken = {
       ownEvents: () => [],
       append() {
@@ -139,15 +136,12 @@ describe('setMode', () => {
     expect(() => { result = setMode(broken, modeRecord(true, 1, 'command:/workflow'), logger) }).not.toThrow()
     expect(messages.some(message => message.includes('mode record not persisted'))).toBe(true)
     expect(messages.some(message => message.includes('command:/workflow'))).toBe(true)
-    // A refused write is not a no-op: the caller has to be able to tell.
     expect(result?.ok).toBe(false)
     expect(result?.reason).toContain('instance of class Session')
   })
 
   it('reports failure when the append is accepted but the record is not readable back', () => {
-    // A session can take the append and still not commit it; "the call returned"
-    // must never be reported as "the toggle changed".
-    const session = Session.create('sess-mode-unreadable' as never)
+    const session = createSession('sess-mode-unreadable' as never)
     Object.defineProperty(session, 'ownEvents', { value: () => [], configurable: true })
     const { messages, logger } = warningLogger()
     const result = setMode(session, { v: 1, enabled: true, turn: 1, setBy: 'command:/workflow' }, logger)
@@ -156,9 +150,7 @@ describe('setMode', () => {
   })
 
   it('reports failure when the readers still show the previous record', () => {
-    // The read-back must match the write, not merely exist: a session whose
-    // readers keep the older record has not applied this one.
-    const session = Session.create('sess-mode-stale' as never)
+    const session = createSession('sess-mode-stale' as never)
     setMode(session, modeRecord(false, 1, 'command:/workflow off'))
     const staleLog = session.ownEvents()
     Object.defineProperty(session, 'ownEvents', { value: () => staleLog, configurable: true })
@@ -194,7 +186,6 @@ describe('setMode', () => {
   })
 })
 
-/** Commit arbitrary JSON under the mode record type, as an older build might have. */
 function appendPluginRecordUnchecked(session: Session, data: unknown): void {
   appendPluginRecord(session, MODE_RECORD, data as ModeRecord)
 }

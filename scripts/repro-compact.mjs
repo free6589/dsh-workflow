@@ -1,44 +1,9 @@
-/**
- * Reproduction: `/compact` fails on a session this plugin wrote a receipt into.
- *
- * The chain, measured end to end with the installed DSH (no model, no network):
- *
- * 1. `src/records.ts` writes an `assistant/message` while no `step/start` is open
- *    (the gate's instant receipt runs in `agent/pre-step`, i.e. before the step
- *    begins). `src/gate.ts`'s cancelled terminal and the unload notice do the same.
- * 2. `@deepseek-ai/dsh-token-meter` replays the journal with one hard pairing rule:
- *    an `assistant/message` is legal only between a `step/start` and its `step/end`
- *    for the same `(turn, step)` (`advanceMeasurement`, 0.2.1-rc.2). The first
- *    replay throws `token meter: assistant/message at seq N has no matching
- *    step/start event`; the fold cursor never advances, so every later replay
- *    throws at the same seq.
- * 3. `BasicCompactionEngine.compactNow()` measures before it selects a range, and
- *    its catch wraps *any* failure as `ManualCompactionError('busy', …)`, so
- *    `/compact` answers with the "not idle / active compaction" error instead of
- *    compacting. Automatic compaction fails the same way and is only warned about
- *    (`step compaction failed: …; continuing the turn`).
- *
- * This script drives the real `/compact` command, so the printed text is the text
- * a user sees. It is read-only: the session it builds lives in memory and is never
- * attached to a store.
- *
- * Usage:
- *   node scripts/repro-compact.mjs [--keep-orphan]
- *
- * `--keep-orphan` appends the receipt directly (bypassing the plugin's own writer)
- * to show what the pre-fix build did; the default path uses the shipped writer, so
- * the script is the before/after harness for the fix.
- *
- * Requires a local DSH install: `DSH_INSTALL_DIR` (set by the DSH shell) or
- * `npm root -g`-style discovery below.
- */
 
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-/* --------------------------------------------------------------- DSH install -- */
 
 function installDir() {
   const candidates = [
@@ -62,7 +27,6 @@ const { ManualCompactionError } = await import(core('dsh-compaction'))
 const { default: BasicCompactionEngine } = await import(core('dsh-compaction-basic'))
 const compactCommand = await import(core('dsh-command-compact'))
 
-/* ------------------------------------------------------------- repo under test -- */
 
 const repo = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const { Session } = await import(pathToFileURL(path.join(repo, 'node_modules/@deepseek-ai/dsh-session/lib/index.js')).href)
@@ -73,7 +37,6 @@ const { FIXED_INSTANT_RECEIPT } = await import(pathToFileURL(path.join(repo, 'li
 const keepOrphan = process.argv.includes('--keep-orphan')
 const logger = { warn: () => {}, info: () => {} }
 
-/** A session shaped like the gate sees it: a turn opened, the user's words in, no step yet. */
 function sessionAtPreStep() {
   const session = Session.create('repro-compact')
   session.append('turn/start', { turn: 1 })
@@ -105,7 +68,6 @@ function compaction(session) {
   return { engine, agent }
 }
 
-/** Register the real `/compact` command against a fake registry, then invoke it. */
 async function compactText(session) {
   let definition
   const ctx = {
@@ -128,13 +90,10 @@ async function compactText(session) {
   })
 }
 
-/* ------------------------------------------------------------------- the probe -- */
 
 const session = sessionAtPreStep()
 let wrote
 if (keepOrphan) {
-  // What the pre-fix writer did: `lastTurnOf()` reports (turn 1, step 0) and the
-  // row is appended with no step/start behind it.
   const { createAssistantMessage } = await import(pathToFileURL(path.join(repo, 'node_modules/@deepseek-ai/dsh-llm/lib/index.js')).href)
   session.append('assistant/message', {
     turn: 1,
@@ -194,5 +153,4 @@ console.log(JSON.stringify({
   slashCompact: { kind: answer.kind, text: answer.text, ...commandError === null ? {} : { rejected: true } },
 }, null, 2))
 
-// Non-zero when the failure mode is present: this script doubles as the check.
 process.exitCode = answer.kind === 'success' ? 0 : 1
