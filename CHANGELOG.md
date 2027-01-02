@@ -7,6 +7,12 @@ Notable user-facing changes are recorded here in English and Simplified Chinese.
 
 Nothing yet / 暂无
 
+## [2.0.1] - 2027-01-02
+
+### Changed / 变更
+
+- **后台运行号带上任务名 / Background run ids carry the task name** — 运行号从 `wfg-<n>` 改成 `workflow_<slug>_<seq>`。`slug` 优先取主工具新加的可选入参 `name`（例如 `fix_login`）；没给时从 `objective` 里提取英文词条，最多前 5 个词，用下划线连接，最长 40 字符；`objective` 里没有英文词条时退回 `workflow_<seq>`。同名任务靠末尾序号区分，序号仍按插件实例递增。 / Run ids change from `wfg-<n>` to `workflow_<slug>_<seq>`. The slug comes from the tool's new optional `name` parameter (for example `fix_login`); without it, English words are taken from `objective`, at most the first five, joined with underscores and cut at 40 characters, and an objective with no ASCII word falls back to `workflow_<seq>`. The trailing sequence keeps two runs of the same slug apart and still counts per plugin instance.
+
 ## [2.0.0] - 2026-12-27
 
 ### Changed / 变更

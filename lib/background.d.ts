@@ -17,6 +17,7 @@ export interface BackgroundRunView {
 export interface BackgroundAdmission {
     sessionId: string;
     objective: string;
+    nameSlug?: string;
     writesPaths?: string[];
 }
 export type BackgroundSettlement = (view: BackgroundRunView, alreadyWatched: boolean) => void;

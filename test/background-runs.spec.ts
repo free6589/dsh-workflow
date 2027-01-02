@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { apply } from '../src/index.js'
+import { runSlugFromText } from '../src/naming.js'
 import type { WorkflowStartRequest } from '../src/workflow-engine.js'
 import { callerTask, execution, task, verification } from './fixtures.js'
 import { runWorkflowScript, roleOf } from './helpers.js'
@@ -125,7 +126,7 @@ describe('background-only workflow tool', () => {
     ctx.engine.startGate = new Promise(resolve => { release = resolve })
     const started = await ctx.tool!.execute({ objective: 'long background objective' }, exec()) as unknown as { runId: string; status: string }
     expect(started.status).toBe('running')
-    expect(started.runId).toMatch(/^wfg-/)
+    expect(started.runId).toMatch(/^workflow_/)
     expect(ctx.engine.startCalls).toHaveLength(1)
     expect(ctx.engine.runs).toHaveLength(0)
     const live = await ctx.status!.execute({ run_id: started.runId }, exec()) as unknown as RunView
@@ -192,6 +193,67 @@ describe('background-only workflow tool', () => {
     apply(ctx as never, { timeoutMs: 3_600_000 })
     expect(ctx.tool?.timeoutMs).toBeUndefined()
     expect(ctx.status?.timeoutMs).toBeUndefined()
+  })
+})
+
+describe('run ids carry a readable slug', () => {
+  it('takes the explicit name before the objective', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const started = await ctx.tool!.execute({ objective: 'anything at all', name: 'Fix Login' }, exec()) as unknown as RunView
+    expect(started.runId).toBe('workflow_fix_login_1')
+    const live = await ctx.status!.execute({ run_id: started.runId }, exec()) as unknown as RunView
+    expect(live.status).toBe('running')
+    expect(live.objective).toBe('anything at all')
+    await ctx.dispose()
+  })
+
+  it('derives the slug from an English objective', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const started = await ctx.tool!.execute({ objective: 'Refactor the payment retry logic now' }, exec()) as unknown as RunView
+    expect(started.runId).toBe('workflow_refactor_the_payment_retry_logic_1')
+    await ctx.dispose()
+  })
+
+  it('falls back to the bare sequence when the objective holds no ASCII word', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const started = await ctx.tool!.execute({ objective: '把接单台子的账本读出来' }, exec()) as unknown as RunView
+    expect(started.runId).toBe('workflow_1')
+    await ctx.dispose()
+  })
+
+  it('keeps two runs of the same slug apart by sequence', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    const first = await ctx.tool!.execute({ objective: 'one', name: 'same_name' }, exec()) as unknown as RunView
+    const second = await ctx.tool!.execute({ objective: 'two', name: 'same_name' }, exec()) as unknown as RunView
+    expect(first.runId).toBe('workflow_same_name_1')
+    expect(second.runId).toBe('workflow_same_name_2')
+    await ctx.dispose()
+  })
+
+  it('refuses an unusable name without spending a sequence number', async () => {
+    const ctx = new FakeContext()
+    apply(ctx as never, {})
+    await expect(ctx.tool!.execute({ objective: 'anything', name: '   ' }, exec())).rejects.toThrow(/name must contain/)
+    await expect(ctx.tool!.execute({ objective: 'anything', name: '账本' }, exec())).rejects.toThrow(/name must contain/)
+    expect(ctx.engine.startCalls).toHaveLength(0)
+    const started = await ctx.tool!.execute({ objective: 'still the first run' }, exec()) as unknown as RunView
+    expect(started.runId).toBe('workflow_still_the_first_run_1')
+    await ctx.dispose()
+  })
+
+  it('cuts the slug at five words and forty characters', () => {
+    expect(runSlugFromText('one two three four five six')).toBe('one_two_three_four_five')
+    expect(runSlugFromText('Fix login: 中文 mixed!')).toBe('fix_login_mixed')
+    expect(runSlugFromText(undefined)).toBe('')
+    expect(runSlugFromText(42)).toBe('')
+    expect(runSlugFromText('   ')).toBe('')
+    expect(runSlugFromText('aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa'))
+      .toBe('aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa')
+    expect(runSlugFromText('a'.repeat(60))).toHaveLength(40)
   })
 })
 
@@ -310,7 +372,7 @@ describe('the workflow switch means what its label says', () => {
       name: 'dsh_workflow',
       token: {},
     }) as Promise<{ runId: string }>)
-    expect(started.runId).toMatch(/^wfg-/)
+    expect(started.runId).toMatch(/^workflow_/)
     release()
     await readRun(ctx, started.runId)
     await ctx.dispose()

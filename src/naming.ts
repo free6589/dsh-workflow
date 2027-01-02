@@ -179,6 +179,17 @@ export function displayTitle(title: unknown): string {
   return text.replace(/\s+/g, ' ')
 }
 
+const RUN_SLUG_WORDS = 5
+
+const RUN_SLUG_CHARS = 40
+
+export function runSlugFromText(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const words = value.toLowerCase().match(/[a-z0-9]+/g) ?? []
+  const joined = words.slice(0, RUN_SLUG_WORDS).join('_').slice(0, RUN_SLUG_CHARS)
+  return joined.replace(/_+$/, '')
+}
+
 export function memberLabel(role: RoleName, attempt: number = 0, language: NamingLanguage = 'zh'): string {
   const copy = NAMING_COPY[language]
   const base = copy.roles[role] ?? role

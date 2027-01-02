@@ -41,7 +41,7 @@ import { assertRunCapacity, createActiveState, disposeActiveState, formatElapsed
 import type { ActiveState } from './run.js'
 import { declaredWritePaths } from './background.js'
 import type { BackgroundRunView } from './background.js'
-import { externalSubagentLabel } from './naming.js'
+import { externalSubagentLabel, runSlugFromText } from './naming.js'
 import { installExternalBridge } from './external.js'
 import type { ExternalBridgeHost } from './external.js'
 import type { FinalStatus, WorkflowConfig, ResolvedConfig, TaskInput } from './types.js'
@@ -314,6 +314,10 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
       required: true as const,
       description: `The complete objective to plan, execute, verify, and report. At most ${TASK_LIMITS.objectiveChars} characters. Be specific about scope and desired deliverable.`,
     },
+    name: {
+      type: 'string' as const,
+      description: 'Optional short English name for the run id, such as fix_login. Words become the slug in workflow_<slug>_<seq>; omit to derive it from the objective.',
+    },
     tasks: {
       type: 'array' as const,
       description: 'Optional independent plan. When omitted, a planner child decomposes the objective. Caller tasks must not depend on each other.',
@@ -408,6 +412,10 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
       if (objective.length > TASK_LIMITS.objectiveChars) {
         throw new WorkflowInputError(`objective must be at most ${TASK_LIMITS.objectiveChars} characters`)
       }
+      const nameSlug = args.name === undefined ? undefined : runSlugFromText(args.name)
+      if (nameSlug === '') {
+        throw new WorkflowInputError('name must contain at least one ASCII letter or digit')
+      }
       const callerTasks = normalizeCallerTasks(args.tasks as TaskInput[] | undefined, live.maxTasks)
       const carryover = carryoverForSession(agent.session, carryoverBounds({ historyTurns: FIXED_HISTORY_TURNS, historyChars: FIXED_HISTORY_CHARS }))
       const steeringSessionId = String(agent.session?.id ?? '').trim()
@@ -417,6 +425,7 @@ export function apply(ctx: Context, rawConfig: WorkflowConfig = {}): void {
         {
           sessionId: steeringSessionId,
           objective,
+          ...nameSlug === undefined ? {} : { nameSlug },
           ...declaredWrites === undefined ? {} : { writesPaths: declaredWrites },
         },
         () => runWorkflow({
