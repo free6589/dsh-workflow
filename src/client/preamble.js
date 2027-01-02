@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
 
     const GROUPS = ['mode', 'roles', 'limits', 'loop', 'iterate']
 
-    const PLUGIN_VERSION = '2.0.0'
-    const UPDATE_LATEST = '2.0.0'
+    const PLUGIN_VERSION = '2.0.1'
+    const UPDATE_LATEST = '2.0.1'
     const UPDATE_COMMAND = 'dsh plugin --profile <profile> add github:free6589/dsh-workflow#v' + UPDATE_LATEST
     const UPDATE_UP_TO_DATE = PLUGIN_VERSION === UPDATE_LATEST

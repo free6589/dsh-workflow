@@ -34,6 +34,7 @@ export declare function namingLanguageFromSettings(descriptors: readonly {
 export declare function truncateTaskTitle(title: unknown, limit?: number): string;
 export declare function taskGroupTitle(index: number, title: unknown, language?: NamingLanguage): string;
 export declare function displayTitle(title: unknown): string;
+export declare function runSlugFromText(value: unknown): string;
 export declare function memberLabel(role: RoleName, attempt?: number, language?: NamingLanguage): string;
 export declare const SYNTHESIS_FINAL_MARK: Record<NamingLanguage, string>;
 export declare function plannerCallLabel(call: number, language?: NamingLanguage): string;

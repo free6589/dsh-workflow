@@ -1,4 +1,5 @@
 
+import { runSlugFromText } from './naming.js'
 import { pathsOverlap } from './paths.js'
 import { redactError } from './redact.js'
 import type { RunOutcome } from './run.js'
@@ -24,6 +25,7 @@ export interface BackgroundRunView {
 export interface BackgroundAdmission {
   sessionId: string
   objective: string
+  nameSlug?: string
   writesPaths?: string[]
 }
 
@@ -62,7 +64,9 @@ export class BackgroundRuns {
     start: () => Promise<RunOutcome>,
     settle?: BackgroundSettlement,
   ): BackgroundRunView {
-    const runId = `wfg-${++this.seq}`
+    const seq = ++this.seq
+    const slug = admission.nameSlug ?? runSlugFromText(admission.objective)
+    const runId = slug === '' ? `workflow_${seq}` : `workflow_${slug}_${seq}`
     let resolveDone!: () => void
     const done = new Promise<void>(resolve => { resolveDone = resolve })
     const warnings = admission.writesPaths === undefined

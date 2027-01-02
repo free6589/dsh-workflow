@@ -146,7 +146,7 @@ describe('plugin lifecycle and tool boundary', () => {
       tasks: [callerTask('a')],
     }, exec()) as { runId: string; status: string }
     expect(started.status).toBe('running')
-    expect(started.runId).toMatch(/^wfg-/)
+    expect(started.runId).toMatch(/^workflow_/)
     const immediate = ctx.tool!.output.render({}, started)
     expect(immediate[0]!.text).toContain(started.runId)
     expect(immediate[0]!.text).toContain('还在跑')
